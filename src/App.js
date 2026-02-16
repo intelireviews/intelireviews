@@ -26,7 +26,6 @@ import Companies from './components/Companies';
 import Users from './components/Users';
 import { MsalProvider, AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
 import LoginButton from './components/LoginButton';
-import { loginRequest } from './authConfig';
 import { BarChart2, Calendar, TrendingUp, Network } from 'lucide-react';
 
 /**
@@ -38,7 +37,7 @@ function LoginScreen() {
 
   const handleLogin = async () => {
     try {
-      await instance.loginPopup(loginRequest);
+      await instance.loginRedirect({ scopes: ['User.Read'] });
     } catch (err) {
       console.warn('Login popup failed:', err?.message);
     }

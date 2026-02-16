@@ -9,6 +9,11 @@ export const msalConfig = {
         authority: process.env.REACT_APP_AUTHORITY || 'https://login.microsoftonline.com/your-tenant-id-here',
         redirectUri: '/',
         postLogoutRedirectUri: '/',
+        navigateToLoginRequestUrl: false,
+    },
+    cache: {
+        cacheLocation: 'localStorage',
+        storeAuthStateInCookie: false,
     },
     system: {
         allowPlatformBroker: false,

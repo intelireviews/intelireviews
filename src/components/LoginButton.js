@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { useMsal } from '@azure/msal-react';
-import { loginRequest } from '../authConfig';
 
 /** Timeout after which we re-enable the button if MSAL appears stuck */
 const IN_PROGRESS_TIMEOUT_MS = 8000;
@@ -26,7 +25,7 @@ const LoginButton = () => {
 
     const handleLogin = async () => {
         try {
-            await instance.loginPopup(loginRequest);
+            await instance.loginRedirect({ scopes: ['User.Read'] });
         } catch (err) {
             console.warn('Login popup failed:', err?.message);
         }
@@ -34,8 +33,8 @@ const LoginButton = () => {
 
     const handleLogout = async () => {
         try {
-            await instance.logoutPopup({
-                mainWindowRedirectUri: '/',
+            await instance.logoutRedirect({
+                postLogoutRedirectUri: '/',
             });
         } catch (err) {
             console.warn('Logout popup failed:', err?.message);
