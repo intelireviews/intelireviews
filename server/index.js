@@ -49,7 +49,14 @@ const limiter = rateLimit({
 app.use(limiter);
 
 // CORS from environment
-const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:3000,http://localhost:3001')
+const defaultOrigins = [
+  'http://localhost:3000',
+  'http://localhost:3001',
+  'https://inteliplanning.azurewebsites.net',
+  'https://inteliplanning.com',
+  'https://www.inteliplanning.com',
+].join(',');
+const allowedOrigins = (process.env.CORS_ORIGINS || defaultOrigins)
   .split(',')
   .map(o => o.trim());
 app.use(cors({
@@ -107,6 +114,14 @@ app.use((err, req, res, next) => {
 });
 
 // Start server
-app.listen(PORT, () => {
+app.listen(PORT, async () => {
   console.log(`InteliPlanning API server running on http://localhost:${PORT}`);
+  try {
+    const { getPool } = require('./db');
+    const p = await getPool();
+    const r = await p.request().query('SELECT COUNT(*) AS cnt FROM dbo.Projects');
+    console.log(`DB check: ${r.recordset[0].cnt} projects in database`);
+  } catch (err) {
+    console.error('DB startup check failed:', err.message);
+  }
 });

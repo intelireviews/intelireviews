@@ -6,10 +6,19 @@ node_modules/
 .env.local
 .env.*.local
 server/.env
+server/.env.azure
+
+# .env.production is safe to commit (public client IDs only, no secrets)
+!.env.production
 
 # Build outputs
 build/
 dist/
+deploy/
+deploy.zip
+
+# Database backups
+database/backups/
 
 # IDE
 .idea/

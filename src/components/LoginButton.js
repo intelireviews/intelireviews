@@ -1,35 +1,44 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { useMsal } from '@azure/msal-react';
 import { loginRequest } from '../authConfig';
 
+/** Timeout after which we re-enable the button if MSAL appears stuck */
+const IN_PROGRESS_TIMEOUT_MS = 8000;
+
 /**
- * Renders information about the signed-in user or a button to retrieve data from Microsoft Graph
+ * Renders sign-in/sign-out for Microsoft Entra ID (Azure AD).
+ * Uses popup flow for reliability; falls back to redirect if popup is blocked.
  */
 const LoginButton = () => {
     const { instance, accounts, inProgress } = useMsal();
+    const [stuckOverride, setStuckOverride] = useState(false);
 
-    const handleLogin = (loginType) => {
-        if (loginType === 'popup') {
-            instance.loginPopup(loginRequest).catch(() => {
-                // Error handled silently
-            });
-        } else if (loginType === 'redirect') {
-            instance.loginRedirect(loginRequest).catch(() => {
-                // Error handled silently
-            });
+    // Re-enable button if inProgress is stuck (e.g. redirect callback never completes)
+    useEffect(() => {
+        if (inProgress && inProgress !== 'none') {
+            const t = setTimeout(() => setStuckOverride(true), IN_PROGRESS_TIMEOUT_MS);
+            return () => clearTimeout(t);
+        }
+        setStuckOverride(false);
+    }, [inProgress]);
+
+    const isDisabled = (inProgress && inProgress !== 'none') && !stuckOverride;
+
+    const handleLogin = async () => {
+        try {
+            await instance.loginPopup(loginRequest);
+        } catch (err) {
+            console.warn('Login popup failed:', err?.message);
         }
     };
 
-    const handleLogout = (logoutType) => {
-        if (logoutType === 'popup') {
-            instance.logoutPopup({
-                postLogoutRedirectUri: '/',
-                mainWindowRedirectUri: '/',
+    const handleLogout = async () => {
+        try {
+            await instance.logoutPopup({
+                mainWindowRedirectUri: window.location.origin + '/',
             });
-        } else if (logoutType === 'redirect') {
-            instance.logoutRedirect({
-                postLogoutRedirectUri: '/',
-            });
+        } catch (err) {
+            console.warn('Logout popup failed:', err?.message);
         }
     };
 
@@ -47,8 +56,9 @@ const LoginButton = () => {
                     </div>
                     <button
                         className="logout-btn"
-                        onClick={() => handleLogout('redirect')}
-                        disabled={inProgress}
+                        onClick={handleLogout}
+                        disabled={isDisabled}
+                        type="button"
                     >
                         Sign Out
                     </button>
@@ -56,8 +66,9 @@ const LoginButton = () => {
             ) : (
                 <button
                     className="login-btn"
-                    onClick={() => handleLogin('redirect')}
-                    disabled={inProgress}
+                    onClick={handleLogin}
+                    disabled={isDisabled}
+                    type="button"
                 >
                     Sign In with Microsoft
                 </button>

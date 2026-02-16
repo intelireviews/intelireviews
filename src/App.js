@@ -26,6 +26,9 @@ import Companies from './components/Companies';
 import Users from './components/Users';
 import AuthProvider from './components/AuthProvider';
 import LoginButton from './components/LoginButton';
+import { AuthenticatedTemplate, UnauthenticatedTemplate } from '@azure/msal-react';
+import { loginRequest } from './authConfig';
+import { getMsalInstance } from './utils/auth';
 import { BarChart2, Calendar, TrendingUp, Network } from 'lucide-react';
 
 function App() {
@@ -158,8 +161,38 @@ function App() {
     document.removeEventListener('mouseup', handleMouseUp);
   };
 
+  const handleUnauthLogin = async () => {
+    try {
+      const instance = getMsalInstance();
+      await instance.loginPopup(loginRequest);
+    } catch (err) {
+      console.warn('Login popup failed:', err?.message);
+    }
+  };
+
   return (
     <AuthProvider>
+      <UnauthenticatedTemplate>
+        <div className="login-screen">
+          <div className="login-card">
+            <div className="login-logo">
+              <span className="e-icons e-settings login-logo-icon"></span>
+            </div>
+            <h1 className="login-title">Inteli Management System</h1>
+            <p className="login-subtitle">Sign in with your Microsoft account to continue</p>
+            <button className="login-screen-btn" onClick={handleUnauthLogin}>
+              <svg className="login-ms-icon" viewBox="0 0 21 21" xmlns="http://www.w3.org/2000/svg">
+                <rect x="1" y="1" width="9" height="9" fill="#f25022"/>
+                <rect x="11" y="1" width="9" height="9" fill="#7fba00"/>
+                <rect x="1" y="11" width="9" height="9" fill="#00a4ef"/>
+                <rect x="11" y="11" width="9" height="9" fill="#ffb900"/>
+              </svg>
+              Sign In with Microsoft
+            </button>
+          </div>
+        </div>
+      </UnauthenticatedTemplate>
+      <AuthenticatedTemplate>
       <div className="app">
         <div className="top-bar">
           <button className="toggle-btn" onClick={toggleSidebar}>
@@ -546,6 +579,7 @@ function App() {
         </div>
       </div>
       </div>
+      </AuthenticatedTemplate>
     </AuthProvider>
   );
 }

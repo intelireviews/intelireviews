@@ -13,8 +13,8 @@ export const msalConfig = {
         postLogoutRedirectUri: process.env.REACT_APP_POST_LOGOUT_REDIRECT_URI || window.location.origin, // Must be registered as a redirect URI with your app
     },
     cache: {
-        cacheLocation: 'sessionStorage', // This configures where your cache will be stored
-        storeAuthStateInCookie: false, // Set this to "true" if you are having issues on IE11 or Edge
+        cacheLocation: 'sessionStorage',
+        storeAuthStateInCookie: window.location.hostname !== 'localhost', // Needed for Safari and redirect flow in production
     },
     system: {
         loggerOptions: {
