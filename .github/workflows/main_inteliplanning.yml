@@ -30,9 +30,8 @@ jobs:
         npm run build
 
     - name: 'Deploy to Azure Web App'
-      uses: azure/webapps-deploy@v2
+      uses: azure/webapps-deploy@v3
       with: 
         app-name: 'inteliplanning'
-        slot-name: 'production'
-        publish-profile: ${{ secrets.AzureAppService_PublishProfile_7468be2707e948a38d6a8af3e5d3dae6 }}
+        publish-profile: ${{ secrets.AZUREAPPSERVICE_PUBLISHPROFILE_7468BE2707E948A38D6A8AF3E5D3DAE6 }}
         package: .
