@@ -202,8 +202,8 @@ function DataGrid({ projectId }) {
   // Combined status template: 3 icons or colored circles (Doc | Submittal | Return)
   const statusTemplate = (props) => {
     const docColor = props.DocumentStatusColor || null;
-    const subColor = submittalStatusColors[props.SubmittalStatus] || null;
-    const retColor = returnStatusColors[props.SubmittalReturnStatus] || null;
+    const subColor = props.SubmittalStatusColor || submittalStatusColors[props.SubmittalStatus] || null;
+    const retColor = props.SubmittalReturnStatusColor || returnStatusColors[props.SubmittalReturnStatus] || null;
 
     const statusIndicator = (color, iconValue, iconOptions, label, value) => {
       if (!color && !iconValue) return null;
@@ -231,8 +231,8 @@ function DataGrid({ projectId }) {
     };
 
     const docIcon = props.DocumentStatusIcon || docStatusIcons[props.DocumentStatus] || null;
-    const subIcon = submittalStatusIcons[props.SubmittalStatus] || null;
-    const retIcon = returnStatusIcons[props.SubmittalReturnStatus] || null;
+    const subIcon = props.SubmittalStatusIcon || submittalStatusIcons[props.SubmittalStatus] || null;
+    const retIcon = props.SubmittalReturnStatusIcon || returnStatusIcons[props.SubmittalReturnStatus] || null;
 
     return (
       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>

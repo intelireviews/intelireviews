@@ -299,7 +299,11 @@ router.get('/', async (req, res) => {
              sd.SubmittalItemId,
              si.SubmittalNumber,
              sst.StatusName AS SubmittalStatus,
-             srs.StatusName AS SubmittalReturnStatus
+             sst.Color AS SubmittalStatusColor,
+             sst.Icon AS SubmittalStatusIcon,
+             srs.StatusName AS SubmittalReturnStatus,
+             srs.Color AS SubmittalReturnStatusColor,
+             srs.Icon AS SubmittalReturnStatusIcon
       FROM dbo.Documents d
       LEFT JOIN dbo.DocumentTypes dt ON d.DocTypeId = dt.Type
       LEFT JOIN dbo.DocumentStatus ds ON d.DocumentStatusId = ds.Id
