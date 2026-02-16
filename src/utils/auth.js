@@ -42,7 +42,7 @@ export async function getAccessToken() {
       ...loginRequest,
       account: accounts[0],
     });
-    return response.accessToken || response.idToken;
+    return response.idToken;
   } catch (e) {
     // Token acquisition failed silently
     return null;
