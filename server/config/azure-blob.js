@@ -1,27 +1,14 @@
 // Azure Blob Storage Configuration
-// Uses environment variables for security - never commit secrets to version control!
+// In production, authentication is handled by Managed Identity (no keys needed).
+// For local dev, DefaultAzureCredential uses Azure CLI credentials (az login).
+// Set USE_STORAGE_KEY=true in .env to fall back to account key auth.
 
 const config = {
-  // Azure Storage Account Name (from environment variable or default)
   accountName: process.env.AZURE_STORAGE_ACCOUNT_NAME || '',
-  
-  // Azure Storage Account Key (from environment variable)
-  accountKey: process.env.AZURE_STORAGE_ACCOUNT_KEY || '',
-  
-  // Main container for all project documents (organized by folder structure)
   containerName: process.env.AZURE_STORAGE_CONTAINER_NAME || 'inteliplanning',
-  
-  // Connection string (alternative - from environment variable)
-  connectionString: process.env.AZURE_STORAGE_CONNECTION_STRING || '',
-  
-  // Set to true to use connection string instead of account name + key
-  useConnectionString: false
-};
 
-console.log('[azure-blob.js] Config loaded:', {
-  accountName: config.accountName,
-  containerName: config.containerName,
-  hasKey: !!config.accountKey
-});
+  // Only needed when USE_STORAGE_KEY=true (local dev fallback)
+  accountKey: process.env.AZURE_STORAGE_ACCOUNT_KEY || '',
+};
 
 module.exports = config;

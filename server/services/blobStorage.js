@@ -1,48 +1,63 @@
 const { BlobServiceClient, StorageSharedKeyCredential, generateBlobSASQueryParameters, BlobSASPermissions } = require('@azure/storage-blob');
+const { DefaultAzureCredential } = require('@azure/identity');
 const azureConfig = require('../config/azure-blob');
 
 let blobServiceClient = null;
 let containerClient = null;
-let sharedKeyCredential = null;
+
+// Use Managed Identity / Azure CLI unless explicitly opting into storage key auth
+const useStorageKey = process.env.USE_STORAGE_KEY === 'true';
+
+// Cache for User Delegation Key (avoids calling getUserDelegationKey on every SAS request)
+let cachedDelegationKey = null;
+let delegationKeyExpiry = null;
+const DELEGATION_KEY_CACHE_MS = 60 * 60 * 1000; // 1 hour
 
 /**
- * Initialize the Azure Blob Storage client
+ * Extract the blob name (path within the container) from a full blob URL.
+ * URL format: https://account.blob.core.windows.net/container/path/to/file.pdf
+ */
+function extractBlobName(blobUrl) {
+  if (blobUrl.includes('blob.core.windows.net')) {
+    const url = new URL(blobUrl.split('?')[0]);
+    const pathParts = url.pathname.split('/');
+    return pathParts.slice(2).join('/');
+  }
+  return blobUrl;
+}
+
+/**
+ * Initialize the Azure Blob Storage client.
+ * Uses DefaultAzureCredential (Managed Identity in Azure, Azure CLI locally)
+ * unless USE_STORAGE_KEY=true, in which case it falls back to account key.
  */
 async function initializeBlobStorage() {
   try {
-    console.log('[BlobStorage] Initializing with config:', {
-      accountName: azureConfig.accountName,
-      containerName: azureConfig.containerName,
-      useConnectionString: azureConfig.useConnectionString
-    });
-
-    // Store credentials for SAS token generation
-    sharedKeyCredential = new StorageSharedKeyCredential(
-      azureConfig.accountName,
-      azureConfig.accountKey
-    );
-    
-    if (azureConfig.useConnectionString) {
-      // Use connection string
-      blobServiceClient = BlobServiceClient.fromConnectionString(azureConfig.connectionString);
-    } else {
-      // Use account name and key
+    if (useStorageKey) {
+      const sharedKeyCredential = new StorageSharedKeyCredential(
+        azureConfig.accountName,
+        azureConfig.accountKey
+      );
       blobServiceClient = new BlobServiceClient(
         `https://${azureConfig.accountName}.blob.core.windows.net`,
         sharedKeyCredential
       );
+      console.log('[BlobStorage] Initialized with account key');
+    } else {
+      const credential = new DefaultAzureCredential();
+      blobServiceClient = new BlobServiceClient(
+        `https://${azureConfig.accountName}.blob.core.windows.net`,
+        credential
+      );
+      console.log('[BlobStorage] Initialized with DefaultAzureCredential');
     }
 
-    // Get or create the container
     containerClient = blobServiceClient.getContainerClient(azureConfig.containerName);
-    console.log('[BlobStorage] Container client for:', azureConfig.containerName);
-    
-    // Create container if it doesn't exist (private by default)
+
     const exists = await containerClient.exists();
-    console.log('[BlobStorage] Container exists:', exists);
     if (!exists) {
       await containerClient.create();
-      console.log(`[BlobStorage] Created private blob container: ${azureConfig.containerName}`);
+      console.log('[BlobStorage] Created private blob container:', azureConfig.containerName);
     }
 
     console.log('[BlobStorage] Azure Blob Storage initialized successfully');
@@ -54,7 +69,7 @@ async function initializeBlobStorage() {
 }
 
 /**
- * Upload a file to blob storage with folder organization
+ * Upload a file to blob storage with folder organization.
  * @param {Buffer} fileBuffer - The file content as a buffer
  * @param {string} fileName - Original file name
  * @param {string} contentType - MIME type of the file
@@ -64,17 +79,13 @@ async function initializeBlobStorage() {
  */
 async function uploadFile(fileBuffer, fileName, contentType, folderPath = '', skipTimestamp = false) {
   try {
-    console.log('[BlobStorage] uploadFile called with:', { fileName, contentType, folderPath, skipTimestamp });
-    
     if (!containerClient) {
-      console.log('[BlobStorage] No containerClient, initializing...');
       const initResult = await initializeBlobStorage();
       if (!initResult) {
         throw new Error('Failed to initialize blob storage');
       }
     }
 
-    // Generate blob name - with or without timestamp prefix
     const sanitizedFileName = fileName.replace(/[^a-zA-Z0-9.-]/g, '_');
     let blobName;
     if (skipTimestamp) {
@@ -83,30 +94,21 @@ async function uploadFile(fileBuffer, fileName, contentType, folderPath = '', sk
       const timestamp = Date.now();
       blobName = `${timestamp}-${sanitizedFileName}`;
     }
-    
-    // Build full blob path: folder/filename
+
     if (folderPath) {
-      // Ensure no leading/trailing slashes and clean path
       const cleanPath = folderPath.replace(/^\/+|\/+$/g, '');
       blobName = `${cleanPath}/${blobName}`;
     }
 
-    console.log('[BlobStorage] Uploading to blob:', blobName);
-    console.log('[BlobStorage] Container:', containerClient.containerName);
-
-    // Get a block blob client
     const blockBlobClient = containerClient.getBlockBlobClient(blobName);
 
-    // Upload the file
     await blockBlobClient.upload(fileBuffer, fileBuffer.length, {
       blobHTTPHeaders: {
         blobContentType: contentType
       }
     });
 
-    // Return the URL
     const url = blockBlobClient.url;
-    console.log(`[BlobStorage] File uploaded successfully: ${url}`);
 
     return {
       success: true,
@@ -123,7 +125,7 @@ async function uploadFile(fileBuffer, fileName, contentType, folderPath = '', sk
 }
 
 /**
- * Delete a file from blob storage
+ * Delete a file from blob storage.
  * @param {string} blobUrl - The full URL of the blob to delete
  * @returns {Promise<{success: boolean, error?: string}>}
  */
@@ -133,18 +135,10 @@ async function deleteFile(blobUrl) {
       await initializeBlobStorage();
     }
 
-    // Extract full blob path from URL (everything after container name)
-    // URL format: https://account.blob.core.windows.net/container/path/to/file.pdf
-    const url = new URL(blobUrl.split('?')[0]); // Remove query params
-    const pathParts = url.pathname.split('/');
-    // pathParts[0] is empty, pathParts[1] is container name, rest is blob path
-    const blobName = pathParts.slice(2).join('/');
-
-    console.log('[BlobStorage] Deleting blob:', blobName);
+    const blobName = extractBlobName(blobUrl);
     const blockBlobClient = containerClient.getBlockBlobClient(blobName);
     await blockBlobClient.delete();
 
-    console.log(`[BlobStorage] File deleted successfully: ${blobName}`);
     return { success: true };
   } catch (error) {
     console.error('[BlobStorage] Failed to delete file from blob storage:', error.message);
@@ -156,46 +150,69 @@ async function deleteFile(blobUrl) {
 }
 
 /**
- * Generate a SAS URL for secure, time-limited access to a blob
+ * Get a cached or fresh User Delegation Key for signing SAS tokens.
+ * The key is cached for 1 hour to avoid calling getUserDelegationKey on every request.
+ */
+async function getUserDelegationKeyCached() {
+  const now = new Date();
+  if (cachedDelegationKey && delegationKeyExpiry && now < delegationKeyExpiry) {
+    return cachedDelegationKey;
+  }
+
+  const startsOn = new Date();
+  const expiresOn = new Date(startsOn.getTime() + DELEGATION_KEY_CACHE_MS);
+  cachedDelegationKey = await blobServiceClient.getUserDelegationKey(startsOn, expiresOn);
+  delegationKeyExpiry = expiresOn;
+  return cachedDelegationKey;
+}
+
+/**
+ * Generate a SAS URL for secure, time-limited access to a blob.
+ * Uses User Delegation SAS (signed by Azure AD) when using Managed Identity,
+ * or account-key SAS when using storage key fallback.
+ *
  * @param {string} blobUrl - The base blob URL or blob name
  * @param {number} expiryMinutes - How long the SAS token is valid (default 60 minutes)
- * @returns {string} - The blob URL with SAS token appended
+ * @returns {Promise<string|null>} - The blob URL with SAS token appended
  */
-function generateSasUrl(blobUrl, expiryMinutes = 60) {
+async function generateSasUrl(blobUrl, expiryMinutes = 60) {
   try {
-    if (!sharedKeyCredential) {
-      // Initialize if not done yet
-      sharedKeyCredential = new StorageSharedKeyCredential(
-        azureConfig.accountName,
-        azureConfig.accountKey
-      );
+    if (!blobServiceClient) {
+      await initializeBlobStorage();
     }
 
-    // Extract full blob path from URL if full URL provided
-    // URL format: https://account.blob.core.windows.net/container/path/to/file.pdf
-    let blobName = blobUrl;
-    if (blobUrl.includes('blob.core.windows.net')) {
-      const url = new URL(blobUrl.split('?')[0]); // Remove query params
-      const pathParts = url.pathname.split('/');
-      // pathParts[0] is empty, pathParts[1] is container name, rest is blob path
-      blobName = pathParts.slice(2).join('/');
-    }
-    console.log('[BlobStorage] Generating SAS URL for blob:', blobName);
+    const blobName = extractBlobName(blobUrl);
 
-    // Set SAS token expiry
     const startsOn = new Date();
     const expiresOn = new Date(startsOn.getTime() + expiryMinutes * 60 * 1000);
 
-    // Generate SAS token
-    const sasToken = generateBlobSASQueryParameters({
-      containerName: azureConfig.containerName,
-      blobName: blobName,
-      permissions: BlobSASPermissions.parse('r'), // Read-only
-      startsOn: startsOn,
-      expiresOn: expiresOn,
-    }, sharedKeyCredential).toString();
+    let sasToken;
 
-    // Construct full URL with SAS token
+    if (useStorageKey) {
+      // Fallback: account-key SAS
+      const sharedKeyCredential = new StorageSharedKeyCredential(
+        azureConfig.accountName,
+        azureConfig.accountKey
+      );
+      sasToken = generateBlobSASQueryParameters({
+        containerName: azureConfig.containerName,
+        blobName: blobName,
+        permissions: BlobSASPermissions.parse('r'),
+        startsOn: startsOn,
+        expiresOn: expiresOn,
+      }, sharedKeyCredential).toString();
+    } else {
+      // User Delegation SAS (signed by Azure AD, not account key)
+      const userDelegationKey = await getUserDelegationKeyCached();
+      sasToken = generateBlobSASQueryParameters({
+        containerName: azureConfig.containerName,
+        blobName: blobName,
+        permissions: BlobSASPermissions.parse('r'),
+        startsOn: startsOn,
+        expiresOn: expiresOn,
+      }, userDelegationKey, azureConfig.accountName).toString();
+    }
+
     const baseUrl = `https://${azureConfig.accountName}.blob.core.windows.net/${azureConfig.containerName}/${blobName}`;
     return `${baseUrl}?${sasToken}`;
   } catch (error) {
@@ -205,29 +222,28 @@ function generateSasUrl(blobUrl, expiryMinutes = 60) {
 }
 
 /**
- * Check if blob storage is configured and working
+ * Check if blob storage is configured and working.
  */
 async function checkConnection() {
   try {
     if (!blobServiceClient) {
       await initializeBlobStorage();
     }
-    
-    // Try to list containers as a connection test
+
     const iter = blobServiceClient.listContainers();
     await iter.next();
-    
+
     return { connected: true };
   } catch (error) {
-    return { 
-      connected: false, 
-      error: error.message 
+    return {
+      connected: false,
+      error: error.message
     };
   }
 }
 
 /**
- * Download a file from blob storage as a Buffer
+ * Download a file from blob storage as a Buffer.
  * @param {string} blobUrl - The full URL or blob name
  * @returns {Promise<Buffer>}
  */
@@ -235,19 +251,9 @@ async function downloadFileBuffer(blobUrl) {
   if (!containerClient) {
     await initializeBlobStorage();
   }
-  // Extract full blob path from URL if full URL provided
-  // URL format: https://account.blob.core.windows.net/container/path/to/file.pdf
-  let blobName = blobUrl;
-  if (blobUrl.includes('blob.core.windows.net')) {
-    const url = new URL(blobUrl.split('?')[0]); // Remove query params
-    const pathParts = url.pathname.split('/');
-    // pathParts[0] is empty, pathParts[1] is container name, rest is blob path
-    blobName = pathParts.slice(2).join('/');
-  }
-  console.log('[BlobStorage] Downloading blob:', blobName);
+  const blobName = extractBlobName(blobUrl);
   const blockBlobClient = containerClient.getBlockBlobClient(blobName);
   const downloadResponse = await blockBlobClient.download(0);
-  // Collect stream into buffer
   const chunks = [];
   for await (const chunk of downloadResponse.readableStreamBody) {
     chunks.push(chunk);

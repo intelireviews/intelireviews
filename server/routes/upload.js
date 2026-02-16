@@ -77,7 +77,7 @@ router.get('/rfi-pdf/:rfiId/view', async (req, res) => {
       return res.status(404).json({ error: 'No PDF generated for this RFI' });
     }
 
-    const sasUrl = generateSasUrl(pdfUrl, 60);
+    const sasUrl = await generateSasUrl(pdfUrl, 60);
     if (!sasUrl) {
       return res.status(500).json({ error: 'Failed to generate secure URL' });
     }
@@ -161,7 +161,7 @@ router.get('/submittal-pdf/:submittalId/view', async (req, res) => {
       return res.status(404).json({ error: 'No PDF generated for this Submittal' });
     }
 
-    const sasUrl = generateSasUrl(pdfUrl, 60);
+    const sasUrl = await generateSasUrl(pdfUrl, 60);
     if (!sasUrl) {
       return res.status(500).json({ error: 'Failed to generate secure URL' });
     }
@@ -324,7 +324,7 @@ router.get('/contract-section/:id/view', async (req, res) => {
     }
 
     // Generate a SAS URL with 60 minute expiry
-    const sasUrl = generateSasUrl(pdfUrl, 60);
+    const sasUrl = await generateSasUrl(pdfUrl, 60);
     
     if (!sasUrl) {
       return res.status(500).json({ error: 'Failed to generate secure URL' });
@@ -452,7 +452,7 @@ router.get('/submittal-item/:id/view', async (req, res) => {
       return res.status(404).json({ error: 'No document attached to this submittal item' });
     }
 
-    const sasUrl = generateSasUrl(docUrl, 60);
+    const sasUrl = await generateSasUrl(docUrl, 60);
     
     if (!sasUrl) {
       return res.status(500).json({ error: 'Failed to generate secure URL' });
@@ -570,7 +570,7 @@ router.get('/document/:id/view', async (req, res) => {
     if (!docUrl) {
       return res.status(404).json({ error: 'No release PDF attached to this document' });
     }
-    const sasUrl = generateSasUrl(docUrl, 60);
+    const sasUrl = await generateSasUrl(docUrl, 60);
     if (!sasUrl) {
       return res.status(500).json({ error: 'Failed to generate secure URL' });
     }
@@ -697,7 +697,7 @@ router.get('/rfi-attachment/view/:id', async (req, res) => {
     }
 
     const fileUrl = result.recordset[0].FileUrl;
-    const sasUrl = generateSasUrl(fileUrl, 60);
+    const sasUrl = await generateSasUrl(fileUrl, 60);
 
     if (!sasUrl) {
       return res.status(500).json({ error: 'Failed to generate secure URL' });
@@ -896,7 +896,7 @@ router.get('/submittal-attachment/view/:id', async (req, res) => {
     }
 
     const fileUrl = result.recordset[0].BlobUrl;
-    const sasUrl = generateSasUrl(fileUrl, 60);
+    const sasUrl = await generateSasUrl(fileUrl, 60);
 
     if (!sasUrl) {
       return res.status(500).json({ error: 'Failed to generate secure URL' });
