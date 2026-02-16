@@ -37,9 +37,16 @@ function LoginScreen() {
 
   const handleLogin = async () => {
     try {
+      // Clear any stale interaction state before starting a new login
+      const keys = Object.keys(localStorage);
+      keys.forEach((key) => {
+        if (key.startsWith('msal.interaction')) {
+          localStorage.removeItem(key);
+        }
+      });
       await instance.loginRedirect({ scopes: ['User.Read'] });
     } catch (err) {
-      console.warn('Login popup failed:', err?.message);
+      console.warn('Login redirect failed:', err?.message);
     }
   };
 

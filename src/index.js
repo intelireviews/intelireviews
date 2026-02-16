@@ -19,6 +19,13 @@ msalInstance.initialize().then(() => {
     })
     .catch((error) => {
       console.error('MSAL redirect error:', error);
+      // Clear any stale interaction state so the next login attempt starts fresh
+      const keys = Object.keys(localStorage);
+      keys.forEach((key) => {
+        if (key.startsWith('msal.interaction')) {
+          localStorage.removeItem(key);
+        }
+      });
     })
     .finally(() => {
       const accounts = msalInstance.getAllAccounts();
