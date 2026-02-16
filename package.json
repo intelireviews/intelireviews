@@ -1,0 +1,62 @@
+{
+  "name": "zspjitry--run",
+  "version": "0.0.0",
+  "private": true,
+  "dependencies": {
+    "@azure/msal-browser": "^4.24.1",
+    "@azure/msal-react": "^3.0.20",
+    "@azure/storage-blob": "^12.30.0",
+    "@syncfusion/ej2-base": "31.1.20",
+    "@syncfusion/ej2-grids": "31.1.21",
+    "@syncfusion/ej2-lists": "31.1.17",
+    "@syncfusion/ej2-pdf-export": "^31.1.20",
+    "@syncfusion/ej2-react-base": "31.1.17",
+    "@syncfusion/ej2-react-calendars": "^31.1.22",
+    "@syncfusion/ej2-react-charts": "31.1.21",
+    "@syncfusion/ej2-react-gantt": "^31.1.22",
+    "@syncfusion/ej2-react-grids": "31.1.21",
+    "@syncfusion/ej2-react-richtexteditor": "^31.1.22",
+    "@syncfusion/ej2-react-treegrid": "^31.1.21",
+    "cors": "^2.8.6",
+    "dompurify": "^3.3.1",
+    "dotenv": "^17.2.4",
+    "express": "^5.2.1",
+    "express-rate-limit": "^8.2.1",
+    "express-validator": "^7.3.1",
+    "helmet": "^8.1.0",
+    "html2canvas": "^1.4.1",
+    "jsdom": "^28.1.0",
+    "jsonwebtoken": "^9.0.3",
+    "jspdf": "^4.1.0",
+    "jspdf-autotable": "^5.0.7",
+    "jwks-rsa": "^3.2.2",
+    "lucide-react": "^0.563.0",
+    "mssql": "^12.2.0",
+    "multer": "^2.0.2",
+    "pdf-lib": "^1.17.1",
+    "react": "18.1.0",
+    "react-dom": "18.1.0"
+  },
+  "scripts": {
+    "start": "react-scripts start",
+    "build": "react-scripts build",
+    "start:production": "node server/index.js",
+    "test": "react-scripts test --env=jsdom",
+    "eject": "react-scripts eject"
+  },
+  "devDependencies": {
+    "react-scripts": "5.0.1"
+  },
+  "browserslist": {
+    "production": [
+      ">0.2%",
+      "not dead",
+      "not op_mini all"
+    ],
+    "development": [
+      "last 1 chrome version",
+      "last 1 firefox version",
+      "last 1 safari version"
+    ]
+  }
+}

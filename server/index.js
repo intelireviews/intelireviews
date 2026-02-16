@@ -1,0 +1,112 @@
+// Load environment variables from .env file
+require('dotenv').config({ path: __dirname + '/.env' });
+
+const path = require('path');
+const express = require('express');
+const cors = require('cors');
+const helmet = require('helmet');
+const rateLimit = require('express-rate-limit');
+const authMiddleware = require('./middleware/auth');
+const groupsRouter = require('./routes/groups');
+const documentTypesRouter = require('./routes/documentTypes');
+const productTypesRouter = require('./routes/productTypes');
+const wbsItemsRouter = require('./routes/wbsItems');
+const projectsRouter = require('./routes/projects');
+const statusesRouter = require('./routes/statuses');
+const projectTypesRouter = require('./routes/projectTypes');
+const rfisRouter = require('./routes/rfis');
+const rfiStatusesRouter = require('./routes/rfiStatuses');
+const contractSectionsRouter = require('./routes/contractSections');
+const uploadRouter = require('./routes/upload');
+const submittalStatusesRouter = require('./routes/submittalStatuses');
+const submittalTypesRouter = require('./routes/submittalTypes');
+const submittalStatusRouter = require('./routes/submittalStatus');
+const submittalsRouter = require('./routes/submittals');
+const documentsRouter = require('./routes/documents');
+const documentStatusRouter = require('./routes/documentStatus');
+const submittalDocumentsRouter = require('./routes/submittalDocuments');
+const companiesRouter = require('./routes/companies');
+const usersRouter = require('./routes/users');
+const taskTypesRouter = require('./routes/taskTypes');
+const tasksRouter = require('./routes/tasks');
+
+const app = express();
+const PORT = process.env.PORT || process.env.API_PORT || 5000;
+
+// Security headers
+app.use(helmet({
+  crossOriginResourcePolicy: { policy: 'cross-origin' },
+}));
+
+// Rate limiting
+const limiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests, please try again later.' },
+});
+app.use(limiter);
+
+// CORS from environment
+const allowedOrigins = (process.env.CORS_ORIGINS || 'http://localhost:3000,http://localhost:3001')
+  .split(',')
+  .map(o => o.trim());
+app.use(cors({
+  origin: allowedOrigins,
+  credentials: true,
+}));
+
+app.use(express.json());
+
+// Health check (no auth required)
+app.get('/api/health', (req, res) => {
+  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+});
+
+// Auth middleware for all /api routes (except health)
+app.use('/api', authMiddleware);
+
+// Routes
+app.use('/api/groups', groupsRouter);
+app.use('/api/document-types', documentTypesRouter);
+app.use('/api/product-types', productTypesRouter);
+app.use('/api/wbs-items', wbsItemsRouter);
+app.use('/api/projects', projectsRouter);
+app.use('/api/statuses', statusesRouter);
+app.use('/api/project-types', projectTypesRouter);
+app.use('/api/rfi-statuses', rfiStatusesRouter);
+app.use('/api/rfis', rfisRouter);
+app.use('/api/contract-sections', contractSectionsRouter);
+app.use('/api/upload', uploadRouter);
+app.use('/api/submittal-statuses', submittalStatusesRouter);
+app.use('/api/submittal-types', submittalTypesRouter);
+app.use('/api/submittal-workflow-status', submittalStatusRouter);
+app.use('/api/submittals', submittalsRouter);
+app.use('/api/documents', documentsRouter);
+app.use('/api/document-status', documentStatusRouter);
+app.use('/api/submittal-documents', submittalDocumentsRouter);
+app.use('/api/companies', companiesRouter);
+app.use('/api/users', usersRouter);
+app.use('/api/task-types', taskTypesRouter);
+app.use('/api/tasks', tasksRouter);
+
+// Serve React static files in production
+if (process.env.NODE_ENV === 'production') {
+  app.use(express.static(path.join(__dirname, '..', 'build')));
+
+  app.get('*', (req, res) => {
+    res.sendFile(path.join(__dirname, '..', 'build', 'index.html'));
+  });
+}
+
+// Global error handler
+app.use((err, req, res, next) => {
+  console.error('Unhandled error:', err.message);
+  res.status(err.status || 500).json({ error: 'Internal server error' });
+});
+
+// Start server
+app.listen(PORT, () => {
+  console.log(`InteliPlanning API server running on http://localhost:${PORT}`);
+});

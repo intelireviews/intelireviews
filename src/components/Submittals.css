@@ -1,0 +1,561 @@
+/* Submittal Modal Styles - Matching RFI styling */
+
+/* Modal Overlay */
+.submittal-modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(0, 0, 0, 0.5);
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  z-index: 1000;
+}
+
+/* Modal Container */
+.submittal-modal {
+  background-color: white;
+  border-radius: 6px;
+  width: 92%;
+  max-width: 1100px;
+  min-width: 600px;
+  min-height: 500px;
+  max-height: 92vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.15);
+  resize: both;
+  transition: all 0.2s ease;
+}
+
+/* Compact modal (print, confirm dialogs) */
+.submittal-modal.submittal-modal-compact {
+  max-width: 520px;
+  min-width: 400px;
+  min-height: auto;
+  max-height: fit-content;
+  height: auto;
+  resize: none;
+}
+
+/* Maximized modal */
+.submittal-modal.submittal-modal-maximized {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 100% !important;
+  height: 100vh !important;
+  max-height: 100vh !important;
+  border-radius: 0;
+  resize: none;
+}
+
+/* Window buttons group */
+.submittal-modal-window-btns {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  z-index: 10;
+}
+
+.submittal-modal-maximize,
+.submittal-modal-close {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: #666;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  padding: 0;
+}
+
+.submittal-modal-close {
+  font-size: 24px;
+}
+
+.submittal-modal-maximize:hover,
+.submittal-modal-close:hover {
+  background-color: #f0f0f0;
+  color: #333;
+}
+
+/* Modal Header */
+.submittal-modal-header {
+  padding: 14px 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid #e0e0e0;
+  background: #fafafa;
+}
+
+.submittal-header-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: #333;
+}
+
+.submittal-header-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-right: 72px;
+}
+
+.submittal-status-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #666;
+  text-transform: uppercase;
+}
+
+.submittal-status-select {
+  padding: 6px 12px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  color: #333;
+  font-weight: 500;
+  cursor: pointer;
+  font-size: 13px;
+  outline: none;
+  background: white;
+}
+
+.submittal-status-select:focus {
+  border-color: #1976d2;
+}
+
+/* Tabs */
+.submittal-modal-tabs {
+  display: flex;
+  border-bottom: 1px solid #e0e0e0;
+  padding: 0 20px;
+}
+
+.submittal-modal-tabs .tab-btn {
+  background: none;
+  border: none;
+  padding: 14px 20px;
+  cursor: pointer;
+  font-size: 14px;
+  color: #666;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+
+.submittal-modal-tabs .tab-btn:hover {
+  color: #333;
+}
+
+.submittal-modal-tabs .tab-btn.active {
+  color: #1976d2;
+  border-bottom-color: #1976d2;
+  font-weight: 500;
+}
+
+/* Modal Content */
+.submittal-modal-content {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px;
+}
+
+/* Section content layout */
+.submittal-section-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Field rows */
+.submittal-field-row {
+  display: flex;
+  gap: 12px;
+}
+
+.submittal-field-row > .submittal-field {
+  flex: 1;
+}
+
+/* Field styling */
+.submittal-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.submittal-field label {
+  font-size: 11px;
+  font-weight: 600;
+  color: #666;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.submittal-field input,
+.submittal-field select,
+.submittal-field textarea {
+  padding: 8px 10px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  font-size: 13px;
+  color: #333;
+  background-color: #fff;
+}
+
+.submittal-field input:disabled,
+.submittal-field select:disabled {
+  background-color: #f5f5f5;
+  color: #888;
+  cursor: default;
+}
+
+.submittal-field input:focus,
+.submittal-field select:focus,
+.submittal-field textarea:focus {
+  outline: none;
+  border-color: #1976d2;
+  box-shadow: 0 0 0 2px rgba(25, 118, 210, 0.1);
+}
+
+/* Section divider */
+.submittal-review-divider {
+  font-size: 12px;
+  font-weight: 600;
+  color: #1976d2;
+  padding: 16px 0 8px 0;
+  border-bottom: 1px solid #e0e0e0;
+  margin-top: 8px;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+/* Modal Footer */
+.submittal-modal-footer {
+  padding: 16px 20px;
+  border-top: 1px solid #e0e0e0;
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  background-color: #f8f9fa;
+}
+
+.submittal-modal-footer .print-btn,
+.submittal-modal-footer .cancel-btn,
+.submittal-modal-footer .save-btn,
+.submittal-modal-footer .action-btn {
+  padding: 8px 12px;
+  border: none;
+  background-color: transparent;
+  border-radius: 4px;
+  cursor: pointer;
+  font-size: 14px;
+  color: rgba(0, 0, 0, 0.87);
+  display: inline-flex;
+  align-items: center;
+  font-weight: 400;
+  line-height: 20px;
+  gap: 8px;
+  font-family: "Segoe UI", "Helvetica Neue", "Helvetica", "Arial", sans-serif;
+}
+
+.submittal-modal-footer .print-btn:hover,
+.submittal-modal-footer .cancel-btn:hover,
+.submittal-modal-footer .save-btn:hover:not(:disabled),
+.submittal-modal-footer .action-btn:hover:not(:disabled) {
+  background-color: rgba(0, 0, 0, 0.04);
+}
+
+.submittal-modal-footer .save-btn:disabled,
+.submittal-modal-footer .cancel-btn:disabled,
+.submittal-modal-footer .action-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+
+/* Rich Text Preview Styles */
+.submittal-rte-preview-wrapper {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.submittal-rte-preview-box {
+  min-height: 80px;
+  max-height: 180px;
+  overflow-y: auto;
+  padding: 10px 12px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  background: #fafafa;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.submittal-rte-preview-empty {
+  color: #999;
+  font-style: italic;
+}
+
+.submittal-rte-preview-expand-btn {
+  align-self: flex-start;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid #ddd;
+  border-radius: 4px;
+  background: #fff;
+  color: #666;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.submittal-rte-preview-expand-btn:hover {
+  background: #f0f0f0;
+  border-color: #ccc;
+}
+
+/* Rich Text Editor Modal */
+.submittal-rte-modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background-color: rgba(0, 0, 0, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1100;
+}
+
+.submittal-rte-modal {
+  background: #fff;
+  border-radius: 6px;
+  width: 80%;
+  max-width: 900px;
+  height: 70vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.2);
+}
+
+.submittal-rte-modal.submittal-rte-modal-maximized {
+  width: 100%;
+  max-width: 100%;
+  height: 100vh;
+  border-radius: 0;
+}
+
+.submittal-rte-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid #e0e0e0;
+  background: #fafafa;
+}
+
+.submittal-rte-modal-header-btn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  background: none;
+  border-radius: 4px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 18px;
+  color: #666;
+  transition: background 0.15s;
+}
+
+.submittal-rte-modal-header-btn:hover {
+  background: #f0f0f0;
+}
+
+.submittal-rte-modal-close-btn:hover {
+  background: #ffebee;
+  color: #d32f2f;
+}
+
+.submittal-rte-modal-body {
+  flex: 1;
+  overflow: hidden;
+}
+
+.submittal-rte-modal-body .e-richtexteditor {
+  height: 100% !important;
+  border: none !important;
+}
+
+.submittal-rte-modal-footer {
+  padding: 12px 16px;
+  border-top: 1px solid #e0e0e0;
+  background: #fafafa;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.submittal-rte-done-btn {
+  padding: 8px 20px;
+  background: transparent;
+  color: #1976d2;
+  border: none;
+  border-radius: 4px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.15s;
+}
+
+.submittal-rte-done-btn:hover {
+  background: rgba(25, 118, 210, 0.08);
+}
+
+/* Modal notification override */
+.submittal-modal .modal-notification {
+  margin: 0;
+  border-radius: 0;
+  position: relative;
+  z-index: 11;
+}
+
+/* Attachments Section */
+.submittal-attachments-section {
+  margin-top: 12px;
+}
+
+.submittal-attachments-section .attachments-header {
+  margin-bottom: 8px;
+}
+
+.submittal-attachments-section .attachments-header label {
+  font-weight: 600;
+  font-size: 13px;
+  color: #333;
+}
+
+.att-toolbar {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.att-toolbar-btn {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 12px;
+  border: 1px solid #ddd;
+  background: #fff;
+  border-radius: 4px;
+  font-size: 12px;
+  cursor: pointer;
+  color: #333;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.att-toolbar-btn:hover {
+  background: #f5f5f5;
+  border-color: #bbb;
+}
+
+.attachment-grid {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  border: 1px solid #e0e0e0;
+  border-radius: 4px;
+}
+
+.attachment-grid thead tr {
+  background: #f5f5f5;
+  border-bottom: 1px solid #e0e0e0;
+}
+
+.attachment-grid th {
+  padding: 8px 10px;
+  text-align: left;
+  font-weight: 600;
+  font-size: 12px;
+  color: #555;
+}
+
+.attachment-grid td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #eee;
+}
+
+.attachment-grid tbody tr:hover {
+  background: #f9f9f9;
+}
+
+.attachment-grid tbody tr.att-row-selected {
+  background: #e3f2fd;
+}
+
+.att-col-doc {
+  width: 60px;
+}
+
+.att-doc-icons {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.att-col-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 300px;
+}
+
+.att-empty {
+  text-align: center;
+  color: #999;
+  font-style: italic;
+  padding: 16px !important;
+}
+
+.no-data {
+  display: block;
+  padding: 12px;
+  text-align: center;
+  color: #999;
+  font-style: italic;
+  background: #fafafa;
+  border-radius: 4px;
+}
+
+/* Responsive adjustments */
+@media (max-width: 768px) {
+  .submittal-modal {
+    width: 95%;
+    min-width: auto;
+    max-height: 95vh;
+  }
+
+  .submittal-field-row {
+    flex-direction: column;
+  }
+
+  .submittal-field-row .submittal-field {
+    flex: 1 !important;
+  }
+}

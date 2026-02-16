@@ -1,0 +1,940 @@
+const express = require('express');
+const router = express.Router();
+const multer = require('multer');
+const { uploadFile, deleteFile, checkConnection, generateSasUrl, downloadFileBuffer } = require('../services/blobStorage');
+const { getPool, sql } = require('../db');
+
+// Configure multer for memory storage (files stored in memory as Buffer)
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 200 * 1024 * 1024, // 200MB max file size
+  },
+  fileFilter: (req, file, cb) => {
+    // Only allow PDF files
+    if (file.mimetype === 'application/pdf') {
+      cb(null, true);
+    } else {
+      cb(new Error('Only PDF files are allowed'), false);
+    }
+  }
+});
+
+// Allowed MIME types for attachments (PDF, images, common office docs)
+const ALLOWED_ATTACHMENT_TYPES = new Set([
+  'application/pdf',
+  'image/jpeg',
+  'image/png',
+  'image/gif',
+  'image/webp',
+  'image/tiff',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'text/plain',
+  'text/csv',
+]);
+
+// Multer config for RFI/Submittal attachments with file type whitelist
+const rfiAttachmentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 200 * 1024 * 1024,
+  },
+  fileFilter: (req, file, cb) => {
+    if (ALLOWED_ATTACHMENT_TYPES.has(file.mimetype)) {
+      cb(null, true);
+    } else {
+      cb(new Error('File type not allowed. Accepted: PDF, images, Word, Excel, text/CSV.'), false);
+    }
+  }
+});
+
+// Check blob storage connection status
+router.get('/status', async (req, res) => {
+  const status = await checkConnection();
+  res.json(status);
+});
+
+
+// ===== RFI PDF (generated form) — placed early to avoid route conflicts =====
+
+// Get a SAS URL to view an RFI PDF
+router.get('/rfi-pdf/:rfiId/view', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, req.params.rfiId)
+      .query('SELECT PdfUrl FROM dbo.RFIs WHERE Id = @id');
+
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: 'RFI not found' });
+    }
+
+    const pdfUrl = result.recordset[0].PdfUrl;
+    if (!pdfUrl) {
+      return res.status(404).json({ error: 'No PDF generated for this RFI' });
+    }
+
+    const sasUrl = generateSasUrl(pdfUrl, 60);
+    if (!sasUrl) {
+      return res.status(500).json({ error: 'Failed to generate secure URL' });
+    }
+
+    res.json({ success: true, url: sasUrl, expiresIn: '60 minutes' });
+  } catch (error) {
+    console.error('RFI PDF view error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Upload or replace the generated RFI PDF
+router.post('/rfi-pdf/:rfiId', upload.single('file'), async (req, res) => {
+  try {
+    const rfiId = req.params.rfiId;
+    if (!req.file) {
+      return res.status(400).json({ error: 'No file uploaded' });
+    }
+
+    const pool = await getPool();
+
+    // Get RFI including ProjectId and CompanyId, and check if it has an existing PDF
+    const existing = await pool.request()
+      .input('id', sql.Int, rfiId)
+      .query(`SELECT r.PdfUrl, r.ProjectId, p.CompanyId 
+              FROM dbo.RFIs r 
+              JOIN dbo.Projects p ON r.ProjectId = p.Id 
+              WHERE r.Id = @id`);
+
+    if (existing.recordset.length === 0) {
+      return res.status(404).json({ error: 'RFI not found' });
+    }
+
+    const { PdfUrl: oldUrl, ProjectId: projectId, CompanyId: companyId } = existing.recordset[0];
+    if (oldUrl) {
+      await deleteFile(oldUrl);
+    }
+
+    // Upload new PDF to blob with company/project folder structure
+    const folderPath = `companies/${companyId}/projects/${projectId}/rfis`;
+    const result = await uploadFile(
+      req.file.buffer,
+      req.file.originalname,
+      req.file.mimetype,
+      folderPath
+    );
+
+    if (!result.success) {
+      return res.status(500).json({ error: result.error });
+    }
+
+    // Save URL to RFIs table
+    await pool.request()
+      .input('id', sql.Int, rfiId)
+      .input('PdfUrl', sql.NVarChar(500), result.url)
+      .query('UPDATE dbo.RFIs SET PdfUrl = @PdfUrl, ModifiedDate = GETDATE() WHERE Id = @id');
+
+    res.json({ success: true, url: result.url, message: 'RFI PDF uploaded successfully' });
+  } catch (error) {
+    console.error('RFI PDF upload error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ===== Submittal PDF Routes =====
+
+// Get a SAS URL to view a Submittal PDF
+router.get('/submittal-pdf/:submittalId/view', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, req.params.submittalId)
+      .query('SELECT PdfUrl FROM dbo.SubmittalItems WHERE Id = @id');
+
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: 'Submittal not found' });
+    }
+
+    const pdfUrl = result.recordset[0].PdfUrl;
+    if (!pdfUrl) {
+      return res.status(404).json({ error: 'No PDF generated for this Submittal' });
+    }
+
+    const sasUrl = generateSasUrl(pdfUrl, 60);
+    if (!sasUrl) {
+      return res.status(500).json({ error: 'Failed to generate secure URL' });
+    }
+
+    res.json({ success: true, url: sasUrl, expiresIn: '60 minutes' });
+  } catch (error) {
+    console.error('Submittal PDF view error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Upload or replace the generated Submittal PDF
+router.post('/submittal-pdf/:submittalId', upload.single('file'), async (req, res) => {
+  try {
+    const submittalId = req.params.submittalId;
+    if (!req.file) {
+      return res.status(400).json({ error: 'No file uploaded' });
+    }
+
+    const pool = await getPool();
+
+    // Get Submittal including ProjectId and CompanyId, and check if it has an existing PDF
+    const existing = await pool.request()
+      .input('id', sql.Int, submittalId)
+      .query(`SELECT s.PdfUrl, s.ProjectId, p.CompanyId 
+              FROM dbo.SubmittalItems s 
+              JOIN dbo.Projects p ON s.ProjectId = p.Id 
+              WHERE s.Id = @id`);
+
+    if (existing.recordset.length === 0) {
+      return res.status(404).json({ error: 'Submittal not found' });
+    }
+
+    const { PdfUrl: oldUrl, ProjectId: projectId, CompanyId: companyId } = existing.recordset[0];
+    if (oldUrl) {
+      await deleteFile(oldUrl);
+    }
+
+    // Upload new PDF to blob with company/project folder structure
+    const folderPath = `companies/${companyId}/projects/${projectId}/submittals`;
+    const result = await uploadFile(
+      req.file.buffer,
+      req.file.originalname,
+      req.file.mimetype,
+      folderPath
+    );
+
+    if (!result.success) {
+      return res.status(500).json({ error: result.error });
+    }
+
+    // Save URL to SubmittalItems table
+    await pool.request()
+      .input('id', sql.Int, submittalId)
+      .input('PdfUrl', sql.NVarChar(500), result.url)
+      .query('UPDATE dbo.SubmittalItems SET PdfUrl = @PdfUrl, ModifiedDate = GETDATE() WHERE Id = @id');
+
+    res.json({ success: true, url: result.url, message: 'Submittal PDF uploaded successfully' });
+  } catch (error) {
+    console.error('Submittal PDF upload error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Apply an existing PDF URL to multiple contract section IDs (same blob, multiple records)
+// MUST be before /:id route so Express doesn't match "apply-to-siblings" as :id
+router.post('/contract-section/apply-to-siblings', async (req, res) => {
+  try {
+    const { pdfUrl, sectionIds } = req.body;
+    if (!sectionIds || !Array.isArray(sectionIds) || sectionIds.length === 0) {
+      return res.status(400).json({ error: 'sectionIds[] is required' });
+    }
+    const pool = await getPool();
+    for (const id of sectionIds) {
+      await pool.request()
+        .input('id', sql.Int, id)
+        .input('PdfUrl', sql.NVarChar(500), pdfUrl || null)
+        .query('UPDATE dbo.ContractSections SET PdfUrl = @PdfUrl WHERE Id = @id');
+    }
+    res.json({ success: true, updatedCount: sectionIds.length });
+  } catch (error) {
+    console.error('Apply PDF to siblings error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Upload PDF for a contract section
+router.post('/contract-section/:id', upload.single('file'), async (req, res) => {
+  try {
+    const contractSectionId = req.params.id;
+    
+    if (!req.file) {
+      return res.status(400).json({ error: 'No file uploaded' });
+    }
+
+    // Get the ProjectId and CompanyId for this contract section
+    const pool = await getPool();
+    const csResult = await pool.request()
+      .input('id', sql.Int, contractSectionId)
+      .query(`SELECT cs.ProjectId, p.CompanyId 
+              FROM dbo.ContractSections cs 
+              JOIN dbo.Projects p ON cs.ProjectId = p.Id 
+              WHERE cs.Id = @id`);
+
+    if (csResult.recordset.length === 0) {
+      return res.status(404).json({ error: 'Contract section not found' });
+    }
+
+    const { ProjectId: projectId, CompanyId: companyId } = csResult.recordset[0];
+
+    // Upload to blob storage with company/project folder structure
+    const folderPath = `companies/${companyId}/projects/${projectId}/contract-sections`;
+    const result = await uploadFile(
+      req.file.buffer,
+      req.file.originalname,
+      req.file.mimetype,
+      folderPath
+    );
+
+    if (!result.success) {
+      return res.status(500).json({ error: result.error });
+    }
+
+    // Update the contract section with the PDF URL
+    await pool.request()
+      .input('id', sql.Int, contractSectionId)
+      .input('PdfUrl', sql.NVarChar(500), result.url)
+      .query('UPDATE dbo.ContractSections SET PdfUrl = @PdfUrl WHERE Id = @id');
+
+    res.json({
+      success: true,
+      url: result.url,
+      message: 'PDF uploaded successfully'
+    });
+  } catch (error) {
+    console.error('Upload error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Get a secure SAS URL to view a PDF (valid for 60 minutes)
+router.get('/contract-section/:id/view', async (req, res) => {
+  try {
+    const contractSectionId = req.params.id;
+
+    // Get the PDF URL from database
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, contractSectionId)
+      .query('SELECT PdfUrl FROM dbo.ContractSections WHERE Id = @id');
+
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: 'Contract section not found' });
+    }
+
+    const pdfUrl = result.recordset[0].PdfUrl;
+    
+    if (!pdfUrl) {
+      return res.status(404).json({ error: 'No PDF attached to this contract section' });
+    }
+
+    // Generate a SAS URL with 60 minute expiry
+    const sasUrl = generateSasUrl(pdfUrl, 60);
+    
+    if (!sasUrl) {
+      return res.status(500).json({ error: 'Failed to generate secure URL' });
+    }
+
+    res.json({ 
+      success: true, 
+      url: sasUrl,
+      expiresIn: '60 minutes'
+    });
+  } catch (error) {
+    console.error('View URL error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Delete PDF from a contract section
+router.delete('/contract-section/:id', async (req, res) => {
+  try {
+    const contractSectionId = req.params.id;
+
+    // Get the current PDF URL
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, contractSectionId)
+      .query('SELECT PdfUrl FROM dbo.ContractSections WHERE Id = @id');
+
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: 'Contract section not found' });
+    }
+
+    const pdfUrl = result.recordset[0].PdfUrl;
+    
+    if (pdfUrl) {
+      // Delete from blob storage
+      await deleteFile(pdfUrl);
+    }
+
+    // Clear the PDF URL in database
+    await pool.request()
+      .input('id', sql.Int, contractSectionId)
+      .query('UPDATE dbo.ContractSections SET PdfUrl = NULL WHERE Id = @id');
+
+    res.json({ success: true, message: 'PDF deleted successfully' });
+  } catch (error) {
+    console.error('Delete error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ===== SUBMITTALS Document Upload =====
+
+// Upload PDF for a submittal item (return status document)
+router.post('/submittal-item/:id', upload.single('file'), async (req, res) => {
+  try {
+    const itemId = req.params.id;
+    
+    if (!req.file) {
+      return res.status(400).json({ error: 'No file uploaded' });
+    }
+
+    // Get the ProjectId and CompanyId via SubmittalRequirement -> Project
+    const pool = await getPool();
+    const projectResult = await pool.request()
+      .input('id', sql.Int, itemId)
+      .query(`SELECT sr.ProjectId, p.CompanyId 
+              FROM dbo.SubmittalItems si
+              JOIN dbo.SubmittalRequirements sr ON si.SubmittalRequirementId = sr.Id
+              JOIN dbo.Projects p ON sr.ProjectId = p.Id
+              WHERE si.Id = @id`);
+
+    if (projectResult.recordset.length === 0) {
+      return res.status(404).json({ error: 'Submittal item not found' });
+    }
+
+    const { ProjectId: projectId, CompanyId: companyId } = projectResult.recordset[0];
+
+    // Upload to blob storage with company/project folder structure
+    const folderPath = `companies/${companyId}/projects/${projectId}/submittals`;
+    const result = await uploadFile(
+      req.file.buffer,
+      req.file.originalname,
+      req.file.mimetype,
+      folderPath
+    );
+
+    if (!result.success) {
+      return res.status(500).json({ error: result.error });
+    }
+
+    // Update the submittal item with the document URL
+    await pool.request()
+      .input('id', sql.Int, itemId)
+      .input('ReturnStatusDocLink', sql.NVarChar(500), result.url)
+      .query('UPDATE dbo.SubmittalItems SET ReturnStatusDocLink = @ReturnStatusDocLink WHERE Id = @id');
+
+    res.json({
+      success: true,
+      url: result.url,
+      message: 'Document uploaded successfully'
+    });
+  } catch (error) {
+    console.error('Submittal item upload error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Get a secure SAS URL to view a submittal item document
+router.get('/submittal-item/:id/view', async (req, res) => {
+  try {
+    const itemId = req.params.id;
+
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, itemId)
+      .query('SELECT ReturnStatusDocLink FROM dbo.SubmittalItems WHERE Id = @id');
+
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: 'Submittal item not found' });
+    }
+
+    const docUrl = result.recordset[0].ReturnStatusDocLink;
+    
+    if (!docUrl) {
+      return res.status(404).json({ error: 'No document attached to this submittal item' });
+    }
+
+    const sasUrl = generateSasUrl(docUrl, 60);
+    
+    if (!sasUrl) {
+      return res.status(500).json({ error: 'Failed to generate secure URL' });
+    }
+
+    res.json({ 
+      success: true, 
+      url: sasUrl,
+      expiresIn: '60 minutes'
+    });
+  } catch (error) {
+    console.error('Submittal item view URL error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Delete document from a submittal item
+router.delete('/submittal-item/:id', async (req, res) => {
+  try {
+    const itemId = req.params.id;
+
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, itemId)
+      .query('SELECT ReturnStatusDocLink FROM dbo.SubmittalItems WHERE Id = @id');
+
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: 'Submittal item not found' });
+    }
+
+    const docUrl = result.recordset[0].ReturnStatusDocLink;
+    
+    if (docUrl) {
+      await deleteFile(docUrl);
+    }
+
+    await pool.request()
+      .input('id', sql.Int, itemId)
+      .query('UPDATE dbo.SubmittalItems SET ReturnStatusDocLink = NULL WHERE Id = @id');
+
+    res.json({ success: true, message: 'Document deleted successfully' });
+  } catch (error) {
+    console.error('Submittal item delete error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ---- Document Release PDF routes ----
+
+// Upload PDF for a document release
+router.post('/document/:id', upload.single('file'), async (req, res) => {
+  try {
+    const docId = req.params.id;
+    if (!req.file) {
+      return res.status(400).json({ error: 'No file uploaded' });
+    }
+
+    const pool = await getPool();
+
+    // Get document details including project info for filename construction
+    const docResult = await pool.request()
+      .input('id', sql.Int, docId)
+      .query(`SELECT d.ProjectId, d.DocNumber, d.[Group], d.RevInternal, d.DocTypeId, d.DocTitle, p.CompanyId, p.ProjectNumber, p.DocumentNumberPrefix 
+              FROM dbo.Documents d 
+              JOIN dbo.Projects p ON d.ProjectId = p.Id 
+              WHERE d.Id = @id`);
+
+    if (docResult.recordset.length === 0) {
+      return res.status(404).json({ error: 'Document not found' });
+    }
+
+    const { ProjectId: projectId, CompanyId: companyId, DocumentNumberPrefix: docPrefix, Group: group, DocNumber: docNumber, DocTypeId: docType, RevInternal: revision, DocTitle: description } = docResult.recordset[0];
+
+    // Construct filename: documentnumberprefix-group-documentnumber-documenttype-revision-description.extension
+    const fileExtension = req.file.originalname.split('.').pop() || 'pdf';
+    const sanitize = (str) => (str || '').replace(/[^a-zA-Z0-9-]/g, '');
+    const releaseFileName = `${sanitize(docPrefix)}-${sanitize(group)}-${sanitize(docNumber)}-${sanitize(docType)}-${sanitize(revision)}-${sanitize(description)}.${fileExtension}`;
+
+    // Upload to blob storage with company/project folder structure (skip timestamp for clean filenames)
+    const folderPath = `companies/${companyId}/projects/${projectId}/documents`;
+    const result = await uploadFile(req.file.buffer, releaseFileName, req.file.mimetype, folderPath, true);
+    if (!result.success) {
+      return res.status(500).json({ error: result.error });
+    }
+
+    // Look up the "Released" status ID from DocumentStatus table
+    const statusLookup = await pool.request()
+      .input('StatusName', sql.NVarChar(150), 'Released')
+      .query('SELECT Id FROM dbo.DocumentStatus WHERE StatusName = @StatusName');
+    const releasedStatusId = statusLookup.recordset.length > 0 ? statusLookup.recordset[0].Id : null;
+    await pool.request()
+      .input('id', sql.Int, docId)
+      .input('ReleaseDocLink', sql.NVarChar(500), result.url)
+      .input('ReleasedBy', sql.NVarChar(100), (req.user && req.user.username) || 'system')
+      .input('DocumentStatusId', sql.Int, releasedStatusId)
+      .query(`UPDATE dbo.Documents SET ReleaseDocLink = @ReleaseDocLink, DocumentStatusId = @DocumentStatusId, DateReleased = GETDATE(), ReleasedBy = @ReleasedBy, ModifiedDate = GETDATE() WHERE Id = @id`);
+    res.json({ success: true, url: result.url, fileName: releaseFileName, message: 'Document released and PDF uploaded successfully' });
+  } catch (error) {
+    console.error('Document upload error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// View document release PDF
+router.get('/document/:id/view', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('SELECT ReleaseDocLink FROM dbo.Documents WHERE Id = @id');
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: 'Document not found' });
+    }
+    const docUrl = result.recordset[0].ReleaseDocLink;
+    if (!docUrl) {
+      return res.status(404).json({ error: 'No release PDF attached to this document' });
+    }
+    const sasUrl = generateSasUrl(docUrl, 60);
+    if (!sasUrl) {
+      return res.status(500).json({ error: 'Failed to generate secure URL' });
+    }
+    res.json({ success: true, url: sasUrl, expiresIn: '60 minutes' });
+  } catch (error) {
+    console.error('Document view URL error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Delete document release PDF
+router.delete('/document/:id', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('SELECT ReleaseDocLink FROM dbo.Documents WHERE Id = @id');
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: 'Document not found' });
+    }
+    const docUrl = result.recordset[0].ReleaseDocLink;
+    if (docUrl) {
+      await deleteFile(docUrl);
+    }
+    await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('UPDATE dbo.Documents SET ReleaseDocLink = NULL, ModifiedDate = GETDATE() WHERE Id = @id');
+    res.json({ success: true, message: 'Release PDF deleted successfully' });
+  } catch (error) {
+    console.error('Document delete error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ===== RFI Attachments =====
+
+// Upload attachment for an RFI
+router.post('/rfi-attachment/:rfiId', rfiAttachmentUpload.single('file'), async (req, res) => {
+  try {
+    const rfiId = req.params.rfiId;
+    const attachmentType = req.body.attachmentType || 'Requestor';
+
+    if (!req.file) {
+      return res.status(400).json({ error: 'No file uploaded' });
+    }
+
+    // Get the ProjectId and CompanyId for this RFI
+    const pool = await getPool();
+    const rfiResult = await pool.request()
+      .input('rfiId', sql.Int, rfiId)
+      .query(`SELECT r.ProjectId, p.CompanyId 
+              FROM dbo.RFIs r 
+              JOIN dbo.Projects p ON r.ProjectId = p.Id 
+              WHERE r.Id = @rfiId`);
+
+    if (rfiResult.recordset.length === 0) {
+      return res.status(404).json({ error: 'RFI not found' });
+    }
+
+    const { ProjectId: projectId, CompanyId: companyId } = rfiResult.recordset[0];
+
+    // Upload to blob storage with company/project folder structure
+    const folderPath = `companies/${companyId}/projects/${projectId}/rfi-attachments`;
+    const result = await uploadFile(
+      req.file.buffer,
+      req.file.originalname,
+      req.file.mimetype,
+      folderPath
+    );
+
+    if (!result.success) {
+      return res.status(500).json({ error: result.error });
+    }
+
+    // Insert into RFIAttachments table
+    const insertResult = await pool.request()
+      .input('RFIId', sql.Int, rfiId)
+      .input('AttachmentType', sql.NVarChar(50), attachmentType)
+      .input('FileName', sql.NVarChar(500), req.file.originalname)
+      .input('FileUrl', sql.NVarChar(1000), result.url)
+      .input('UploadedBy', sql.NVarChar(100), (req.user && req.user.username) || 'system')
+      .query(`
+        INSERT INTO dbo.RFIAttachments (RFIId, AttachmentType, FileName, FileUrl, UploadedBy)
+        OUTPUT INSERTED.*
+        VALUES (@RFIId, @AttachmentType, @FileName, @FileUrl, @UploadedBy)
+      `);
+
+    res.status(201).json({
+      success: true,
+      attachment: insertResult.recordset[0],
+      message: 'Attachment uploaded successfully'
+    });
+  } catch (error) {
+    console.error('RFI attachment upload error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Get all attachments for an RFI
+router.get('/rfi-attachment/:rfiId', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('RFIId', sql.Int, req.params.rfiId)
+      .query('SELECT * FROM dbo.RFIAttachments WHERE RFIId = @RFIId ORDER BY AttachmentType, Id');
+
+    res.json(result.recordset);
+  } catch (error) {
+    console.error('Get RFI attachments error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// View (get SAS URL for) a specific RFI attachment
+router.get('/rfi-attachment/view/:id', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('SELECT FileUrl, FileName FROM dbo.RFIAttachments WHERE Id = @id');
+
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: 'Attachment not found' });
+    }
+
+    const fileUrl = result.recordset[0].FileUrl;
+    const sasUrl = generateSasUrl(fileUrl, 60);
+
+    if (!sasUrl) {
+      return res.status(500).json({ error: 'Failed to generate secure URL' });
+    }
+
+    res.json({ success: true, url: sasUrl, fileName: result.recordset[0].FileName, expiresIn: '60 minutes' });
+  } catch (error) {
+    console.error('RFI attachment view error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Download/proxy an RFI attachment (serves file bytes through server to avoid CORS)
+router.get('/rfi-attachment/download/:id', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('SELECT FileUrl, FileName FROM dbo.RFIAttachments WHERE Id = @id');
+
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: 'Attachment not found' });
+    }
+
+    const fileUrl = result.recordset[0].FileUrl;
+    const fileName = result.recordset[0].FileName;
+
+    // Download file bytes directly from Azure using SDK (no CORS issues)
+    const buffer = await downloadFileBuffer(fileUrl);
+
+    // Set appropriate headers
+    const ext = (fileName || '').toLowerCase().split('.').pop();
+    const mimeMap = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif' };
+    const contentType = mimeMap[ext] || 'application/octet-stream';
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Length', buffer.length);
+    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(fileName)}"`);
+
+    res.send(buffer);
+  } catch (error) {
+    console.error('RFI attachment download error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Delete an RFI attachment
+router.delete('/rfi-attachment/:id', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('SELECT FileUrl FROM dbo.RFIAttachments WHERE Id = @id');
+
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: 'Attachment not found' });
+    }
+
+    const fileUrl = result.recordset[0].FileUrl;
+    if (fileUrl) {
+      await deleteFile(fileUrl);
+    }
+
+    await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('DELETE FROM dbo.RFIAttachments WHERE Id = @id');
+
+    res.json({ success: true, message: 'Attachment deleted successfully' });
+  } catch (error) {
+    console.error('RFI attachment delete error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ===== Submittal Attachments =====
+
+// Upload attachment for a Submittal
+router.post('/submittal-attachment/:submittalId', rfiAttachmentUpload.single('file'), async (req, res) => {
+  try {
+    const submittalId = req.params.submittalId;
+    const attachmentType = req.body.attachmentType || 'Response';
+
+    if (!req.file) {
+      return res.status(400).json({ error: 'No file uploaded' });
+    }
+
+    // Get the ProjectId and CompanyId for this Submittal
+    const pool = await getPool();
+    const submittalResult = await pool.request()
+      .input('submittalId', sql.Int, submittalId)
+      .query(`SELECT s.ProjectId, p.CompanyId 
+              FROM dbo.SubmittalItems s 
+              JOIN dbo.Projects p ON s.ProjectId = p.Id 
+              WHERE s.Id = @submittalId`);
+
+    if (submittalResult.recordset.length === 0) {
+      return res.status(404).json({ error: 'Submittal not found' });
+    }
+
+    const { ProjectId: projectId, CompanyId: companyId } = submittalResult.recordset[0];
+
+    // Upload to blob storage with company/project folder structure
+    const folderPath = `companies/${companyId}/projects/${projectId}/submittal-attachments`;
+    const result = await uploadFile(
+      req.file.buffer,
+      req.file.originalname,
+      req.file.mimetype,
+      folderPath
+    );
+
+    if (!result.success) {
+      return res.status(500).json({ error: result.error });
+    }
+
+    // Insert into SubmittalAttachments table
+    const insertResult = await pool.request()
+      .input('SubmittalItemId', sql.Int, submittalId)
+      .input('AttachmentType', sql.NVarChar(50), attachmentType)
+      .input('FileName', sql.NVarChar(500), req.file.originalname)
+      .input('BlobUrl', sql.NVarChar(1000), result.url)
+      .input('CreatedBy', sql.NVarChar(100), (req.user && req.user.username) || 'system')
+      .query(`
+        INSERT INTO dbo.SubmittalAttachments (SubmittalItemId, AttachmentType, FileName, BlobUrl, CreatedBy)
+        OUTPUT INSERTED.*
+        VALUES (@SubmittalItemId, @AttachmentType, @FileName, @BlobUrl, @CreatedBy)
+      `);
+
+    res.status(201).json({
+      success: true,
+      attachment: insertResult.recordset[0],
+      message: 'Attachment uploaded successfully'
+    });
+  } catch (error) {
+    console.error('Submittal attachment upload error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Get all attachments for a Submittal
+router.get('/submittal-attachment/:submittalId', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('SubmittalItemId', sql.Int, req.params.submittalId)
+      .query('SELECT * FROM dbo.SubmittalAttachments WHERE SubmittalItemId = @SubmittalItemId ORDER BY AttachmentType, Id');
+
+    res.json(result.recordset);
+  } catch (error) {
+    console.error('Get Submittal attachments error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Download/proxy a Submittal attachment (serves file bytes through server to avoid CORS)
+router.get('/submittal-attachment/download/:id', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('SELECT BlobUrl, FileName FROM dbo.SubmittalAttachments WHERE Id = @id');
+
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: 'Attachment not found' });
+    }
+
+    const fileUrl = result.recordset[0].BlobUrl;
+    const fileName = result.recordset[0].FileName;
+
+    // Download file bytes directly from Azure using SDK (no CORS issues)
+    const buffer = await downloadFileBuffer(fileUrl);
+
+    // Set appropriate headers
+    const ext = (fileName || '').toLowerCase().split('.').pop();
+    const mimeMap = { pdf: 'application/pdf', jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', gif: 'image/gif' };
+    const contentType = mimeMap[ext] || 'application/octet-stream';
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Length', buffer.length);
+    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(fileName)}"`);
+
+    res.send(buffer);
+  } catch (error) {
+    console.error('Submittal attachment download error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// View (get SAS URL for) a specific Submittal attachment
+router.get('/submittal-attachment/view/:id', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('SELECT BlobUrl, FileName FROM dbo.SubmittalAttachments WHERE Id = @id');
+
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: 'Attachment not found' });
+    }
+
+    const fileUrl = result.recordset[0].BlobUrl;
+    const sasUrl = generateSasUrl(fileUrl, 60);
+
+    if (!sasUrl) {
+      return res.status(500).json({ error: 'Failed to generate secure URL' });
+    }
+
+    res.json({ success: true, url: sasUrl, fileName: result.recordset[0].FileName, expiresIn: '60 minutes' });
+  } catch (error) {
+    console.error('Submittal attachment view error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Delete a Submittal attachment
+router.delete('/submittal-attachment/:id', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('SELECT BlobUrl FROM dbo.SubmittalAttachments WHERE Id = @id');
+
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: 'Attachment not found' });
+    }
+
+    const fileUrl = result.recordset[0].BlobUrl;
+    if (fileUrl) {
+      await deleteFile(fileUrl);
+    }
+
+    await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('DELETE FROM dbo.SubmittalAttachments WHERE Id = @id');
+
+    res.json({ success: true, message: 'Attachment deleted successfully' });
+  } catch (error) {
+    console.error('Submittal attachment delete error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+module.exports = router;

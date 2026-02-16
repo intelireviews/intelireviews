@@ -1,0 +1,50 @@
+/* Global Styles */
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  background: #f8f9fa;
+  color: #333;
+  line-height: 1.6;
+}
+
+#sample {
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* Syncfusion Grid Overrides */
+.e-grid {
+  border: 1px solid #e0e0e0 !important;
+  border-radius: 8px !important;
+  box-shadow: 0 2px 10px rgba(0,0,0,0.05) !important;
+}
+
+.e-grid .e-gridheader {
+  background: #f8f9fa !important;
+  border-bottom: 2px solid #e0e0e0 !important;
+}
+
+.e-grid .e-headercell {
+  font-weight: 600 !important;
+  color: #333 !important;
+}
+
+.e-grid .e-row:hover {
+  background: #f8f9fa !important;
+}
+
+.e-toolbar {
+  background: #f8f9fa !important;
+  border-bottom: 1px solid #e0e0e0 !important;
+  padding: 10px !important;
+}
+
+.e-btn {
+  border-radius: 4px !important;
+  font-weight: 500 !important;
+}
