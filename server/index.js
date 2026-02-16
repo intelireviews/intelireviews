@@ -33,9 +33,27 @@ const tasksRouter = require('./routes/tasks');
 const app = express();
 const PORT = process.env.PORT || process.env.API_PORT || 5000;
 
-// Security headers
+// Security headers – allow MSAL to connect to Microsoft login endpoints
 app.use(helmet({
   crossOriginResourcePolicy: { policy: 'cross-origin' },
+  contentSecurityPolicy: {
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+      styleSrc: ["'self'", "'unsafe-inline'", "https://cdn.syncfusion.com"],
+      fontSrc: ["'self'", "https://cdn.syncfusion.com", "data:"],
+      imgSrc: ["'self'", "data:", "blob:", "https:"],
+      connectSrc: [
+        "'self'",
+        "https://login.microsoftonline.com",
+        "https://*.login.microsoftonline.com",
+        "https://graph.microsoft.com",
+        "https://*.blob.core.windows.net",
+      ],
+      frameSrc: ["'self'", "https://login.microsoftonline.com"],
+      formAction: ["'self'", "https://login.microsoftonline.com"],
+    },
+  },
 }));
 
 // Rate limiting
