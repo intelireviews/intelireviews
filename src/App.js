@@ -24,9 +24,8 @@ import DocumentStatusMgmt from './components/DocumentStatusMgmt';
 import TaskTypeMgmt from './components/TaskTypeMgmt';
 import Companies from './components/Companies';
 import Users from './components/Users';
-import AuthProvider from './components/AuthProvider';
+import { MsalProvider, AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
 import LoginButton from './components/LoginButton';
-import { AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
 import { loginRequest } from './authConfig';
 import { BarChart2, Calendar, TrendingUp, Network } from 'lucide-react';
 
@@ -67,7 +66,7 @@ function LoginScreen() {
   );
 }
 
-function App() {
+function App({ instance }) {
   const [sidebarVisible, setSidebarVisible] = useState(true);
   const [sidebarWidth, setSidebarWidth] = useState(250);
   const [isResizing, setIsResizing] = useState(false);
@@ -198,7 +197,7 @@ function App() {
   };
 
   return (
-    <AuthProvider>
+    <MsalProvider instance={instance}>
       <UnauthenticatedTemplate>
         <LoginScreen />
       </UnauthenticatedTemplate>
@@ -590,7 +589,7 @@ function App() {
       </div>
       </div>
       </AuthenticatedTemplate>
-    </AuthProvider>
+    </MsalProvider>
   );
 }
 

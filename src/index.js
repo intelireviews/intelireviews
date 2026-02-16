@@ -1,16 +1,29 @@
 import './license';
-
 import { createRoot } from 'react-dom/client';
 import './index.css';
 import './App.css';
 import React from 'react';
 import App from './App';
-import { ensureMsalInitialized } from './utils/auth';
+import { PublicClientApplication, EventType } from '@azure/msal-browser';
+import { msalConfig } from './authConfig';
+import { setMsalInstance } from './utils/auth';
 
-const root = createRoot(document.getElementById('sample'));
+const msalInstance = new PublicClientApplication(msalConfig);
 
-// MSAL v4 requires initialize() before any auth operations.
-// Gate the entire React render so MsalProvider receives a ready instance.
-ensureMsalInitialized().then(() => {
-  root.render(<App />);
+msalInstance.initialize().then(() => {
+  const accounts = msalInstance.getAllAccounts();
+  if (accounts.length > 0) {
+    msalInstance.setActiveAccount(accounts[0]);
+  }
+
+  msalInstance.addEventCallback((event) => {
+    if (event.eventType === EventType.LOGIN_SUCCESS && event.payload) {
+      msalInstance.setActiveAccount(event.payload.account);
+    }
+  });
+
+  setMsalInstance(msalInstance);
+
+  const root = createRoot(document.getElementById('sample'));
+  root.render(<App instance={msalInstance} />);
 });

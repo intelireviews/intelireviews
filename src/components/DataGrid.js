@@ -26,6 +26,7 @@ const SUBMITTAL_ICON_OPTIONS = [
   { value: 'check', label: 'Check', iconClass: 'e-circle-check' },
   { value: 'warning', label: 'Warning', iconClass: 'e-warning' },
   { value: 'error', label: 'Error', iconClass: 'e-circle-close' },
+  { value: 'clock', label: 'Clock', iconClass: 'e-clock' },
 ];
 
 // getCurrentUser imported from utils/auth

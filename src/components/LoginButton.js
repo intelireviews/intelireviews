@@ -35,7 +35,7 @@ const LoginButton = () => {
     const handleLogout = async () => {
         try {
             await instance.logoutPopup({
-                mainWindowRedirectUri: window.location.origin + '/',
+                mainWindowRedirectUri: '/',
             });
         } catch (err) {
             console.warn('Logout popup failed:', err?.message);

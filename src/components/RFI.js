@@ -883,38 +883,44 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
     g.drawString('RFI FORM', subHeaderFont, null, blackBrush, m, y + 18, formWidth, 12, centerFormat);
     y += headerH;
 
+    // Shared 4-column grid positions so vertical lines align across rows
+    const col1W = formWidth * 0.25;
+    const col2W = formWidth * 0.25;
+    const col3W = formWidth * 0.25;
+    const col4W = formWidth - col1W - col2W - col3W;
+    const col1X = m;
+    const col2X = m + col1W;
+    const col3X = m + col1W + col2W;
+    const col4X = m + col1W + col2W + col3W;
+
     // ======== Row: Project Info (Project Number | Plant | Customer | Customer Contract Number) ========
-    const projCol1W = formWidth * 0.25;
-    const projCol2W = formWidth * 0.25;
-    const projCol3W = formWidth * 0.25;
-    const projCol4W = formWidth - projCol1W - projCol2W - projCol3W;
-    g.drawRectangle(borderPen, m, y, projCol1W, topRowH);
-    g.drawRectangle(borderPen, m + projCol1W, y, projCol2W, topRowH);
-    g.drawRectangle(borderPen, m + projCol1W + projCol2W, y, projCol3W, topRowH);
-    g.drawRectangle(borderPen, m + projCol1W + projCol2W + projCol3W, y, projCol4W, topRowH);
-    g.drawString('1. Project Number', labelFont, null, blackBrush, m + pad, y + 2, null);
-    g.drawString(sanitize(rfi.ProjectNumber || ''), valueFont, null, blackBrush, m + pad, y + 14, null);
-    g.drawString('2. Plant', labelFont, null, blackBrush, m + projCol1W + pad, y + 2, null);
-    g.drawString(sanitize(rfi.ProjectPlant || ''), valueFont, null, blackBrush, m + projCol1W + pad, y + 14, null);
-    g.drawString('3. Customer', labelFont, null, blackBrush, m + projCol1W + projCol2W + pad, y + 2, null);
-    g.drawString(sanitize(rfi.ProjectCustomer || ''), valueFont, null, blackBrush, m + projCol1W + projCol2W + pad, y + 14, null);
-    g.drawString('4. Customer Contract Number', labelFont, null, blackBrush, m + projCol1W + projCol2W + projCol3W + pad, y + 2, null);
-    g.drawString(sanitize(rfi.ProjectContractNumber || ''), valueFont, null, blackBrush, m + projCol1W + projCol2W + projCol3W + pad, y + 14, null);
+    g.drawRectangle(borderPen, col1X, y, col1W, topRowH);
+    g.drawRectangle(borderPen, col2X, y, col2W, topRowH);
+    g.drawRectangle(borderPen, col3X, y, col3W, topRowH);
+    g.drawRectangle(borderPen, col4X, y, col4W, topRowH);
+    g.drawString('1. Project Number', labelFont, null, blackBrush, col1X + pad, y + 2, null);
+    g.drawString(sanitize(rfi.ProjectNumber || ''), valueFont, null, blackBrush, col1X + pad, y + 14, null);
+    g.drawString('2. Plant', labelFont, null, blackBrush, col2X + pad, y + 2, null);
+    g.drawString(sanitize(rfi.ProjectPlant || ''), valueFont, null, blackBrush, col2X + pad, y + 14, null);
+    g.drawString('3. Customer', labelFont, null, blackBrush, col3X + pad, y + 2, null);
+    g.drawString(sanitize(rfi.ProjectCustomer || ''), valueFont, null, blackBrush, col3X + pad, y + 14, null);
+    g.drawString('4. Customer Contract Number', labelFont, null, blackBrush, col4X + pad, y + 2, null);
+    g.drawString(sanitize(rfi.ProjectContractNumber || ''), valueFont, null, blackBrush, col4X + pad, y + 14, null);
     y += topRowH;
 
-    // ======== Row: RFI Number | Contract Section | Paragraph ========
-    const rfiNumW = formWidth * 0.2;
-    const csW = formWidth * 0.4;
-    const paraW = formWidth - rfiNumW - csW;
-    g.drawRectangle(borderPen, m, y, rfiNumW, topRowH);
-    g.drawRectangle(borderPen, m + rfiNumW, y, csW, topRowH);
-    g.drawRectangle(borderPen, m + rfiNumW + csW, y, paraW, topRowH);
-    g.drawString('5. RFI Number', labelFont, null, blackBrush, m + pad, y + 2, null);
-    g.drawString(sanitize(formatRFINumber(rfi.RFINumber)), valueFont, null, blackBrush, m + pad, y + 14, null);
-    g.drawString('6. Contract Section', labelFont, null, blackBrush, m + rfiNumW + pad, y + 2, null);
-    g.drawString(sanitize(rfi.ContractSectionName || ''), valueFont, null, blackBrush, m + rfiNumW + pad, y + 14, null);
-    g.drawString('7. Paragraph', labelFont, null, blackBrush, m + rfiNumW + csW + pad, y + 2, null);
-    g.drawString(sanitize(rfi.ContractParagraphName || ''), valueFont, null, blackBrush, m + rfiNumW + csW + pad, y + 14, null);
+    // ======== Row: RFI Number | Contract Section | Paragraph | Status ========
+    g.drawRectangle(borderPen, col1X, y, col1W, topRowH);
+    g.drawRectangle(borderPen, col2X, y, col2W, topRowH);
+    g.drawRectangle(borderPen, col3X, y, col3W, topRowH);
+    g.drawRectangle(borderPen, col4X, y, col4W, topRowH);
+    g.drawString('5. RFI Number', labelFont, null, blackBrush, col1X + pad, y + 2, null);
+    g.drawString(sanitize(formatRFINumber(rfi.RFINumber)), valueFont, null, blackBrush, col1X + pad, y + 14, null);
+    g.drawString('6. Contract Section', labelFont, null, blackBrush, col2X + pad, y + 2, null);
+    g.drawString(sanitize(rfi.ContractSectionName || ''), valueFont, null, blackBrush, col2X + pad, y + 14, null);
+    g.drawString('7. Paragraph', labelFont, null, blackBrush, col3X + pad, y + 2, null);
+    g.drawString(sanitize(rfi.ContractParagraphName || ''), valueFont, null, blackBrush, col3X + pad, y + 14, null);
+    g.drawString('Status', labelFont, null, blackBrush, col4X + pad, y + 2, null);
+    g.drawString(sanitize(rfi.Status || ''), valueFont, null, blackBrush, col4X + pad, y + 14, null);
     y += topRowH;
 
     // ======== SECTION I - REQUESTOR ========
@@ -924,35 +930,32 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
     y += secBarH;
 
     // ======== Row: Requested By | Requested Date | Due Date | Priority ========
-    const reqByW = formWidth * 0.30;
-    const reqDateW = formWidth * 0.25;
-    const dueDateW = formWidth * 0.25;
-    const priorityW = formWidth - reqByW - reqDateW - dueDateW;
-    g.drawRectangle(borderPen, m, y, reqByW, reqRowH);
-    g.drawRectangle(borderPen, m + reqByW, y, reqDateW, reqRowH);
-    g.drawRectangle(borderPen, m + reqByW + reqDateW, y, dueDateW, reqRowH);
-    g.drawRectangle(borderPen, m + reqByW + reqDateW + dueDateW, y, priorityW, reqRowH);
-    g.drawString('8. Requested By', labelFont, null, blackBrush, m + pad, y + 2, null);
-    g.drawString(sanitize(rfi.BallInCourt || rfi.CreatedBy || ''), valueFont, null, blackBrush, m + pad, y + 14, null);
-    g.drawString('9. Requested Date', labelFont, null, blackBrush, m + reqByW + pad, y + 2, null);
-    g.drawString(fmtDate(rfi.RequestedDate || rfi.CreatedDate), valueFont, null, blackBrush, m + reqByW + pad, y + 14, null);
-    g.drawString('10. Due Date', labelFont, null, blackBrush, m + reqByW + reqDateW + pad, y + 2, null);
-    g.drawString(fmtDate(rfi.DueDate), valueFont, null, blackBrush, m + reqByW + reqDateW + pad, y + 14, null);
-    g.drawString('11. Priority', labelFont, null, blackBrush, m + reqByW + reqDateW + dueDateW + pad, y + 2, null);
-    g.drawString(sanitize(rfi.Priority || ''), valueFont, null, blackBrush, m + reqByW + reqDateW + dueDateW + pad, y + 14, null);
+    g.drawRectangle(borderPen, col1X, y, col1W, reqRowH);
+    g.drawRectangle(borderPen, col2X, y, col2W, reqRowH);
+    g.drawRectangle(borderPen, col3X, y, col3W, reqRowH);
+    g.drawRectangle(borderPen, col4X, y, col4W, reqRowH);
+    g.drawString('8. Requested By', labelFont, null, blackBrush, col1X + pad, y + 2, null);
+    g.drawString(sanitize(rfi.BallInCourt || rfi.CreatedBy || ''), valueFont, null, blackBrush, col1X + pad, y + 14, null);
+    g.drawString('9. Requested Date', labelFont, null, blackBrush, col2X + pad, y + 2, null);
+    g.drawString(fmtDate(rfi.RequestedDate || rfi.CreatedDate), valueFont, null, blackBrush, col2X + pad, y + 14, null);
+    g.drawString('10. Due Date', labelFont, null, blackBrush, col3X + pad, y + 2, null);
+    g.drawString(fmtDate(rfi.DueDate), valueFont, null, blackBrush, col3X + pad, y + 14, null);
+    g.drawString('11. Priority', labelFont, null, blackBrush, col4X + pad, y + 2, null);
+    g.drawString(sanitize(rfi.Priority || ''), valueFont, null, blackBrush, col4X + pad, y + 14, null);
     y += reqRowH;
 
     // ======== Row: Schedule Impact | Cost Impact | Previous RFI Reference ========
-    const impCol1 = formWidth * 0.33;
-    const impCol2 = formWidth * 0.33;
-    const impCol3 = formWidth - impCol1 - impCol2;
-    g.drawRectangle(borderPen, m, y, impCol1, impactH);
-    g.drawRectangle(borderPen, m + impCol1, y, impCol2, impactH);
-    g.drawRectangle(borderPen, m + impCol1 + impCol2, y, impCol3, impactH);
+    // Use shared column positions so vertical lines align with rows above
+    const impCol1W = col1W;
+    const impCol2W = col2W;
+    const impCol3W = formWidth - impCol1W - impCol2W;
+    g.drawRectangle(borderPen, col1X, y, impCol1W, impactH);
+    g.drawRectangle(borderPen, col2X, y, impCol2W, impactH);
+    g.drawRectangle(borderPen, col3X, y, impCol3W, impactH);
 
-    g.drawString('12. Schedule Impact', labelFont, null, blackBrush, m + pad, y + 2, null);
+    g.drawString('12. Schedule Impact', labelFont, null, blackBrush, col1X + pad, y + 2, null);
     const schOpts = ['Yes', 'No', 'Unknown'];
-    let sx = m + pad;
+    let sx = col1X + pad;
     schOpts.forEach(opt => {
       const checked = (rfi.ScheduleImpact || '').toLowerCase() === opt.toLowerCase();
       g.drawRectangle(borderPen, sx, y + 15, 8, 8);
@@ -964,9 +967,9 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
       sx += opt.length * 5 + 22;
     });
 
-    g.drawString('13. Cost Impact', labelFont, null, blackBrush, m + impCol1 + pad, y + 2, null);
+    g.drawString('13. Cost Impact', labelFont, null, blackBrush, col2X + pad, y + 2, null);
     const costOpts = ['Yes', 'No', 'Unknown'];
-    let cx = m + impCol1 + pad;
+    let cx = col2X + pad;
     costOpts.forEach(opt => {
       const checked = (rfi.CostImpact || '').toLowerCase() === opt.toLowerCase();
       g.drawRectangle(borderPen, cx, y + 15, 8, 8);
@@ -978,8 +981,8 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
       cx += opt.length * 5 + 22;
     });
 
-    g.drawString('14. Previous RFI Reference', labelFont, null, blackBrush, m + impCol1 + impCol2 + pad, y + 2, null);
-    g.drawString(sanitize(rfi.PreviousRFIReference || ''), valueFont, null, blackBrush, m + impCol1 + impCol2 + pad, y + 14, null);
+    g.drawString('14. Previous RFI Reference', labelFont, null, blackBrush, col3X + pad, y + 2, null);
+    g.drawString(sanitize(rfi.PreviousRFIReference || ''), valueFont, null, blackBrush, col3X + pad, y + 14, null);
     y += impactH;
 
     // ======== Subject ========
