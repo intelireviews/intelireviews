@@ -26,10 +26,46 @@ import Companies from './components/Companies';
 import Users from './components/Users';
 import AuthProvider from './components/AuthProvider';
 import LoginButton from './components/LoginButton';
-import { AuthenticatedTemplate, UnauthenticatedTemplate } from '@azure/msal-react';
+import { AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
 import { loginRequest } from './authConfig';
-import { getMsalInstance } from './utils/auth';
 import { BarChart2, Calendar, TrendingUp, Network } from 'lucide-react';
+
+/**
+ * Login screen shown to unauthenticated users.
+ * Uses useMsal() hook so it shares the same MSAL instance as MsalProvider.
+ */
+function LoginScreen() {
+  const { instance } = useMsal();
+
+  const handleLogin = async () => {
+    try {
+      await instance.loginPopup(loginRequest);
+    } catch (err) {
+      console.warn('Login popup failed:', err?.message);
+    }
+  };
+
+  return (
+    <div className="login-screen">
+      <div className="login-card">
+        <div className="login-logo">
+          <span className="e-icons e-settings login-logo-icon"></span>
+        </div>
+        <h1 className="login-title">Inteli Management System</h1>
+        <p className="login-subtitle">Sign in with your Microsoft account to continue</p>
+        <button className="login-screen-btn" onClick={handleLogin}>
+          <svg className="login-ms-icon" viewBox="0 0 21 21" xmlns="http://www.w3.org/2000/svg">
+            <rect x="1" y="1" width="9" height="9" fill="#f25022"/>
+            <rect x="11" y="1" width="9" height="9" fill="#7fba00"/>
+            <rect x="1" y="11" width="9" height="9" fill="#00a4ef"/>
+            <rect x="11" y="11" width="9" height="9" fill="#ffb900"/>
+          </svg>
+          Sign In with Microsoft
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function App() {
   const [sidebarVisible, setSidebarVisible] = useState(true);
@@ -161,36 +197,10 @@ function App() {
     document.removeEventListener('mouseup', handleMouseUp);
   };
 
-  const handleUnauthLogin = async () => {
-    try {
-      const instance = getMsalInstance();
-      await instance.loginPopup(loginRequest);
-    } catch (err) {
-      console.warn('Login popup failed:', err?.message);
-    }
-  };
-
   return (
     <AuthProvider>
       <UnauthenticatedTemplate>
-        <div className="login-screen">
-          <div className="login-card">
-            <div className="login-logo">
-              <span className="e-icons e-settings login-logo-icon"></span>
-            </div>
-            <h1 className="login-title">Inteli Management System</h1>
-            <p className="login-subtitle">Sign in with your Microsoft account to continue</p>
-            <button className="login-screen-btn" onClick={handleUnauthLogin}>
-              <svg className="login-ms-icon" viewBox="0 0 21 21" xmlns="http://www.w3.org/2000/svg">
-                <rect x="1" y="1" width="9" height="9" fill="#f25022"/>
-                <rect x="11" y="1" width="9" height="9" fill="#7fba00"/>
-                <rect x="1" y="11" width="9" height="9" fill="#00a4ef"/>
-                <rect x="11" y="11" width="9" height="9" fill="#ffb900"/>
-              </svg>
-              Sign In with Microsoft
-            </button>
-          </div>
-        </div>
+        <LoginScreen />
       </UnauthenticatedTemplate>
       <AuthenticatedTemplate>
       <div className="app">

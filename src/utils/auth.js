@@ -3,6 +3,7 @@ import { msalConfig, loginRequest } from '../authConfig';
 
 // Shared MSAL instance (same one used by AuthProvider)
 let msalInstance = null;
+let initPromise = null;
 
 export function setMsalInstance(instance) {
   msalInstance = instance;
@@ -13,6 +14,21 @@ export function getMsalInstance() {
     msalInstance = new PublicClientApplication(msalConfig);
   }
   return msalInstance;
+}
+
+/**
+ * Initialize the MSAL instance. Must be called (and awaited) before
+ * any login/token operations or before passing to MsalProvider.
+ * Safe to call multiple times -- returns the same promise.
+ */
+export function ensureMsalInitialized() {
+  if (!initPromise) {
+    const instance = getMsalInstance();
+    initPromise = instance.initialize().then(() => {
+      return instance.handleRedirectPromise().catch(() => {});
+    });
+  }
+  return initPromise;
 }
 
 /**
