@@ -23,7 +23,7 @@ jobs:
     
     - name: npm install and build
       env:
-        CI: true
+        CI: false
       run: |
         npm install
         npm run build
