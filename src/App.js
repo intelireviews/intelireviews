@@ -47,7 +47,7 @@ function LoginScreen() {
     <div className="login-screen">
       <div className="login-card">
         <div className="login-logo">
-          <span className="e-icons e-settings login-logo-icon"></span>
+          <img src="/logo.png" alt="Inteli Management System" className="login-logo-img" />
         </div>
         <h1 className="login-title">Inteli Management System</h1>
         <p className="login-subtitle">Sign in with your Microsoft account to continue</p>

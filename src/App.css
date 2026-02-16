@@ -1082,9 +1082,10 @@
   margin-bottom: 20px;
 }
 
-.login-logo-icon {
-  font-size: 48px;
-  color: #0078d4;
+.login-logo-img {
+  width: 80px;
+  height: 80px;
+  object-fit: contain;
 }
 
 .login-title {
