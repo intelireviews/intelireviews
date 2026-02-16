@@ -26,6 +26,17 @@ jobs:
         npm install
         npm run build
 
+    - name: Create deployment package
+      run: |
+        mkdir deploy
+        cp -r build deploy/build
+        cp -r server deploy/server
+        cp package.json deploy/
+        cp package-lock.json deploy/
+        cd deploy
+        npm install --omit=dev
+        cd ..
+
     - name: Login to Azure
       uses: azure/login@v2
       with:
@@ -35,4 +46,4 @@ jobs:
       uses: azure/webapps-deploy@v3
       with: 
         app-name: 'inteliplanning'
-        package: .
+        package: deploy
