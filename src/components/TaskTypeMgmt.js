@@ -2,7 +2,7 @@ import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { GridComponent, ColumnsDirective, ColumnDirective, Sort, Inject, Toolbar, Filter, Edit, Resize, Selection } from '@syncfusion/ej2-react-grids';
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
 import API_BASE_URL from '../config/api';
-import { getCurrentUser, getAuthHeaders } from '../utils/auth';
+import { getAuthHeaders } from '../utils/auth';
 
 const API_URL = `${API_BASE_URL}/api/task-types`;
 const STATUSES_API_URL = `${API_BASE_URL}/api/statuses`;
@@ -27,18 +27,13 @@ function TaskTypeMgmt({ projectId }) {
     setTimeout(() => setNotification(null), 6000);
   };
 
-  const apiHeaders = {
-    'Content-Type': 'application/json',
-    'x-username': getCurrentUser(),
-  };
-
   const fetchTaskTypes = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
       const url = projectId ? `${API_URL}?projectId=${projectId}` : API_URL;
       const response = await fetch(url, {
-        headers: { 'x-username': getCurrentUser() },
+        headers: await getAuthHeaders(),
       });
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -59,7 +54,7 @@ function TaskTypeMgmt({ projectId }) {
 
   const fetchStatuses = useCallback(async () => {
     try {
-      const response = await fetch(STATUSES_API_URL);
+      const response = await fetch(STATUSES_API_URL, { headers: await getAuthHeaders() });
       if (response.ok) {
         const data = await response.json();
         const names = data.map(s => s.Name);
@@ -73,7 +68,7 @@ function TaskTypeMgmt({ projectId }) {
 
   const fetchProjects = useCallback(async () => {
     try {
-      const response = await fetch(PROJECTS_API_URL);
+      const response = await fetch(PROJECTS_API_URL, { headers: await getAuthHeaders() });
       if (response.ok) {
         const data = await response.json();
         setProjects(data);
@@ -92,7 +87,7 @@ function TaskTypeMgmt({ projectId }) {
     try {
       const response = await fetch(`${API_URL}/copy-from-project`, {
         method: 'POST',
-        headers: apiHeaders,
+        headers: await getAuthHeaders(),
         body: JSON.stringify({
           sourceProjectId: parseInt(selectedSourceProject),
           targetProjectId: projectId,
@@ -234,7 +229,7 @@ function TaskTypeMgmt({ projectId }) {
         if (args.action === 'add') {
           const response = await fetch(API_URL, {
             method: 'POST',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               Name: args.data.Name,
               KPIRelevance: args.data.KPIRelevance || 'Yes',
@@ -250,7 +245,7 @@ function TaskTypeMgmt({ projectId }) {
         } else if (args.action === 'edit') {
           const response = await fetch(`${API_URL}/${args.data.Id}`, {
             method: 'PUT',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               Name: args.data.Name,
               KPIRelevance: args.data.KPIRelevance || 'Yes',
@@ -275,7 +270,7 @@ function TaskTypeMgmt({ projectId }) {
         for (const record of deletedRecords) {
           const response = await fetch(`${API_URL}/${record.Id}`, {
             method: 'DELETE',
-            headers: { 'x-username': getCurrentUser() },
+            headers: await getAuthHeaders(),
           });
           if (!response.ok) {
             const err = await response.json();
@@ -303,7 +298,7 @@ function TaskTypeMgmt({ projectId }) {
         try {
           const response = await fetch(API_URL, {
             method: 'POST',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               Name: `${selected.Name} (Copy)`,
               KPIRelevance: selected.KPIRelevance,

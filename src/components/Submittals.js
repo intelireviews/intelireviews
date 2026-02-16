@@ -6,7 +6,7 @@ import { PdfDocument, PdfStandardFont, PdfFontFamily, PdfFontStyle, PdfSolidBrus
 import { PDFDocument as PDFLib, rgb, StandardFonts } from 'pdf-lib';
 import './Submittals.css';
 import API_BASE_URL from '../config/api';
-import { getCurrentUser, getAuthHeaders } from '../utils/auth';
+import { getAuthHeaders } from '../utils/auth';
 import { sanitizeHtml } from '../utils/sanitize';
 
 const SUBMITTALS_API = `${API_BASE_URL}/api/submittals`;
@@ -16,8 +16,6 @@ const SUBMITTAL_STATUSES_API = `${API_BASE_URL}/api/submittal-workflow-status`;
 const RETURN_STATUSES_API = `${API_BASE_URL}/api/submittal-statuses`;
 const SUBMITTAL_DOCUMENTS_API = `${API_BASE_URL}/api/submittal-documents`;
 const SUBMITTAL_ATTACHMENTS_API = `${API_BASE_URL}/api/upload/submittal-attachment`;
-
-// getCurrentUser imported from utils/auth
 
 const PRIORITY_OPTIONS = ['Low', 'Medium', 'High', 'Critical'];
 const REVIEW_INTENT_OPTIONS = ['For Information', 'For Approval'];
@@ -461,11 +459,6 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
     setTimeout(() => setNotification(null), 6000);
   };
 
-  const apiHeaders = {
-    'Content-Type': 'application/json',
-    'x-username': getCurrentUser(),
-  };
-
   // Save current grid visual state (scroll position + collapsed groups)
   const saveGridState = useCallback(() => {
     if (!gridRef.current) return;
@@ -493,7 +486,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
       setError(null);
       const url = `${SUBMITTALS_API}?projectId=${projectId || 1}${showObsolete ? '&showObsolete=true' : ''}`;
       const response = await fetch(url, {
-        headers: { 'x-username': getCurrentUser() },
+        headers: await getAuthHeaders(),
       });
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -928,7 +921,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
         if (args.action === 'add') {
           const response = await fetch(SUBMITTALS_API, {
             method: 'POST',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               ProjectId: projectId || 1,
               SubmittalNumber: args.data.SubmittalNumber,
@@ -957,7 +950,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
         } else if (args.action === 'edit') {
           const response = await fetch(`${SUBMITTALS_API}/${args.data.Id}`, {
             method: 'PUT',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               ProjectId: projectId || 1,
               SubmittalNumber: args.data.SubmittalNumber,
@@ -995,7 +988,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
         for (const record of deletedRecords) {
           const response = await fetch(`${SUBMITTALS_API}/${record.Id}`, {
             method: 'DELETE',
-            headers: { 'x-username': getCurrentUser() },
+            headers: await getAuthHeaders(),
           });
           if (!response.ok) {
             const err = await response.json();
@@ -1071,7 +1064,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
     try {
       const response = await fetch(`${SUBMITTALS_API}/${selectedSubmittal.Id}`, {
         method: 'PATCH',
-        headers: apiHeaders,
+        headers: await getAuthHeaders(),
         body: JSON.stringify({ 
           SubmittalStatusId: submittalStatusesRef.current.find(s => s.StatusName === 'Released')?.Id,
           confirmIdentical: shouldConfirm 
@@ -1122,7 +1115,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
       try {
         const response = await fetch(`${SUBMITTALS_API}/${selectedSubmittal.Id}/revise`, {
           method: 'POST',
-          headers: apiHeaders,
+          headers: await getAuthHeaders(),
           body: JSON.stringify({
             copyRemarks: true,      // Keep existing remarks
             copyVariance: true,     // Keep variance toggle
@@ -1167,7 +1160,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
     try {
       const response = await fetch(`${SUBMITTALS_API}/${selectedSubmittal.Id}/revise`, {
         method: 'POST',
-        headers: apiHeaders,
+        headers: await getAuthHeaders(),
         body: JSON.stringify({
           copyRemarks: reviseOptions.copyRemarks,
           copyVariance: reviseOptions.copyVariance,
@@ -1233,7 +1226,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
     try {
       // Check if there's a previous revision to restore
       const response = await fetch(`${SUBMITTALS_API}/${selectedSubmittal.Id}/cancel-revision-info`, {
-        headers: apiHeaders,
+        headers: await getAuthHeaders(),
       });
       if (!response.ok) {
         const err = await response.json();
@@ -1255,7 +1248,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
       if (cancelRevisionInfo?.type === 'delete') {
         const response = await fetch(`${SUBMITTALS_API}/${selectedSubmittal.Id}`, {
           method: 'DELETE',
-          headers: apiHeaders,
+          headers: await getAuthHeaders(),
         });
         if (!response.ok) {
           const err = await response.json();
@@ -1271,7 +1264,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
       
       const response = await fetch(`${SUBMITTALS_API}/${selectedSubmittal.Id}/cancel-revision`, {
         method: 'POST',
-        headers: apiHeaders,
+        headers: await getAuthHeaders(),
       });
       if (!response.ok) {
         const err = await response.json();
@@ -1327,7 +1320,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
     try {
       const response = await fetch(`${SUBMITTALS_API}/${selectedSubmittal.Id}/transmit`, {
         method: 'POST',
-        headers: apiHeaders,
+        headers: await getAuthHeaders(),
         body: JSON.stringify({ 
           TransmittalNumber: transmittalNumber,
           confirmIdentical: shouldConfirm
@@ -1401,7 +1394,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
     try {
       const response = await fetch(SUBMITTALS_API, {
         method: 'POST',
-        headers: apiHeaders,
+        headers: await getAuthHeaders(),
         body: JSON.stringify({
           ProjectId: projectId || 1,
           SubmittalNumber: copySource.SubmittalNumber,
@@ -1534,7 +1527,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
       try {
         const response = await fetch(`${SUBMITTAL_ATTACHMENTS_API}/${submittalId}`, {
           method: 'POST',
-          headers: { 'x-username': getCurrentUser() },
+          headers: await getAuthHeaders(),
           body: formData
         });
         
@@ -1557,7 +1550,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
   const handleAttachmentView = async (attachmentId) => {
     try {
       const response = await fetch(`${SUBMITTAL_ATTACHMENTS_API}/view/${attachmentId}`, {
-        headers: { 'x-username': getCurrentUser() }
+        headers: await getAuthHeaders()
       });
       const result = await response.json();
       if (response.ok && result.url) window.open(result.url, '_blank');
@@ -1572,7 +1565,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
     try {
       const response = await fetch(`${SUBMITTAL_ATTACHMENTS_API}/${attachmentId}`, {
         method: 'DELETE',
-        headers: { 'x-username': getCurrentUser() }
+        headers: await getAuthHeaders()
       });
       if (!response.ok) throw new Error('Failed to delete attachment');
       setEditedSubmittal(prev => ({
@@ -2200,7 +2193,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
   const fetchPrintAttachmentBytes = async (attId) => {
     // Download through server-side proxy (avoids CORS with Azure)
     const res = await fetch(`${API_BASE_URL}/api/upload/submittal-attachment/download/${attId}`, {
-      headers: { 'x-username': getCurrentUser() }
+      headers: await getAuthHeaders()
     });
     if (!res.ok) {
       const errText = await res.text();
@@ -2429,7 +2422,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
 
       const response = await fetch(url, {
         method,
-        headers: apiHeaders,
+        headers: await getAuthHeaders(),
         body: JSON.stringify(editedSubmittal),
       });
 

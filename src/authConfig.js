@@ -27,3 +27,12 @@ export const msalConfig = {
 export const loginRequest = {
     scopes: ['User.Read'],
 };
+
+/**
+ * Scopes for acquiring an access token for our own backend API.
+ * The audience of the resulting token will match AZURE_AD_CLIENT_ID,
+ * which is what the backend auth middleware validates.
+ */
+export const apiTokenRequest = {
+    scopes: [`api://${process.env.REACT_APP_CLIENT_ID || 'your-client-id-here'}/access_as_user`],
+};

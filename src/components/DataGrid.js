@@ -3,7 +3,7 @@ import { GridComponent, ColumnsDirective, ColumnDirective, Sort, Inject, Toolbar
 import { TreeGridComponent, ColumnsDirective as TreeColumnsDirective, ColumnDirective as TreeColumnDirective, Inject as TreeInject, Sort as TreeSort, Filter as TreeFilter, Resize as TreeResize, Selection as TreeSelection } from '@syncfusion/ej2-react-treegrid';
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
 import API_BASE_URL from '../config/api';
-import { getCurrentUser, getAuthHeaders } from '../utils/auth';
+import { getAuthHeaders, getAuthHeadersMultipart } from '../utils/auth';
 
 const DOCUMENTS_API = `${API_BASE_URL}/api/documents`;
 const DOCUMENT_TYPES_API = `${API_BASE_URL}/api/document-types`;
@@ -28,8 +28,6 @@ const SUBMITTAL_ICON_OPTIONS = [
   { value: 'error', label: 'Error', iconClass: 'e-circle-close' },
   { value: 'clock', label: 'Clock', iconClass: 'e-clock' },
 ];
-
-// getCurrentUser imported from utils/auth
 
 function DataGrid({ projectId }) {
   const [showSubmittalModal, setShowSubmittalModal] = useState(false);
@@ -70,11 +68,6 @@ function DataGrid({ projectId }) {
     setTimeout(() => setNotification(null), 6000);
   };
 
-  const apiHeaders = {
-    'Content-Type': 'application/json',
-    'x-username': getCurrentUser(),
-  };
-
   // Save current grid visual state (scroll position + collapsed groups)
   const saveGridState = useCallback(() => {
     if (!gridRef.current) return;
@@ -98,7 +91,8 @@ function DataGrid({ projectId }) {
   const fetchDocuments = useCallback(async () => {
     try {
       const url = projectId ? `${DOCUMENTS_API}?projectId=${projectId}` : DOCUMENTS_API;
-      const response = await fetch(url, { headers: { 'x-username': getCurrentUser() } });
+      const headers = await getAuthHeaders();
+      const response = await fetch(url, { headers });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       const newJson = JSON.stringify(data);
@@ -118,7 +112,8 @@ function DataGrid({ projectId }) {
   const fetchSubmittals = useCallback(async () => {
     try {
       const url = projectId ? `${SUBMITTALS_API}?projectId=${projectId}` : SUBMITTALS_API;
-      const response = await fetch(url, { headers: { 'x-username': getCurrentUser() } });
+      const headers = await getAuthHeaders();
+      const response = await fetch(url, { headers });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
       setSubmittalItemsData(data);
@@ -132,7 +127,8 @@ function DataGrid({ projectId }) {
       const url = projectId
         ? `${TASKS_API}?projectId=${projectId}&documentLinkable=1`
         : `${TASKS_API}?documentLinkable=1`;
-      const response = await fetch(url, { headers: { 'x-username': getCurrentUser() } });
+      const headers = await getAuthHeaders();
+      const response = await fetch(url, { headers });
       if (response.ok) {
         const data = await response.json();
         setLinkableTasks(data);
@@ -147,42 +143,46 @@ function DataGrid({ projectId }) {
     fetchDocuments();
     fetchSubmittals();
     fetchLinkableTasks();
-    fetch(DOCUMENT_TYPES_API, { headers: { 'x-username': getCurrentUser() } })
-      .then(res => res.json())
-      .then(data => { setDocumentTypes(data); documentTypesRef.current = data.map(dt => dt.Type); })
-      .catch(() => { /* Error handled silently */ });
-    fetch(`${GROUPS_API}?projectId=${projectId || 1}`, { headers: { 'x-username': getCurrentUser() } })
-      .then(res => res.json())
-      .then(data => { setGroups(data); groupsRef.current = data; })
-      .catch(() => { /* Error handled silently */ });
-    fetch(SUBMITTAL_STATUSES_API, { headers: { 'x-username': getCurrentUser() } })
-      .then(res => res.json())
-      .then(data => {
-        const colorMap = {};
-        const iconMap = {};
-        data.forEach(s => { colorMap[s.StatusName] = s.Color; if (s.Icon) iconMap[s.StatusName] = s.Icon; });
-        setSubmittalStatusColors(colorMap);
-        setSubmittalStatusIcons(iconMap);
-      })
-      .catch(() => { /* Error handled silently */ });
-    fetch(`${RETURN_STATUSES_API}?projectId=${projectId || 1}`, { headers: { 'x-username': getCurrentUser() } })
-      .then(res => res.json())
-      .then(data => {
-        const colorMap = {};
-        const iconMap = {};
-        data.forEach(s => { colorMap[s.StatusName] = s.Color; if (s.Icon) iconMap[s.StatusName] = s.Icon; });
-        setReturnStatusColors(colorMap);
-        setReturnStatusIcons(iconMap);
-      })
-      .catch(() => { /* Error handled silently */ });
-    fetch(DOC_STATUS_API, { headers: { 'x-username': getCurrentUser() } })
-      .then(res => res.json())
-      .then(data => {
-        const iconMap = {};
-        data.forEach(s => { if (s.Icon) iconMap[s.StatusName] = s.Icon; });
-        setDocStatusIcons(iconMap);
-      })
-      .catch(() => { /* Error handled silently */ });
+    const loadLookups = async () => {
+      const headers = await getAuthHeaders();
+      fetch(DOCUMENT_TYPES_API, { headers })
+        .then(res => res.json())
+        .then(data => { setDocumentTypes(data); documentTypesRef.current = data.map(dt => dt.Type); })
+        .catch(() => { /* Error handled silently */ });
+      fetch(`${GROUPS_API}?projectId=${projectId || 1}`, { headers })
+        .then(res => res.json())
+        .then(data => { setGroups(data); groupsRef.current = data; })
+        .catch(() => { /* Error handled silently */ });
+      fetch(SUBMITTAL_STATUSES_API, { headers })
+        .then(res => res.json())
+        .then(data => {
+          const colorMap = {};
+          const iconMap = {};
+          data.forEach(s => { colorMap[s.StatusName] = s.Color; if (s.Icon) iconMap[s.StatusName] = s.Icon; });
+          setSubmittalStatusColors(colorMap);
+          setSubmittalStatusIcons(iconMap);
+        })
+        .catch(() => { /* Error handled silently */ });
+      fetch(`${RETURN_STATUSES_API}?projectId=${projectId || 1}`, { headers })
+        .then(res => res.json())
+        .then(data => {
+          const colorMap = {};
+          const iconMap = {};
+          data.forEach(s => { colorMap[s.StatusName] = s.Color; if (s.Icon) iconMap[s.StatusName] = s.Icon; });
+          setReturnStatusColors(colorMap);
+          setReturnStatusIcons(iconMap);
+        })
+        .catch(() => { /* Error handled silently */ });
+      fetch(DOC_STATUS_API, { headers })
+        .then(res => res.json())
+        .then(data => {
+          const iconMap = {};
+          data.forEach(s => { if (s.Icon) iconMap[s.StatusName] = s.Icon; });
+          setDocStatusIcons(iconMap);
+        })
+        .catch(() => { /* Error handled silently */ });
+    };
+    loadLookups();
   }, [fetchDocuments, fetchSubmittals, fetchLinkableTasks, projectId]);
 
   // Filter out obsolete/cancelled documents unless toggle is on
@@ -258,7 +258,8 @@ function DataGrid({ projectId }) {
     const handleClick = async (e) => {
       e.stopPropagation();
       try {
-        const response = await fetch(`${API_BASE_URL}/api/upload/document/${props.Id}/view`);
+        const headers = await getAuthHeaders();
+        const response = await fetch(`${API_BASE_URL}/api/upload/document/${props.Id}/view`, { headers });
         const result = await response.json();
         if (response.ok && result.url) window.open(result.url, '_blank');
         else showNotification(result.error || 'Failed to get document URL', 'error');
@@ -308,8 +309,9 @@ function DataGrid({ projectId }) {
       showNotification(`Uploading "${file.name}"...`, 'info');
       const formData = new FormData();
       formData.append('file', file);
+      const uploadHeaders = await getAuthHeadersMultipart();
       const response = await fetch(`${API_BASE_URL}/api/upload/document/${releaseRecord.Id}`, {
-        method: 'POST', headers: { 'x-username': getCurrentUser() }, body: formData
+        method: 'POST', headers: uploadHeaders, body: formData
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Upload failed');
@@ -325,7 +327,8 @@ function DataGrid({ projectId }) {
   const handleReleaseDocView = async () => {
     if (!releaseRecord) return;
     try {
-      const response = await fetch(`${API_BASE_URL}/api/upload/document/${releaseRecord.Id}/view`);
+      const headers = await getAuthHeaders();
+      const response = await fetch(`${API_BASE_URL}/api/upload/document/${releaseRecord.Id}/view`, { headers });
       const result = await response.json();
       if (response.ok && result.url) window.open(result.url, '_blank');
       else showNotification(result.error || 'Failed to get document URL', 'error');
@@ -337,8 +340,9 @@ function DataGrid({ projectId }) {
   const handleReleaseDocDelete = async () => {
     if (!releaseRecord) return;
     try {
+      const deleteHeaders = await getAuthHeaders();
       const response = await fetch(`${API_BASE_URL}/api/upload/document/${releaseRecord.Id}`, {
-        method: 'DELETE', headers: { 'x-username': getCurrentUser() }
+        method: 'DELETE', headers: deleteHeaders
       });
       if (!response.ok) throw new Error('Failed to delete document');
       showNotification('Release PDF deleted.', 'success');
@@ -375,8 +379,9 @@ function DataGrid({ projectId }) {
     setShowReviseModal(false);
     setReviseRecord(null);
     try {
+      const headers = await getAuthHeaders();
       const response = await fetch(`${DOCUMENTS_API}/${doc.Id}/revise`, {
-        method: 'POST', headers: apiHeaders
+        method: 'POST', headers
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Failed to revise document');
@@ -421,8 +426,9 @@ function DataGrid({ projectId }) {
     setShowCancelRevModal(false);
     setCancelRevRecord(null);
     try {
+      const headers = await getAuthHeaders();
       const response = await fetch(`${DOCUMENTS_API}/${doc.Id}/cancel-revision`, {
-        method: 'POST', headers: apiHeaders
+        method: 'POST', headers
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Failed to cancel revision');
@@ -610,8 +616,9 @@ function DataGrid({ projectId }) {
       try {
         const deletedRecords = args.data;
         for (const record of deletedRecords) {
+          const headers = await getAuthHeaders();
           const response = await fetch(`${DOCUMENTS_API}/${record.Id}`, {
-            method: 'DELETE', headers: { 'x-username': getCurrentUser() },
+            method: 'DELETE', headers,
           });
           if (!response.ok) {
             const err = await response.json();
@@ -678,12 +685,13 @@ function DataGrid({ projectId }) {
           return;
         }
         try {
+          const headers = await getAuthHeaders();
           let successCount = 0;
           let errorCount = 0;
           for (const doc of docsWithSubmittals) {
             try {
               const response = await fetch(`${SUBMITTAL_DOCS_API}/unlink/${doc.SubmittalItemId}/${doc.Id}`, {
-                method: 'DELETE', headers: apiHeaders,
+                method: 'DELETE', headers,
               });
               if (!response.ok) {
                 errorCount++;
@@ -738,13 +746,14 @@ function DataGrid({ projectId }) {
         return;
       }
       try {
+        const headers = await getAuthHeaders();
         let successCount = 0;
         let errorCount = 0;
         for (const doc of docsWithTask) {
           try {
             const response = await fetch(`${DOCUMENTS_API}/${doc.Id}`, {
               method: 'PUT',
-              headers: apiHeaders,
+              headers,
               body: JSON.stringify({
                 ProjectId: doc.ProjectId, DocNumber: doc.DocNumber, DocTitle: doc.DocTitle,
                 RevInternal: doc.RevInternal, PlannedHours: 0,
@@ -783,6 +792,7 @@ function DataGrid({ projectId }) {
         return;
       }
       try {
+        const headers = await getAuthHeaders();
         let successCount = 0;
         let errorCount = 0;
         const errors = [];
@@ -790,7 +800,7 @@ function DataGrid({ projectId }) {
         for (const doc of selectedDocuments) {
           try {
             const response = await fetch(SUBMITTAL_DOCS_API, {
-              method: 'POST', headers: apiHeaders,
+              method: 'POST', headers,
               body: JSON.stringify({
                 SubmittalItemId: selectedSubmittalItem.Id,
                 DocumentId: doc.Id
@@ -840,11 +850,12 @@ function DataGrid({ projectId }) {
       let successCount = 0;
       let errorCount = 0;
       const errors = [];
+      const headers = await getAuthHeaders();
       for (const doc of taskDocsToAssign) {
         try {
           const response = await fetch(`${DOCUMENTS_API}/${doc.Id}`, {
             method: 'PUT',
-            headers: apiHeaders,
+            headers,
             body: JSON.stringify({
               ProjectId: doc.ProjectId, DocNumber: doc.DocNumber, DocTitle: doc.DocTitle,
               RevInternal: doc.RevInternal, PlannedHours: doc.PlannedHours,
@@ -984,10 +995,11 @@ function DataGrid({ projectId }) {
       args.cancel = true; // Cancel default behavior - we'll handle it manually
       const d = args.data;
       try {
+        const headers = await getAuthHeaders();
         if (args.action === 'add') {
           d.ProjectId = projectId || 1;
           const response = await fetch(DOCUMENTS_API, {
-            method: 'POST', headers: apiHeaders, body: JSON.stringify(d),
+            method: 'POST', headers, body: JSON.stringify(d),
           });
           if (!response.ok) {
             const err = await response.json();
@@ -995,7 +1007,7 @@ function DataGrid({ projectId }) {
           }
         } else if (args.action === 'edit') {
           const response = await fetch(`${DOCUMENTS_API}/${d.Id}`, {
-            method: 'PUT', headers: apiHeaders, body: JSON.stringify(d),
+            method: 'PUT', headers, body: JSON.stringify(d),
           });
           if (!response.ok) {
             const err = await response.json();

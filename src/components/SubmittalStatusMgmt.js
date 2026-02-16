@@ -2,7 +2,7 @@ import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { GridComponent, ColumnsDirective, ColumnDirective, Sort, Inject, Toolbar, Filter, Edit, Resize, Selection } from '@syncfusion/ej2-react-grids';
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
 import API_BASE_URL from '../config/api';
-import { getCurrentUser, getAuthHeaders } from '../utils/auth';
+import { getAuthHeaders } from '../utils/auth';
 
 const API_URL = `${API_BASE_URL}/api/submittal-workflow-status`;
 const STATUSES_URL = `${API_BASE_URL}/api/statuses`;
@@ -28,17 +28,12 @@ function SubmittalStatusMgmt() {
     setTimeout(() => setNotification(null), 6000);
   };
 
-  const apiHeaders = {
-    'Content-Type': 'application/json',
-    'x-username': getCurrentUser(),
-  };
-
   const fetchStatuses = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
       const response = await fetch(API_URL, {
-        headers: { 'x-username': getCurrentUser() },
+        headers: await getAuthHeaders(),
       });
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -335,7 +330,7 @@ function SubmittalStatusMgmt() {
         if (args.action === 'add') {
           const response = await fetch(API_URL, {
             method: 'POST',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               StatusName: args.data.StatusName,
               Description: args.data.Description,
@@ -351,7 +346,7 @@ function SubmittalStatusMgmt() {
         } else if (args.action === 'edit') {
           const response = await fetch(`${API_URL}/${args.data.Id}`, {
             method: 'PUT',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               StatusName: args.data.StatusName,
               Description: args.data.Description,
@@ -376,7 +371,7 @@ function SubmittalStatusMgmt() {
         for (const record of deletedRecords) {
           const response = await fetch(`${API_URL}/${record.Id}`, {
             method: 'DELETE',
-            headers: { 'x-username': getCurrentUser() },
+            headers: await getAuthHeaders(),
           });
           if (!response.ok) {
             const err = await response.json();
@@ -399,7 +394,7 @@ function SubmittalStatusMgmt() {
         try {
           const response = await fetch(API_URL, {
             method: 'POST',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               StatusName: `${selected.StatusName} (Copy)`,
               Description: selected.Description,

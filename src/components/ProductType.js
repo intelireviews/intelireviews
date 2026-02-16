@@ -2,7 +2,7 @@ import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { GridComponent, ColumnsDirective, ColumnDirective, Sort, Inject, Toolbar, Filter, Edit, Resize, Selection } from '@syncfusion/ej2-react-grids';
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
 import API_BASE_URL from '../config/api';
-import { getCurrentUser, getAuthHeaders } from '../utils/auth';
+import { getAuthHeaders } from '../utils/auth';
 
 const API_URL = `${API_BASE_URL}/api/product-types`;
 const STATUSES_API_URL = `${API_BASE_URL}/api/statuses`;
@@ -21,17 +21,14 @@ function ProductType() {
     setTimeout(() => setNotification(null), 6000);
   };
 
-  const apiHeaders = {
-    'Content-Type': 'application/json',
-    'x-username': getCurrentUser(),
-  };
+  // Headers are now fetched dynamically via getAuthHeaders()
 
   const fetchProductTypes = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
       const response = await fetch(API_URL, {
-        headers: { 'x-username': getCurrentUser() },
+        headers: await getAuthHeaders(),
       });
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -142,7 +139,7 @@ function ProductType() {
         if (args.action === 'add') {
           const response = await fetch(API_URL, {
             method: 'POST',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               ProductTypeCode: args.data.ProductTypeCode,
               Name: args.data.Name,
@@ -157,7 +154,7 @@ function ProductType() {
         } else if (args.action === 'edit') {
           const response = await fetch(`${API_URL}/${args.data.Id}`, {
             method: 'PUT',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               ProductTypeCode: args.data.ProductTypeCode,
               Name: args.data.Name,
@@ -181,7 +178,7 @@ function ProductType() {
         for (const record of deletedRecords) {
           const response = await fetch(`${API_URL}/${record.Id}`, {
             method: 'DELETE',
-            headers: { 'x-username': getCurrentUser() },
+            headers: await getAuthHeaders(),
           });
           if (!response.ok) {
             const err = await response.json();
@@ -204,7 +201,7 @@ function ProductType() {
         try {
           const response = await fetch(API_URL, {
             method: 'POST',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               ProductTypeCode: selected.ProductTypeCode + '-COPY',
               Name: selected.Name + ' (Copy)',

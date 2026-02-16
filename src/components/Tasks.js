@@ -2,14 +2,12 @@ import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { GridComponent, ColumnsDirective, ColumnDirective, Sort, Inject, Toolbar, Filter, Edit, Resize, Selection, Group } from '@syncfusion/ej2-react-grids';
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
 import API_BASE_URL from '../config/api';
-import { getCurrentUser, getAuthHeaders } from '../utils/auth';
+import { getAuthHeaders } from '../utils/auth';
 
 const TASKS_API = `${API_BASE_URL}/api/tasks`;
 const TASK_TYPES_API = `${API_BASE_URL}/api/task-types`;
 const WBS_API = `${API_BASE_URL}/api/wbs-items`;
 const PRODUCT_TYPES_API = `${API_BASE_URL}/api/product-types`;
-
-// getCurrentUser imported from utils/auth
 
 function Tasks({ projectId }) {
   const gridRef = useRef(null);
@@ -31,18 +29,13 @@ function Tasks({ projectId }) {
     setTimeout(() => setNotification(null), 6000);
   };
 
-  const apiHeaders = {
-    'Content-Type': 'application/json',
-    'x-username': getCurrentUser(),
-  };
-
   // Fetch tasks filtered by projectId
   const fetchTasks = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
       const url = projectId ? `${TASKS_API}?projectId=${projectId}` : TASKS_API;
-      const response = await fetch(url, { headers: { 'x-username': getCurrentUser() } });
+      const response = await fetch(url, { headers: await getAuthHeaders() });
       if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       const data = await response.json();
       setTasksData(data);
@@ -57,7 +50,7 @@ function Tasks({ projectId }) {
   const fetchTaskTypes = useCallback(async () => {
     try {
       const url = projectId ? `${TASK_TYPES_API}?projectId=${projectId}` : TASK_TYPES_API;
-      const response = await fetch(url);
+      const response = await fetch(url, { headers: await getAuthHeaders() });
       if (response.ok) {
         const data = await response.json();
         setTaskTypes(data);
@@ -71,7 +64,7 @@ function Tasks({ projectId }) {
   // Fetch product types for dropdown
   const fetchProductTypes = useCallback(async () => {
     try {
-      const response = await fetch(PRODUCT_TYPES_API);
+      const response = await fetch(PRODUCT_TYPES_API, { headers: await getAuthHeaders() });
       if (response.ok) {
         const data = await response.json();
         setProductTypes(data);
@@ -86,7 +79,7 @@ function Tasks({ projectId }) {
   const fetchWbsItems = useCallback(async () => {
     try {
       const url = projectId ? `${WBS_API}?projectId=${projectId}` : WBS_API;
-      const response = await fetch(url);
+      const response = await fetch(url, { headers: await getAuthHeaders() });
       if (response.ok) {
         const data = await response.json();
         setWbsItems(data);
@@ -287,7 +280,7 @@ function Tasks({ projectId }) {
         if (args.action === 'add') {
           const response = await fetch(TASKS_API, {
             method: 'POST',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               ProjectId: projectId || 1,
               WBSId: d.WBSId || null,
@@ -311,7 +304,7 @@ function Tasks({ projectId }) {
         } else if (args.action === 'edit') {
           const response = await fetch(`${TASKS_API}/${d.Id}`, {
             method: 'PUT',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               WBSId: d.WBSId || null,
               TaskTypeId: d.TaskTypeId || null,
@@ -343,7 +336,7 @@ function Tasks({ projectId }) {
         for (const record of deletedRecords) {
           const response = await fetch(`${TASKS_API}/${record.Id}`, {
             method: 'DELETE',
-            headers: { 'x-username': getCurrentUser() },
+            headers: await getAuthHeaders(),
           });
           if (!response.ok) {
             const err = await response.json();
@@ -368,7 +361,7 @@ function Tasks({ projectId }) {
       const task = selectedRecords[0];
       try {
         const response = await fetch(`${TASKS_API}/${task.Id}/spread-hours`, {
-          method: 'POST', headers: apiHeaders,
+          method: 'POST', headers: await getAuthHeaders(),
         });
         if (!response.ok) {
           const err = await response.json();
@@ -391,7 +384,7 @@ function Tasks({ projectId }) {
       }
       try {
         const response = await fetch(`${TASKS_API}/${task.Id}/respread-hours`, {
-          method: 'POST', headers: apiHeaders,
+          method: 'POST', headers: await getAuthHeaders(),
         });
         if (!response.ok) {
           const err = await response.json();
@@ -413,7 +406,7 @@ function Tasks({ projectId }) {
         try {
           const response = await fetch(TASKS_API, {
             method: 'POST',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               ProjectId: projectId || selected.ProjectId,
               WBSId: selected.WBSId,

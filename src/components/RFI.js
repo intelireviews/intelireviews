@@ -6,7 +6,7 @@ import { PdfDocument, PdfStandardFont, PdfFontFamily, PdfFontStyle, PdfSolidBrus
 import { PDFDocument as PDFLib, rgb, StandardFonts } from 'pdf-lib';
 import './RFI.css';
 import API_BASE_URL from '../config/api';
-import { getCurrentUser, getAuthHeaders } from '../utils/auth';
+import { getAuthHeaders } from '../utils/auth';
 import { sanitizeHtml } from '../utils/sanitize';
 
 const API_URL = `${API_BASE_URL}/api/rfis`;
@@ -23,8 +23,6 @@ const RFI_ICON_OPTIONS = [
   { value: 'review', label: 'Under Review', iconClass: 'e-description' },
   { value: 'check', label: 'Closed', iconClass: 'e-circle-check' },
 ];
-
-// getCurrentUser imported from utils/auth
 
 function formatRFINumber(num) {
   if (!num && num !== 0) return 'New';
@@ -163,11 +161,6 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
     setTimeout(() => setNotification(null), 6000);
   };
 
-  const apiHeaders = {
-    'Content-Type': 'application/json',
-    'x-username': getCurrentUser(),
-  };
-
   const initialLoadDone = useRef(false);
 
   const fetchRFIs = useCallback(async (silent = false) => {
@@ -178,7 +171,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
       }
       const url = projectId ? `${API_URL}?projectId=${projectId}` : API_URL;
       const response = await fetch(url, {
-        headers: { 'x-username': getCurrentUser() },
+        headers: await getAuthHeaders(),
       });
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -196,18 +189,24 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
   useEffect(() => {
     fetchRFIs();
     // Fetch contract sections for dropdowns, filtered by current project
-    fetch(`${CONTRACT_SECTIONS_URL}?projectId=${projectId}`, { headers: { 'x-username': getCurrentUser() } })
-      .then(res => res.json())
-      .then(data => {
+    (async () => {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(`${CONTRACT_SECTIONS_URL}?projectId=${projectId}`, { headers });
+        const data = await res.json();
         const filtered = (data || []).filter(cs => cs.ProjectId === projectId);
         setContractSections(filtered);
-      })
-      .catch(() => { /* Error handled silently */ });
+      } catch { /* Error handled silently */ }
+    })();
     // Fetch RFI statuses from database (scoped by project)
-    fetch(`${RFI_STATUSES_URL}?projectId=${projectId}`, { headers: { 'x-username': getCurrentUser() } })
-      .then(res => res.json())
-      .then(data => setRfiStatuses(data || []))
-      .catch(() => { /* Error handled silently */ });
+    (async () => {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(`${RFI_STATUSES_URL}?projectId=${projectId}`, { headers });
+        const data = await res.json();
+        setRfiStatuses(data || []);
+      } catch { /* Error handled silently */ }
+    })();
     // Close modal when project changes
     setModalOpen(false);
     setSelectedRFI(null);
@@ -304,7 +303,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
       for (const record of records) {
         const response = await fetch(`${API_URL}/${record.Id}`, {
           method: 'DELETE',
-          headers: { 'x-username': getCurrentUser() },
+          headers: await getAuthHeaders(),
         });
         if (!response.ok) {
           const err = await response.json();
@@ -388,7 +387,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
       try {
         const response = await fetch(`${API_BASE_URL}/api/upload/rfi-attachment/${currentRfiId}`, {
           method: 'POST',
-          headers: { 'x-username': getCurrentUser() },
+          headers: await getAuthHeaders(),
           body: formData
         });
 
@@ -429,7 +428,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
       try {
         await fetch(`${API_BASE_URL}/api/upload/rfi-attachment/${attachmentId}`, {
           method: 'DELETE',
-          headers: { 'x-username': getCurrentUser() }
+          headers: await getAuthHeaders()
         });
 
         const formData = new FormData();
@@ -438,7 +437,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
 
         const response = await fetch(`${API_BASE_URL}/api/upload/rfi-attachment/${rfiIdRef.current}`, {
           method: 'POST',
-          headers: { 'x-username': getCurrentUser() },
+          headers: await getAuthHeaders(),
           body: formData
         });
 
@@ -467,7 +466,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
   const handleAttachmentView = async (attachmentId) => {
     try {
       const response = await fetch(`${API_BASE_URL}/api/upload/rfi-attachment/view/${attachmentId}`, {
-        headers: { 'x-username': getCurrentUser() }
+        headers: await getAuthHeaders()
       });
       if (!response.ok) throw new Error('Failed to get view URL');
       const result = await response.json();
@@ -482,7 +481,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
     try {
       const response = await fetch(`${API_BASE_URL}/api/upload/rfi-attachment/${attachmentId}`, {
         method: 'DELETE',
-        headers: { 'x-username': getCurrentUser() }
+        headers: await getAuthHeaders()
       });
       if (!response.ok) throw new Error('Failed to delete attachment');
       setEditedRFI(prev => ({
@@ -619,7 +618,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
 
       const response = await fetch(url, {
         method,
-        headers: apiHeaders,
+        headers: await getAuthHeaders(),
         body: JSON.stringify({
           Title: editedRFI.Title,
           Status: editedRFI.Status,
@@ -653,7 +652,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
         // Keep modal open with the newly created RFI so user can add attachments, etc.
         // Re-fetch full RFI data to get joined fields (ContractSectionName, etc.)
         const fullRes = await fetch(`${API_URL}/${savedRFI.Id}`, {
-          headers: { 'x-username': getCurrentUser() }
+          headers: await getAuthHeaders()
         });
         const fullRFI = fullRes.ok ? await fullRes.json() : savedRFI;
         setSelectedRFI(fullRFI);
@@ -1100,7 +1099,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
   const fetchAttachmentBytes = async (attId) => {
     // Download through server-side proxy (avoids CORS with Azure)
     const res = await fetch(`${API_BASE_URL}/api/upload/rfi-attachment/download/${attId}`, {
-      headers: { 'x-username': getCurrentUser() }
+      headers: await getAuthHeaders()
     });
     if (!res.ok) {
       const errText = await res.text();
@@ -1321,7 +1320,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
       setRfiData(prev => prev.map(r => r.Id === rfiId ? { ...r, Status: newStatus } : r));
       const response = await fetch(`${API_URL}/${rfiId}`, {
         method: 'PUT',
-        headers: apiHeaders,
+        headers: await getAuthHeaders(),
         body: JSON.stringify({
           Title: rfi.Title,
           Status: newStatus,

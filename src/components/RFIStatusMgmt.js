@@ -3,7 +3,7 @@ import { GridComponent, ColumnsDirective, ColumnDirective, Sort, Inject, Toolbar
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
 import './RFI.css';
 import API_BASE_URL from '../config/api';
-import { getCurrentUser, getAuthHeaders } from '../utils/auth';
+import { getAuthHeaders } from '../utils/auth';
 
 const API_URL = `${API_BASE_URL}/api/rfi-statuses`;
 const PROJECTS_URL = `${API_BASE_URL}/api/projects`;
@@ -14,8 +14,6 @@ const RFI_ICON_OPTIONS = [
   { value: 'review', label: 'Under Review', iconClass: 'e-description' },
   { value: 'check', label: 'Closed', iconClass: 'e-circle-check' },
 ];
-
-// getCurrentUser imported from utils/auth
 
 function RFIStatusMgmt({ projectId = 1 }) {
   const gridRef = useRef(null);
@@ -35,18 +33,13 @@ function RFIStatusMgmt({ projectId = 1 }) {
     setTimeout(() => setNotification(null), 6000);
   };
 
-  const apiHeaders = {
-    'Content-Type': 'application/json',
-    'x-username': getCurrentUser(),
-  };
-
   const fetchStatuses = useCallback(async () => {
     try {
       setLoading(true);
       setError(null);
       const url = projectId ? `${API_URL}?projectId=${projectId}` : API_URL;
       const response = await fetch(url, {
-        headers: { 'x-username': getCurrentUser() },
+        headers: await getAuthHeaders(),
       });
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -77,7 +70,7 @@ function RFIStatusMgmt({ projectId = 1 }) {
     const fetchProjects = async () => {
       try {
         const response = await fetch(PROJECTS_URL, {
-          headers: { 'x-username': getCurrentUser() },
+          headers: await getAuthHeaders(),
         });
         if (response.ok) {
           const data = await response.json();
@@ -109,7 +102,7 @@ function RFIStatusMgmt({ projectId = 1 }) {
     try {
       const response = await fetch(`${API_URL}/copy-from-project`, {
         method: 'POST',
-        headers: apiHeaders,
+        headers: await getAuthHeaders(),
         body: JSON.stringify({
           sourceProjectId: parseInt(selectedSourceProject),
           targetProjectId: projectId,
@@ -358,7 +351,7 @@ function RFIStatusMgmt({ projectId = 1 }) {
         if (args.action === 'add') {
           const response = await fetch(API_URL, {
             method: 'POST',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               StatusName: args.data.StatusName,
               StatusDescription: args.data.StatusDescription,
@@ -375,7 +368,7 @@ function RFIStatusMgmt({ projectId = 1 }) {
         } else if (args.action === 'edit') {
           const response = await fetch(`${API_URL}/${args.data.Id}`, {
             method: 'PUT',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               StatusName: args.data.StatusName,
               StatusDescription: args.data.StatusDescription,
@@ -400,7 +393,7 @@ function RFIStatusMgmt({ projectId = 1 }) {
         for (const record of deletedRecords) {
           const response = await fetch(`${API_URL}/${record.Id}`, {
             method: 'DELETE',
-            headers: { 'x-username': getCurrentUser() },
+            headers: await getAuthHeaders(),
           });
           if (!response.ok) {
             const err = await response.json();
@@ -428,7 +421,7 @@ function RFIStatusMgmt({ projectId = 1 }) {
         try {
           const response = await fetch(API_URL, {
             method: 'POST',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               StatusName: `${selected.StatusName} (Copy)`,
               StatusDescription: selected.StatusDescription,

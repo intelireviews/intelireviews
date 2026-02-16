@@ -12,8 +12,6 @@ const API_URL = `${API_BASE_URL}/api/rfis`;
 const RFI_STATUSES_URL = `${API_BASE_URL}/api/rfi-statuses`;
 const PROJECTS_URL = `${API_BASE_URL}/api/projects`;
 
-// getCurrentUser imported from utils/auth
-
 function RFIKPIs({ projectId = 1 }) {
   const [rfiData, setRfiData] = useState([]);
   const [rfiStatuses, setRfiStatuses] = useState([]);
@@ -61,15 +59,16 @@ function RFIKPIs({ projectId = 1 }) {
     const fetchData = async () => {
       setLoading(true);
       try {
+        const headers = await getAuthHeaders();
         const [rfisRes, statusesRes, projectRes] = await Promise.all([
           fetch(projectId ? `${API_URL}?projectId=${projectId}` : API_URL, {
-            headers: { 'x-username': getCurrentUser() }
+            headers
           }),
           fetch(`${RFI_STATUSES_URL}?projectId=${projectId}`, {
-            headers: { 'x-username': getCurrentUser() }
+            headers
           }),
           fetch(`${PROJECTS_URL}/${projectId}`, {
-            headers: { 'x-username': getCurrentUser() }
+            headers
           })
         ]);
 
@@ -100,7 +99,7 @@ function RFIKPIs({ projectId = 1 }) {
     const interval = setInterval(async () => {
       try {
         const url = projectId ? `${API_URL}?projectId=${projectId}` : API_URL;
-        const res = await fetch(url, { headers: { 'x-username': getCurrentUser() } });
+        const res = await fetch(url, { headers: await getAuthHeaders() });
         if (res.ok) {
           const rfis = await res.json();
           setRfiData(rfis);

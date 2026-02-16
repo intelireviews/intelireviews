@@ -3,12 +3,10 @@ import { GridComponent, ColumnsDirective, ColumnDirective, Sort, Inject, Toolbar
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
 import './RFI.css';
 import API_BASE_URL from '../config/api';
-import { getCurrentUser, getAuthHeaders } from '../utils/auth';
+import { getAuthHeaders } from '../utils/auth';
 
 const API_URL = `${API_BASE_URL}/api/contract-sections`;
 const STATUSES_URL = `${API_BASE_URL}/api/statuses`;
-
-// getCurrentUser imported from utils/auth
 
 function ContractSections({ projectId }) {
   const gridRef = useRef(null);
@@ -31,11 +29,6 @@ function ContractSections({ projectId }) {
     setTimeout(() => setNotification(null), 6000);
   };
 
-  const apiHeaders = {
-    'Content-Type': 'application/json',
-    'x-username': getCurrentUser(),
-  };
-
   const fetchContractSections = useCallback(async (isInitial = false) => {
     try {
       if (isInitial) {
@@ -44,7 +37,7 @@ function ContractSections({ projectId }) {
       setError(null);
       const url = projectId ? `${API_URL}?projectId=${projectId}` : API_URL;
       const response = await fetch(url, {
-        headers: { 'x-username': getCurrentUser() },
+        headers: await getAuthHeaders(),
       });
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -564,7 +557,7 @@ function ContractSections({ projectId }) {
         if (args.action === 'add') {
           const response = await fetch(API_URL, {
             method: 'POST',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               Division: args.data.Division,
               SectionName: args.data.SectionName,
@@ -583,7 +576,7 @@ function ContractSections({ projectId }) {
         } else if (args.action === 'edit') {
           const response = await fetch(`${API_URL}/${args.data.Id}`, {
             method: 'PUT',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               Division: args.data.Division,
               SectionName: args.data.SectionName,
@@ -617,7 +610,7 @@ function ContractSections({ projectId }) {
       for (const record of records) {
         const response = await fetch(`${API_URL}/${record.Id}`, {
           method: 'DELETE',
-          headers: { 'x-username': getCurrentUser() },
+          headers: await getAuthHeaders(),
         });
         if (!response.ok) {
           const err = await response.json();

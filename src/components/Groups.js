@@ -2,7 +2,7 @@ import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { GridComponent, ColumnsDirective, ColumnDirective, Sort, Inject, Toolbar, Filter, Edit, Resize, Selection, Group } from '@syncfusion/ej2-react-grids';
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
 import API_BASE_URL from '../config/api';
-import { getCurrentUser, getAuthHeaders } from '../utils/auth';
+import { getAuthHeaders } from '../utils/auth';
 
 const API_URL = `${API_BASE_URL}/api/groups`;
 const STATUSES_API_URL = `${API_BASE_URL}/api/statuses`;
@@ -28,10 +28,7 @@ function Groups({ projectId }) {
     setTimeout(() => setNotification(null), 6000);
   };
 
-  const apiHeaders = {
-    'Content-Type': 'application/json',
-    'x-username': getCurrentUser(),
-  };
+  // Headers are now fetched dynamically via getAuthHeaders()
 
   // Fetch groups from API
   const fetchGroups = useCallback(async () => {
@@ -40,7 +37,7 @@ function Groups({ projectId }) {
       setError(null);
       const url = projectId ? `${API_URL}?projectId=${projectId}` : API_URL;
       const response = await fetch(url, {
-        headers: { 'x-username': getCurrentUser() },
+        headers: await getAuthHeaders(),
       });
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
@@ -115,7 +112,7 @@ function Groups({ projectId }) {
     try {
       const response = await fetch(`${API_URL}/copy-from-project`, {
         method: 'POST',
-        headers: apiHeaders,
+        headers: await getAuthHeaders(),
         body: JSON.stringify({
           sourceProjectId: parseInt(selectedSourceProject),
           targetProjectId: projectId,
@@ -209,7 +206,7 @@ function Groups({ projectId }) {
         if (args.action === 'add') {
           const response = await fetch(API_URL, {
             method: 'POST',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               GroupNumber: args.data.GroupNumber,
               Description: args.data.Description,
@@ -224,7 +221,7 @@ function Groups({ projectId }) {
         } else if (args.action === 'edit') {
           const response = await fetch(`${API_URL}/${args.data.Id}`, {
             method: 'PUT',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               GroupNumber: args.data.GroupNumber,
               Description: args.data.Description,
@@ -248,7 +245,7 @@ function Groups({ projectId }) {
         for (const record of deletedRecords) {
           const response = await fetch(`${API_URL}/${record.Id}`, {
             method: 'DELETE',
-            headers: { 'x-username': getCurrentUser() },
+            headers: await getAuthHeaders(),
           });
           if (!response.ok) {
             const err = await response.json();
@@ -276,7 +273,7 @@ function Groups({ projectId }) {
         try {
           const response = await fetch(API_URL, {
             method: 'POST',
-            headers: apiHeaders,
+            headers: await getAuthHeaders(),
             body: JSON.stringify({
               GroupNumber: `${selectedGroup.GroupNumber}-COPY`,
               Description: `${selectedGroup.Description} (Copy)`,
