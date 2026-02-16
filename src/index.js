@@ -11,25 +11,30 @@ import { setMsalInstance } from './utils/auth';
 const msalInstance = new PublicClientApplication(msalConfig);
 
 msalInstance.initialize().then(() => {
-  msalInstance.handleRedirectPromise().then((response) => {
-    if (response) {
-      msalInstance.setActiveAccount(response.account);
-    } else {
+  msalInstance.handleRedirectPromise()
+    .then((response) => {
+      if (response) {
+        msalInstance.setActiveAccount(response.account);
+      }
+    })
+    .catch((error) => {
+      console.error('MSAL redirect error:', error);
+    })
+    .finally(() => {
       const accounts = msalInstance.getAllAccounts();
-      if (accounts.length > 0) {
+      if (accounts.length > 0 && !msalInstance.getActiveAccount()) {
         msalInstance.setActiveAccount(accounts[0]);
       }
-    }
 
-    msalInstance.addEventCallback((event) => {
-      if (event.eventType === EventType.LOGIN_SUCCESS && event.payload) {
-        msalInstance.setActiveAccount(event.payload.account);
-      }
+      msalInstance.addEventCallback((event) => {
+        if (event.eventType === EventType.LOGIN_SUCCESS && event.payload) {
+          msalInstance.setActiveAccount(event.payload.account);
+        }
+      });
+
+      setMsalInstance(msalInstance);
+
+      const root = createRoot(document.getElementById('sample'));
+      root.render(<App instance={msalInstance} />);
     });
-
-    setMsalInstance(msalInstance);
-
-    const root = createRoot(document.getElementById('sample'));
-    root.render(<App instance={msalInstance} />);
-  }).catch(console.error);
 });
