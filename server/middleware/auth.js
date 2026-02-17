@@ -40,7 +40,7 @@ function authMiddleware(req, res, next) {
 
     jwt.verify(token, getSigningKey, verifyOptions, (err, decoded) => {
       if (err) {
-        console.error('Token validation failed:', err.message);
+        console.error(`Token validation failed on ${req.method} ${req.path}:`, err.message);
         return res.status(401).json({ error: 'Invalid or expired token' });
       }
       req.user = {

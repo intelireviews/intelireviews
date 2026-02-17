@@ -92,6 +92,11 @@ app.get('/api/health', (req, res) => {
 // Auth middleware for all /api routes (except health)
 app.use('/api', authMiddleware);
 
+// Auth check endpoint: returns current user when token is valid (for debugging / verification)
+app.get('/api/auth/me', (req, res) => {
+  res.json({ user: req.user });
+});
+
 // Routes
 app.use('/api/groups', groupsRouter);
 app.use('/api/document-types', documentTypesRouter);
@@ -130,6 +135,14 @@ app.use((err, req, res, next) => {
   console.error('Unhandled error:', err.message);
   res.status(err.status || 500).json({ error: 'Internal server error' });
 });
+
+// Production: fail fast if Azure AD auth env is missing (token validation would fail with 401)
+if (process.env.NODE_ENV === 'production') {
+  if (!process.env.AZURE_AD_TENANT_ID || !process.env.AZURE_AD_CLIENT_ID) {
+    console.error('Production requires AZURE_AD_TENANT_ID and AZURE_AD_CLIENT_ID. Set them in Azure App Service Configuration.');
+    process.exit(1);
+  }
+}
 
 // Start server
 app.listen(PORT, async () => {
