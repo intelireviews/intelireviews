@@ -588,10 +588,18 @@ router.post('/', async (req, res) => {
   }
 });
 
+// Helper: get SubmittalStatus Id by StatusName (e.g. Transmitted)
+async function getSubmittalStatusIdByName(pool, statusName) {
+  const r = await pool.request()
+    .input('StatusName', sql.NVarChar(150), statusName)
+    .query('SELECT Id FROM dbo.SubmittalStatus WHERE StatusName = @StatusName');
+  return r.recordset.length > 0 ? r.recordset[0].Id : null;
+}
+
 // PUT update
 router.put('/:id', async (req, res) => {
   try {
-    const {
+    let {
       ProjectId, SubmittalNumber, SubmittalType, ItemNumber, SubmittalRevision,
       SubmittalStatusId, Description, ContractSection, ParagraphName, ParagraphDescription,
       Priority, BaselineRequiredDate, ActualRequiredDate, SubmittedDate, ReviewDueDate,
@@ -600,15 +608,59 @@ router.put('/:id', async (req, res) => {
     } = req.body;
     const username = getUsername(req);
 
-    if (!ReviewIntent) return res.status(400).json({ error: 'Review Intent is required' });
-
     const pool = await getPool();
 
-    // Resolve status from SubmittalStatusId
+    // Fetch current row with status name for Section I lock when not Pending
+    const currentRow = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query(`
+        SELECT si.ProjectId, si.SubmittalNumber, si.SubmittalType, si.ItemNumber, si.SubmittalRevision,
+               si.SubmittalStatusId, si.Description, si.ContractSection, si.ParagraphName, si.ParagraphDescription,
+               si.Priority, si.BaselineRequiredDate, si.ActualRequiredDate, si.SubmittedDate, si.ReviewDueDate,
+               si.Predecessor, si.Lag, si.Remarks, si.HasVariance, si.VarianceRemarks, si.ReviewIntent, si.TransmittalNumber,
+               si.ReturnStatusId, si.ReturnStatusDate, si.ReturnStatusBy, si.ReturnStatusComments,
+               ss.StatusName AS SubmittalStatus
+        FROM dbo.SubmittalItems si
+        LEFT JOIN dbo.SubmittalStatus ss ON si.SubmittalStatusId = ss.Id
+        WHERE si.Id = @id
+      `);
+    if (currentRow.recordset.length === 0) return res.status(404).json({ error: 'Submittal not found' });
+    const current = currentRow.recordset[0];
+    const isSectionILocked = current.SubmittalStatus && current.SubmittalStatus !== 'Pending';
+
+    if (isSectionILocked) {
+      // When Released/Transmitted/Obsolete: only Remarks, HasVariance, VarianceRemarks (and return fields) may change
+      ProjectId = current.ProjectId;
+      SubmittalNumber = current.SubmittalNumber;
+      SubmittalType = current.SubmittalType;
+      ItemNumber = current.ItemNumber;
+      SubmittalRevision = current.SubmittalRevision;
+      Description = current.Description;
+      ContractSection = current.ContractSection;
+      ParagraphName = current.ParagraphName;
+      ParagraphDescription = current.ParagraphDescription;
+      Priority = current.Priority;
+      BaselineRequiredDate = current.BaselineRequiredDate;
+      ActualRequiredDate = current.ActualRequiredDate;
+      SubmittedDate = current.SubmittedDate;
+      ReviewDueDate = current.ReviewDueDate;
+      Predecessor = current.Predecessor;
+      Lag = current.Lag;
+      ReviewIntent = current.ReviewIntent;
+      TransmittalNumber = current.TransmittalNumber;
+    } else {
+      if (!ReviewIntent) return res.status(400).json({ error: 'Review Intent is required' });
+    }
+
+    const transmittedStatusId = await getSubmittalStatusIdByName(pool, 'Transmitted');
+    if (transmittedStatusId == null) return res.status(500).json({ error: 'Transmitted status not found in SubmittalStatus.' });
+    const maySetReturnStatus = current.SubmittalStatusId === transmittedStatusId;
+    const resolvedReturnStatusId = maySetReturnStatus ? (ReturnStatusId ?? current.ReturnStatusId) : current.ReturnStatusId;
+    const returnStatusDate = maySetReturnStatus ? (ReturnStatusDate ?? current.ReturnStatusDate) : current.ReturnStatusDate;
+    const returnStatusBy = maySetReturnStatus ? (ReturnStatusBy ?? current.ReturnStatusBy) : current.ReturnStatusBy;
+    const returnStatusComments = maySetReturnStatus ? (ReturnStatusComments ?? current.ReturnStatusComments) : current.ReturnStatusComments;
+
     const resolvedStatusId = await resolveSubmittalStatusId(pool, SubmittalStatusId || null);
-
-    const resolvedReturnStatusId = ReturnStatusId || null;
-
 
     const result = await pool.request()
       .input('id', sql.Int, req.params.id)
@@ -635,9 +687,9 @@ router.put('/:id', async (req, res) => {
       .input('ReviewIntent', sql.NVarChar(50), ReviewIntent || '')
       .input('TransmittalNumber', sql.NVarChar(100), TransmittalNumber || '')
       .input('ReturnStatusId', sql.Int, resolvedReturnStatusId)
-      .input('ReturnStatusDate', sql.DateTime, ReturnStatusDate || null)
-      .input('ReturnStatusBy', sql.NVarChar(100), ReturnStatusBy || '')
-      .input('ReturnStatusComments', sql.NVarChar(sql.MAX), ReturnStatusComments || '')
+      .input('ReturnStatusDate', sql.DateTime, returnStatusDate || null)
+      .input('ReturnStatusBy', sql.NVarChar(100), returnStatusBy || '')
+      .input('ReturnStatusComments', sql.NVarChar(sql.MAX), returnStatusComments || '')
       .input('ModifiedBy', sql.NVarChar(100), username)
       .query(`
         UPDATE dbo.SubmittalItems
@@ -706,6 +758,14 @@ router.patch('/:id', async (req, res) => {
       }
       if (targetStatusName === 'Transmitted' && currentStatus === 'Transmitted') {
         return res.status(400).json({ error: 'This submittal has already been transmitted.' });
+      }
+
+      // Validate: submittal cannot be Released without Baseline Required Date
+      if (targetStatusName === 'Released') {
+        const si = currentItem.recordset[0];
+        if (si.BaselineRequiredDate == null || si.BaselineRequiredDate === '') {
+          return res.status(400).json({ error: 'Submittal cannot be released without a Baseline Required Date.' });
+        }
       }
 
       // Validate: all documents must be Released before submittal can be Released or Transmitted
@@ -780,6 +840,16 @@ router.patch('/:id', async (req, res) => {
       setClauses.push('RevisedBy = @RevisedBy');
       request.input('RevisedBy', sql.NVarChar(100), username);
     }
+    // Return status may only be set when current submittal status is Transmitted (by Id)
+    const transmittedStatusId = await getSubmittalStatusIdByName(pool, 'Transmitted');
+    const currentSubmittalStatusId = currentItem.recordset[0].SubmittalStatusId;
+    const maySetReturnStatus = transmittedStatusId != null && currentSubmittalStatusId === transmittedStatusId;
+
+    if (fields.ReturnStatusId !== undefined || fields.ReturnStatusComments !== undefined || fields.ReturnStatusDocLink !== undefined) {
+      if (!maySetReturnStatus) {
+        return res.status(400).json({ error: 'Return status can only be set when submittal status is Transmitted.' });
+      }
+    }
     if (fields.ReturnStatusId !== undefined) {
       setClauses.push('ReturnStatusId = @ReturnStatusId');
       request.input('ReturnStatusId', sql.Int, fields.ReturnStatusId);
@@ -789,10 +859,12 @@ router.patch('/:id', async (req, res) => {
       request.input('ReturnStatusBy', sql.NVarChar(100), username);
     }
     if (fields.ReturnStatusComments !== undefined) {
+      if (!maySetReturnStatus) return res.status(400).json({ error: 'Return status can only be set when submittal status is Transmitted.' });
       setClauses.push('ReturnStatusComments = @ReturnStatusComments');
       request.input('ReturnStatusComments', sql.NVarChar(sql.MAX), fields.ReturnStatusComments || '');
     }
     if (fields.ReturnStatusDocLink !== undefined) {
+      if (!maySetReturnStatus) return res.status(400).json({ error: 'Return status can only be set when submittal status is Transmitted.' });
       setClauses.push('ReturnStatusDocLink = @ReturnStatusDocLink');
       request.input('ReturnStatusDocLink', sql.NVarChar(500), fields.ReturnStatusDocLink);
     }
@@ -1406,10 +1478,26 @@ router.post('/:id/cancel-revision', async (req, res) => {
   }
 });
 
-// DELETE
+// DELETE - only allowed when status is Pending and revision is 0
 router.delete('/:id', async (req, res) => {
   try {
     const pool = await getPool();
+    const row = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query(`
+        SELECT si.Id, si.SubmittalRevision, ss.StatusName AS SubmittalStatus
+        FROM dbo.SubmittalItems si
+        LEFT JOIN dbo.SubmittalStatus ss ON si.SubmittalStatusId = ss.Id
+        WHERE si.Id = @id
+      `);
+    if (row.recordset.length === 0) return res.status(404).json({ error: 'Submittal not found' });
+    const current = row.recordset[0];
+    if ((current.SubmittalStatus || '').toLowerCase() !== 'pending') {
+      return res.status(400).json({ error: 'Only submittals with status Pending can be deleted.' });
+    }
+    if (current.SubmittalRevision != null && current.SubmittalRevision !== 0) {
+      return res.status(400).json({ error: 'Only submittals with revision 0 can be deleted.' });
+    }
     // Remove document links
     await pool.request().input('id', sql.Int, req.params.id)
       .query('DELETE FROM dbo.SubmittalDocuments WHERE SubmittalItemId = @id');

@@ -20,8 +20,8 @@ function RFIKPIs({ projectId = 1 }) {
   const [expandedTiles, setExpandedTiles] = useState({
     statusOverview: true,
     overdueAnalysis: true,
-    overduePriority: true,
-    pendingResponse: true
+    overduePriority: false,
+    pendingResponse: false
   });
   const [expandedPriorities, setExpandedPriorities] = useState({});
   const [showOverdueList, setShowOverdueList] = useState(false);
@@ -53,6 +53,29 @@ function RFIKPIs({ projectId = 1 }) {
   const formatRFINumber = (num) => {
     if (!num && num !== 0) return 'New';
     return `RFI-${String(num).padStart(3, '0')}`;
+  };
+
+  // Darken a color for slice borders (same hue, darker tone). Accepts hex or rgb().
+  const darkenColor = (color, factor = 0.55) => {
+    if (!color || typeof color !== 'string') return '#333';
+    let r, g, b;
+    const rgbMatch = color.match(/rgb\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)/);
+    if (rgbMatch) {
+      r = parseInt(rgbMatch[1], 10);
+      g = parseInt(rgbMatch[2], 10);
+      b = parseInt(rgbMatch[3], 10);
+    } else {
+      let h = color.replace(/^#/, '');
+      if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+      if (h.length !== 6) return '#333';
+      r = parseInt(h.slice(0, 2), 16);
+      g = parseInt(h.slice(2, 4), 16);
+      b = parseInt(h.slice(4, 6), 16);
+    }
+    r = Math.max(0, Math.floor(r * factor));
+    g = Math.max(0, Math.floor(g * factor));
+    b = Math.max(0, Math.floor(b * factor));
+    return '#' + [r, g, b].map(x => x.toString(16).padStart(2, '0')).join('');
   };
 
   useEffect(() => {
@@ -1082,31 +1105,31 @@ function RFIKPIs({ projectId = 1 }) {
                 {/* Total RFIs Card */}
                 <div style={{ padding: '15px', background: '#f8f9fa', borderRadius: '6px', border: '1px solid #e9ecef', textAlign: 'center' }}>
                   <div style={{ fontSize: '28px', fontWeight: '700', color: '#333' }}>{totalRFIs}</div>
-                  <div style={{ fontSize: '12px', color: '#666', marginTop: '4px' }}>Total RFIs</div>
+                  <div style={{ fontSize: '13px', color: '#666', marginTop: '4px' }}>Total RFIs</div>
                 </div>
 
                 {/* Overdue Card */}
                 <div style={{ padding: '15px', background: overdueCount > 0 ? '#fff5f5' : '#f8f9fa', borderRadius: '6px', border: `1px solid ${overdueCount > 0 ? '#ffcdd2' : '#e9ecef'}`, textAlign: 'center' }}>
                   <div style={{ fontSize: '28px', fontWeight: '700', color: overdueCount > 0 ? '#f44336' : '#333' }}>{overdueCount}</div>
-                  <div style={{ fontSize: '12px', color: '#666', marginTop: '4px' }}>Overdue</div>
+                  <div style={{ fontSize: '13px', color: '#666', marginTop: '4px' }}>Overdue</div>
                 </div>
 
                 {/* Answered On Time Card */}
                 <div style={{ padding: '15px', background: '#f1f8e9', borderRadius: '6px', border: '1px solid #dcedc8', textAlign: 'center' }}>
                   <div style={{ fontSize: '28px', fontWeight: '700', color: '#4caf50' }}>{onTimeCount}</div>
-                  <div style={{ fontSize: '12px', color: '#666', marginTop: '4px' }}>Answered On Time</div>
+                  <div style={{ fontSize: '13px', color: '#666', marginTop: '4px' }}>Answered On Time</div>
                 </div>
 
                 {/* Answered Late Card */}
                 <div style={{ padding: '15px', background: '#fff8e1', borderRadius: '6px', border: '1px solid #fff9c4', textAlign: 'center' }}>
                   <div style={{ fontSize: '28px', fontWeight: '700', color: '#ff9800' }}>{lateCount}</div>
-                  <div style={{ fontSize: '12px', color: '#666', marginTop: '4px' }}>Answered Late</div>
+                  <div style={{ fontSize: '13px', color: '#666', marginTop: '4px' }}>Answered Late</div>
                 </div>
 
                 {/* Pending On Time Card */}
                 <div style={{ padding: '15px', background: '#e3f2fd', borderRadius: '6px', border: '1px solid #bbdefb', textAlign: 'center' }}>
                   <div style={{ fontSize: '28px', fontWeight: '700', color: '#2196f3' }}>{pendingOnTimeCount}</div>
-                  <div style={{ fontSize: '12px', color: '#666', marginTop: '4px' }}>Pending (On Time)</div>
+                  <div style={{ fontSize: '13px', color: '#666', marginTop: '4px' }}>Pending (On Time)</div>
                 </div>
               </div>
 
@@ -1118,10 +1141,11 @@ function RFIKPIs({ projectId = 1 }) {
                   {statusChartData.length > 0 ? (
                     <AccumulationChartComponent
                       id="rfiStatusChart"
-                      legendSettings={{ visible: true, position: 'Bottom' }}
+                      legendSettings={{ visible: true, position: 'Bottom', textStyle: { color: '#333' } }}
                       tooltip={{ enable: true, format: '${point.x}: ${point.y} RFIs (${point.percentage}%)' }}
                       height="280px"
                       enableSmartLabels={true}
+                      pointRender={args => { if (args.fill) args.border = { width: 0 }; }}
                     >
                       <Inject services={[PieSeries, AccumulationLegend, AccumulationTooltip, AccumulationDataLabel]} />
                       <AccumulationSeriesCollectionDirective>
@@ -1135,7 +1159,7 @@ function RFIKPIs({ projectId = 1 }) {
                             visible: true,
                             position: 'Outside',
                             name: 'status',
-                            font: { fontWeight: '600', size: '11px' },
+                            font: { fontWeight: '400', size: '14px', color: '#333' },
                             connectorStyle: { length: '8px', type: 'Curve' }
                           }}
                         />
@@ -1152,10 +1176,11 @@ function RFIKPIs({ projectId = 1 }) {
                   {costImpactData.length > 0 ? (
                     <AccumulationChartComponent
                       id="rfiCostImpactChart"
-                      legendSettings={{ visible: true, position: 'Bottom' }}
+                      legendSettings={{ visible: true, position: 'Bottom', textStyle: { color: '#333' } }}
                       tooltip={{ enable: true, format: '${point.x}: ${point.y} RFIs (${point.percentage}%)' }}
                       height="280px"
                       enableSmartLabels={true}
+                      pointRender={args => { if (args.fill) args.border = { width: 0 }; }}
                     >
                       <Inject services={[PieSeries, AccumulationLegend, AccumulationTooltip, AccumulationDataLabel]} />
                       <AccumulationSeriesCollectionDirective>
@@ -1169,7 +1194,7 @@ function RFIKPIs({ projectId = 1 }) {
                             visible: true,
                             position: 'Outside',
                             name: 'impact',
-                            font: { fontWeight: '600', size: '11px' },
+                            font: { fontWeight: '400', size: '14px', color: '#333' },
                             connectorStyle: { length: '8px', type: 'Curve' }
                           }}
                         />
@@ -1186,10 +1211,11 @@ function RFIKPIs({ projectId = 1 }) {
                   {scheduleImpactData.length > 0 ? (
                     <AccumulationChartComponent
                       id="rfiScheduleImpactChart"
-                      legendSettings={{ visible: true, position: 'Bottom' }}
+                      legendSettings={{ visible: true, position: 'Bottom', textStyle: { color: '#333' } }}
                       tooltip={{ enable: true, format: '${point.x}: ${point.y} RFIs (${point.percentage}%)' }}
                       height="280px"
                       enableSmartLabels={true}
+                      pointRender={args => { if (args.fill) args.border = { width: 0 }; }}
                     >
                       <Inject services={[PieSeries, AccumulationLegend, AccumulationTooltip, AccumulationDataLabel]} />
                       <AccumulationSeriesCollectionDirective>
@@ -1203,7 +1229,7 @@ function RFIKPIs({ projectId = 1 }) {
                             visible: true,
                             position: 'Outside',
                             name: 'impact',
-                            font: { fontWeight: '600', size: '11px' },
+                            font: { fontWeight: '400', size: '14px', color: '#333' },
                             connectorStyle: { length: '8px', type: 'Curve' }
                           }}
                         />
@@ -1218,16 +1244,16 @@ function RFIKPIs({ projectId = 1 }) {
               {/* Impact Summary */}
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '20px', padding: '10px 0', justifyContent: 'center' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '15px', padding: '10px 15px', background: '#f8f9fa', borderRadius: '6px', border: '1px solid #e9ecef' }}>
-                  <span style={{ fontSize: '12px', fontWeight: '600', color: '#495057' }}>Cost Impact:</span>
-                  <span style={{ fontSize: '12px', color: '#f44336' }}>Yes: {costImpactCounts.Yes}</span>
-                  <span style={{ fontSize: '12px', color: '#4caf50' }}>No: {costImpactCounts.No}</span>
-                  <span style={{ fontSize: '12px', color: '#9e9e9e' }}>Unknown: {costImpactCounts.Unknown}</span>
+                  <span style={{ fontSize: '13px', fontWeight: '600', color: '#495057' }}>Cost Impact:</span>
+                  <span style={{ fontSize: '13px', color: '#f44336' }}>Yes: {costImpactCounts.Yes}</span>
+                  <span style={{ fontSize: '13px', color: '#4caf50' }}>No: {costImpactCounts.No}</span>
+                  <span style={{ fontSize: '13px', color: '#9e9e9e' }}>Unknown: {costImpactCounts.Unknown}</span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '15px', padding: '10px 15px', background: '#f8f9fa', borderRadius: '6px', border: '1px solid #e9ecef' }}>
-                  <span style={{ fontSize: '12px', fontWeight: '600', color: '#495057' }}>Schedule Impact:</span>
-                  <span style={{ fontSize: '12px', color: '#ff9800' }}>Yes: {scheduleImpactCounts.Yes}</span>
-                  <span style={{ fontSize: '12px', color: '#4caf50' }}>No: {scheduleImpactCounts.No}</span>
-                  <span style={{ fontSize: '12px', color: '#9e9e9e' }}>Unknown: {scheduleImpactCounts.Unknown}</span>
+                  <span style={{ fontSize: '13px', fontWeight: '600', color: '#495057' }}>Schedule Impact:</span>
+                  <span style={{ fontSize: '13px', color: '#ff9800' }}>Yes: {scheduleImpactCounts.Yes}</span>
+                  <span style={{ fontSize: '13px', color: '#4caf50' }}>No: {scheduleImpactCounts.No}</span>
+                  <span style={{ fontSize: '13px', color: '#9e9e9e' }}>Unknown: {scheduleImpactCounts.Unknown}</span>
                 </div>
               </div>
             </div>
@@ -1252,10 +1278,11 @@ function RFIKPIs({ projectId = 1 }) {
                   <h4 style={{ margin: '0 0 15px 0', fontSize: '14px', color: '#495057', textAlign: 'center' }}>Response Status Breakdown</h4>
                   <AccumulationChartComponent
                     id="rfiOverdueChart"
-                    legendSettings={{ visible: true, position: 'Bottom' }}
+                    legendSettings={{ visible: true, position: 'Bottom', textStyle: { color: '#333' } }}
                     tooltip={{ enable: true, format: '${point.x}: ${point.y} RFIs (${point.percentage}%)' }}
                     height="280px"
                     enableSmartLabels={true}
+                    pointRender={args => { if (args.fill) args.border = { width: 0 }; }}
                   >
                     <Inject services={[PieSeries, AccumulationLegend, AccumulationTooltip, AccumulationDataLabel]} />
                     <AccumulationSeriesCollectionDirective>
@@ -1269,7 +1296,7 @@ function RFIKPIs({ projectId = 1 }) {
                           visible: true,
                           position: 'Outside',
                           name: 'category',
-                          font: { fontWeight: '600', size: '11px' },
+                          font: { fontWeight: '400', size: '14px', color: '#333' },
                           connectorStyle: { length: '8px', type: 'Curve' }
                         }}
                       />
@@ -1298,8 +1325,8 @@ function RFIKPIs({ projectId = 1 }) {
                       <div style={{ fontSize: '32px', fontWeight: '700' }}>
                         {responsePerformance.avg >= 0 ? '+' : ''}{responsePerformance.avg}
                       </div>
-                      <div style={{ fontSize: '11px', opacity: 0.9 }}>days avg</div>
-                      <div style={{ fontSize: '10px', opacity: 0.8, marginTop: '2px' }}>
+                      <div style={{ fontSize: '13px', opacity: 0.9 }}>days avg</div>
+                      <div style={{ fontSize: '13px', opacity: 0.8, marginTop: '2px' }}>
                         {responsePerformance.avg >= 0 ? 'EARLY' : 'LATE'}
                       </div>
                     </div>
@@ -1309,27 +1336,27 @@ function RFIKPIs({ projectId = 1 }) {
                       <div style={{ fontSize: '18px', fontWeight: '600', color: '#4caf50' }}>
                         +{responsePerformance.earliest}
                       </div>
-                      <div style={{ fontSize: '10px', color: '#666' }}>Best (days early)</div>
+                      <div style={{ fontSize: '13px', color: '#666' }}>Best (days early)</div>
                     </div>
                     <div>
                       <div style={{ fontSize: '18px', fontWeight: '600', color: '#f44336' }}>
                         {responsePerformance.latest}
                       </div>
-                      <div style={{ fontSize: '10px', color: '#666' }}>Worst (days late)</div>
+                      <div style={{ fontSize: '13px', color: '#666' }}>Worst (days late)</div>
                     </div>
                   </div>
                   <div style={{ display: 'flex', justifyContent: 'center', gap: '20px', padding: '10px', background: '#f0f0f0', borderRadius: '6px' }}>
                     <div style={{ textAlign: 'center' }}>
                       <div style={{ fontSize: '16px', fontWeight: '600', color: '#4caf50' }}>{responsePerformance.onTimeCount}</div>
-                      <div style={{ fontSize: '10px', color: '#666' }}>On Time</div>
+                      <div style={{ fontSize: '13px', color: '#666' }}>On Time</div>
                     </div>
                     <div style={{ textAlign: 'center' }}>
                       <div style={{ fontSize: '16px', fontWeight: '600', color: '#f44336' }}>{responsePerformance.lateCount}</div>
-                      <div style={{ fontSize: '10px', color: '#666' }}>Late</div>
+                      <div style={{ fontSize: '13px', color: '#666' }}>Late</div>
                     </div>
                     <div style={{ textAlign: 'center' }}>
                       <div style={{ fontSize: '16px', fontWeight: '600', color: '#2196f3' }}>{responsePerformance.count}</div>
-                      <div style={{ fontSize: '10px', color: '#666' }}>Total</div>
+                      <div style={{ fontSize: '13px', color: '#666' }}>Total</div>
                     </div>
                   </div>
                 </div>

@@ -4,6 +4,11 @@ const jwksClient = require('jwks-rsa');
 const tenantId = process.env.AZURE_AD_TENANT_ID;
 const clientId = process.env.AZURE_AD_CLIENT_ID;
 
+// Accept both GUID and api://GUID so one env value works for ID tokens and API access tokens
+const acceptedAudiences = clientId
+  ? [clientId, clientId.startsWith('api://') ? clientId.replace(/^api:\/\//, '') : `api://${clientId}`]
+  : [];
+
 const client = jwksClient({
   jwksUri: `https://login.microsoftonline.com/${tenantId}/discovery/v2.0/keys`,
   cache: true,
@@ -30,7 +35,7 @@ function authMiddleware(req, res, next) {
     const token = authHeader.substring(7);
 
     const verifyOptions = {
-      audience: clientId,
+      audience: acceptedAudiences.length ? acceptedAudiences : clientId,
       issuer: [
         `https://login.microsoftonline.com/${tenantId}/v2.0`,
         `https://sts.windows.net/${tenantId}/`,

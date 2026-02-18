@@ -270,8 +270,8 @@ function SubmittalDocumentsDetail({ submittalItemId }) {
             <ColumnDirective field='PlannedHours' headerText='Planned Hours' width='120' minWidth='120' textAlign='Right' format='N2' />
             <ColumnDirective field='BaselineStartDate' headerText='Baseline Start' width='130' minWidth='130' type='date' format='yMd' textAlign='Right' />
             <ColumnDirective field='BaselineFinishDate' headerText='Baseline Finish' width='130' minWidth='130' type='date' format='yMd' textAlign='Right' />
-            <ColumnDirective field='ActualStartDate' headerText='Actual Start' width='120' minWidth='120' type='date' format='yMd' textAlign='Right' />
-            <ColumnDirective field='ActualFinishDate' headerText='Actual Finish' width='120' minWidth='120' type='date' format='yMd' textAlign='Right' />
+            <ColumnDirective field='ActualStartDate' headerText='Replanned Start' width='120' minWidth='120' type='date' format='yMd' textAlign='Right' />
+            <ColumnDirective field='ActualFinishDate' headerText='Replanned Finish' width='120' minWidth='120' type='date' format='yMd' textAlign='Right' />
           </ColumnsDirective>
           <Inject services={[Sort, Resize]} />
         </GridComponent>
@@ -1061,6 +1061,10 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
       showNotification('Cannot release an Obsolete submittal.', 'error');
       return;
     }
+    if (!editedSubmittal?.BaselineRequiredDate) {
+      showNotification('Submittal cannot be released without a Baseline Required Date.', 'error');
+      return;
+    }
     try {
       const response = await fetch(`${SUBMITTALS_API}/${selectedSubmittal.Id}`, {
         method: 'PATCH',
@@ -1344,6 +1348,33 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
       setEditedSubmittal(result);
       setSelectedSubmittal(result);
       showNotification('Submittal transmitted successfully!', 'success');
+    } catch (err) {
+      showNotification(err.message, 'error');
+    }
+  };
+
+  const handleDeleteSubmittal = async () => {
+    if (!selectedSubmittal?.Id) return;
+    const status = editedSubmittal?.SubmittalStatus;
+    const revision = editedSubmittal?.SubmittalRevision ?? 0;
+    if (status !== 'Pending') {
+      showNotification('Only submittals with status Pending can be deleted.', 'error');
+      return;
+    }
+    if (revision !== 0) {
+      showNotification('Only submittals with revision 0 can be deleted.', 'error');
+      return;
+    }
+    if (!window.confirm(`Delete submittal ${selectedSubmittal.SubmittalNumber || selectedSubmittal.Id}? This cannot be undone.`)) return;
+    try {
+      const response = await fetch(`${SUBMITTALS_API}/${selectedSubmittal.Id}`, { method: 'DELETE', headers: await getAuthHeaders() });
+      if (!response.ok) {
+        const err = await response.json();
+        throw new Error(err.error || 'Failed to delete submittal');
+      }
+      showNotification('Submittal deleted successfully.', 'success');
+      closeModal();
+      await fetchItems();
     } catch (err) {
       showNotification(err.message, 'error');
     }
@@ -2420,10 +2451,24 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
       const url = isNew ? SUBMITTALS_API : `${SUBMITTALS_API}/${editedSubmittal.Id}`;
       const method = isNew ? 'POST' : 'PUT';
 
+      let payload = { ...editedSubmittal };
+      if (!isNew && selectedSubmittal) {
+        const transmittedStatus = submittalStatusesRef.current.find(s => s.StatusName === 'Transmitted');
+        const transmittedStatusId = transmittedStatus?.Id ?? null;
+        const isTransmitted = transmittedStatusId != null && editedSubmittal.SubmittalStatusId === transmittedStatusId;
+        if (!isTransmitted) {
+          payload.ReturnStatusId = selectedSubmittal.ReturnStatusId;
+          payload.ReturnStatus = selectedSubmittal.ReturnStatus;
+          payload.ReturnStatusDate = selectedSubmittal.ReturnStatusDate;
+          payload.ReturnStatusBy = selectedSubmittal.ReturnStatusBy;
+          payload.ReturnStatusComments = selectedSubmittal.ReturnStatusComments;
+        }
+      }
+
       const response = await fetch(url, {
         method,
         headers: await getAuthHeaders(),
-        body: JSON.stringify(editedSubmittal),
+        body: JSON.stringify(payload),
       });
 
       if (!response.ok) {
@@ -2677,7 +2722,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
             />
             <ColumnDirective
               field='ActualRequiredDate'
-              headerText='Actual Required Date'
+              headerText='Replanned Required Date'
               width='150'
               type='date'
               format='yMd'
@@ -2812,7 +2857,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
               <div className="submittal-modal-content">
                 {activeTab === 'submittal' && (
                   <div className="submittal-section-content">
-                    {/* Row: Submittal Number | Submittal Type | Item Number | Revision */}
+                    {/* Section I: when status is not Pending (Released/Transmitted/Obsolete), only attachments, remarks, variance remain editable. */}
                     <div className="submittal-field-row">
                       <div className="submittal-field" style={{ flex: '0 0 13%' }}>
                         <label>Submittal Number</label>
@@ -2828,6 +2873,8 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                         <select 
                           value={editedSubmittal.SubmittalType || ''}
                           onChange={(e) => handleModalInputChange('SubmittalType', e.target.value)}
+                          disabled={editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending'}
+                          style={(editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending') ? { backgroundColor: '#f5f5f5', color: '#666' } : {}}
                         >
                           <option value="">Select type</option>
                           {submittalTypesRef.current.map(t => (
@@ -2842,6 +2889,8 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                           value={editedSubmittal.ItemNumber || ''}
                           onChange={(e) => handleModalInputChange('ItemNumber', e.target.value)}
                           placeholder="Item #"
+                          disabled={editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending'}
+                          style={(editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending') ? { backgroundColor: '#f5f5f5', color: '#666' } : {}}
                         />
                       </div>
                       <div className="submittal-field" style={{ flex: '0 0 8%' }}>
@@ -2853,6 +2902,8 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                         <select 
                           value={editedSubmittal.Priority || 'Medium'}
                           onChange={(e) => handleModalInputChange('Priority', e.target.value)}
+                          disabled={editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending'}
+                          style={(editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending') ? { backgroundColor: '#f5f5f5', color: '#666' } : {}}
                         >
                           {PRIORITY_OPTIONS.map(opt => (
                             <option key={opt} value={opt}>{opt}</option>
@@ -2872,6 +2923,8 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                             handleModalInputChange('ContractSection', sectionName);
                             handleModalInputChange('ParagraphName', '');
                           }}
+                          disabled={editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending'}
+                          style={(editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending') ? { backgroundColor: '#f5f5f5', color: '#666' } : {}}
                         >
                           <option value="">Select section</option>
                           {[...new Set(contractSectionsDataRef.current.map(cs => cs.SectionName).filter(Boolean))].sort().map(name => (
@@ -2884,6 +2937,8 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                         <select
                           value={editedSubmittal.ParagraphName || ''}
                           onChange={(e) => handleModalInputChange('ParagraphName', e.target.value)}
+                          disabled={editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending'}
+                          style={(editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending') ? { backgroundColor: '#f5f5f5', color: '#666' } : {}}
                         >
                           <option value="">Select paragraph</option>
                           {contractSectionsDataRef.current
@@ -2906,6 +2961,8 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                           value={editedSubmittal.Description || ''}
                           onChange={(e) => handleModalInputChange('Description', e.target.value)}
                           placeholder="Enter submittal description"
+                          disabled={editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending'}
+                          style={(editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending') ? { backgroundColor: '#f5f5f5', color: '#666' } : {}}
                         />
                       </div>
                       <div className="submittal-field" style={{ flex: '0 0 30%' }}>
@@ -2913,6 +2970,8 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                         <select 
                           value={editedSubmittal.ReviewIntent || ''}
                           onChange={(e) => handleModalInputChange('ReviewIntent', e.target.value)}
+                          disabled={editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending'}
+                          style={(editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending') ? { backgroundColor: '#f5f5f5', color: '#666' } : {}}
                         >
                           <option value="">Select intent</option>
                           {REVIEW_INTENT_OPTIONS.map(opt => (
@@ -2927,15 +2986,15 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                     <div className="submittal-field-row" style={{ alignItems: 'center', marginBottom: '10px' }}>
                       <div className="submittal-field" style={{ flex: '0 0 auto' }}>
                         <label
-                          onClick={() => editedSubmittal?.SubmittalStatus !== 'Transmitted' && setAutoTransmittalNumber(!autoTransmittalNumber)}
-                          style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: editedSubmittal?.SubmittalStatus === 'Transmitted' ? 'default' : 'pointer', userSelect: 'none' }}
+                          onClick={() => editedSubmittal?.SubmittalStatus === 'Pending' && setAutoTransmittalNumber(!autoTransmittalNumber)}
+                          style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: (editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending') ? 'default' : 'pointer', userSelect: 'none' }}
                         >
                           <div
                             style={{
                               width: '40px', height: '22px', borderRadius: '11px',
                               backgroundColor: autoTransmittalNumber ? '#1976d2' : '#ccc',
                               position: 'relative', transition: 'background 0.2s',
-                              opacity: editedSubmittal?.SubmittalStatus === 'Transmitted' ? 0.5 : 1
+                              opacity: (editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending') ? 0.5 : 1
                             }}
                           >
                             <div
@@ -2949,7 +3008,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                           </div>
                           Auto Transmittal Number
                         </label>
-                        {autoTransmittalNumber && editedSubmittal?.SubmittalStatus !== 'Transmitted' && (
+                        {autoTransmittalNumber && editedSubmittal?.SubmittalStatus === 'Pending' && (
                           <span style={{ fontSize: '11px', color: '#666', marginLeft: '50px' }}>
                             Format: {editedSubmittal?.ContractSection || '[ContractSection]'}-{editedSubmittal?.ItemNumber || '[ItemNumber]'}-R{editedSubmittal?.SubmittalRevision ?? 0}
                           </span>
@@ -2968,11 +3027,11 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                             : (editedSubmittal.TransmittalNumber || '')}
                           onChange={(e) => handleModalInputChange('TransmittalNumber', e.target.value)}
                           placeholder={autoTransmittalNumber ? 'Auto-generated on transmit' : 'Enter transmittal number'}
-                          disabled={autoTransmittalNumber || editedSubmittal?.SubmittalStatus === 'Transmitted' || editedSubmittal?.SubmittalStatus !== 'Released'}
-                          style={(autoTransmittalNumber || editedSubmittal?.SubmittalStatus === 'Transmitted' || editedSubmittal?.SubmittalStatus !== 'Released') ? { backgroundColor: '#f5f5f5' } : {}}
+                          disabled={(editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending') || autoTransmittalNumber}
+                          style={((editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending') || autoTransmittalNumber) ? { backgroundColor: '#f5f5f5' } : {}}
                         />
-                        {!autoTransmittalNumber && editedSubmittal?.SubmittalStatus !== 'Released' && editedSubmittal?.SubmittalStatus !== 'Transmitted' && (
-                          <span style={{ fontSize: '11px', color: '#d32f2f' }}>Submittal must be Released to enter transmittal number</span>
+                        {!autoTransmittalNumber && editedSubmittal?.SubmittalStatus !== 'Pending' && (
+                          <span style={{ fontSize: '11px', color: '#888' }}>Transmittal number can only be set when status is Pending.</span>
                         )}
                       </div>
                       <div className="submittal-field">
@@ -3004,7 +3063,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                       </div>
                     </div>
 
-                    {/* Row: Baseline Required Date | Actual Required Date */}
+                    {/* Row: Baseline Required Date | Replanned Required Date */}
                     <div className="submittal-field-row">
                       <div className="submittal-field" style={{ flex: '0 0 50%' }}>
                         <label>Baseline Required Date</label>
@@ -3012,14 +3071,18 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                           type="date"
                           value={editedSubmittal.BaselineRequiredDate ? new Date(editedSubmittal.BaselineRequiredDate).toISOString().split('T')[0] : ''}
                           onChange={(e) => handleModalInputChange('BaselineRequiredDate', e.target.value || null)}
+                          disabled={editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending'}
+                          style={(editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending') ? { backgroundColor: '#f5f5f5', color: '#666' } : {}}
                         />
                       </div>
                       <div className="submittal-field" style={{ flex: '0 0 50%' }}>
-                        <label>Actual Required Date</label>
+                        <label>Replanned Required Date</label>
                         <input 
                           type="date"
                           value={editedSubmittal.ActualRequiredDate ? new Date(editedSubmittal.ActualRequiredDate).toISOString().split('T')[0] : ''}
                           onChange={(e) => handleModalInputChange('ActualRequiredDate', e.target.value || null)}
+                          disabled={editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending'}
+                          style={(editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending') ? { backgroundColor: '#f5f5f5', color: '#666' } : {}}
                         />
                       </div>
                     </div>
@@ -3088,11 +3151,19 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
 
                 {activeTab === 'review' && (
                   <div className="submittal-section-content">
-                    {/* Return Status Section */}
+                    {/* Return Status Section - only editable when submittal workflow status is Transmitted (by Id) */}
                     {(() => {
+                      const transmittedStatus = submittalStatusesRef.current.find(s => s.StatusName === 'Transmitted');
+                      const transmittedStatusId = transmittedStatus?.Id ?? null;
+                      const isTransmitted = transmittedStatusId != null && editedSubmittal.SubmittalStatusId === transmittedStatusId;
                       const returnStatusChanged = selectedSubmittal?.Id && editedSubmittal.ReturnStatusId !== selectedSubmittal.ReturnStatusId;
                       return (
                         <>
+                          {!isTransmitted && (
+                            <div className="submittal-field" style={{ marginBottom: '12px', padding: '10px', background: '#fff3e0', borderRadius: '4px', fontSize: '13px', color: '#e65100' }}>
+                              Return status can only be set when the submittal status is <strong>Transmitted</strong>. Current status is determined by the workflow status above.
+                            </div>
+                          )}
                           <div className="submittal-field-row">
                             <div className="submittal-field" style={{ flex: '0 0 50%' }}>
                               <label>Return Status</label>
@@ -3107,6 +3178,8 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                                     ReturnStatus: selectedStatus?.StatusName || ''
                                   }));
                                 }}
+                                disabled={!isTransmitted}
+                                style={!isTransmitted ? { backgroundColor: '#f5f5f5', cursor: 'not-allowed' } : {}}
                               >
                                 <option value="">Select status</option>
                                 {returnStatusesRef.current.map(s => (
@@ -3123,6 +3196,8 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                                 type="date"
                                 value={editedSubmittal.ReturnStatusDate ? editedSubmittal.ReturnStatusDate.split('T')[0] : ''}
                                 onChange={(e) => handleModalInputChange('ReturnStatusDate', e.target.value || null)}
+                                disabled={!isTransmitted}
+                                style={!isTransmitted ? { backgroundColor: '#f5f5f5', cursor: 'not-allowed' } : {}}
                               />
                             </div>
                           </div>
@@ -3139,6 +3214,8 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                                 value={editedSubmittal.ReturnStatusBy || ''}
                                 onChange={(e) => handleModalInputChange('ReturnStatusBy', e.target.value)}
                                 placeholder="Reviewer name"
+                                disabled={!isTransmitted}
+                                style={!isTransmitted ? { backgroundColor: '#f5f5f5', cursor: 'not-allowed' } : {}}
                               />
                             </div>
                           </div>
@@ -3220,6 +3297,19 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                       </svg>
                       Transmit
                     </button>
+                    {editedSubmittal?.SubmittalStatus === 'Pending' && (editedSubmittal?.SubmittalRevision ?? 0) === 0 && (
+                      <button
+                        className="action-btn"
+                        onClick={handleDeleteSubmittal}
+                        title="Delete Submittal (only when Pending and revision 0)"
+                        style={{ backgroundColor: '#c62828', color: '#fff' }}
+                      >
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                          <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
+                        </svg>
+                        Delete
+                      </button>
+                    )}
                   </>
                 )}
                 <div style={{ flex: 1 }}></div>

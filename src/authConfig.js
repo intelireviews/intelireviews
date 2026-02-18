@@ -7,8 +7,8 @@ export const msalConfig = {
     auth: {
         clientId: process.env.REACT_APP_CLIENT_ID || 'your-client-id-here',
         authority: process.env.REACT_APP_AUTHORITY || 'https://login.microsoftonline.com/your-tenant-id-here',
-        redirectUri: '/',
-        postLogoutRedirectUri: '/',
+        redirectUri: process.env.REACT_APP_REDIRECT_URI || '/',
+        postLogoutRedirectUri: process.env.REACT_APP_POST_LOGOUT_REDIRECT_URI || '/',
         navigateToLoginRequestUrl: false,
     },
     cache: {

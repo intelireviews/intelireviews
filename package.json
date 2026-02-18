@@ -46,7 +46,9 @@
     "start:production": "node server/index.js",
     "test": "react-scripts test --env=jsdom",
     "eject": "react-scripts eject",
-    "migrate:db": "node scripts/migrate-db-to-azure.js"
+    "migrate:db": "node scripts/migrate-db-to-azure.js",
+    "seed:submittals-documents": "node scripts/seed-submittals-documents.js",
+    "set-statuses-pending": "node scripts/set-all-statuses-to-pending.js"
   },
   "devDependencies": {
     "cross-env": "^7.0.3",

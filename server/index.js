@@ -43,6 +43,7 @@ const companiesRouter = require('./routes/companies');
 const usersRouter = require('./routes/users');
 const taskTypesRouter = require('./routes/taskTypes');
 const tasksRouter = require('./routes/tasks');
+const guestUsersRouter = require('./routes/guestUsers');
 
 const app = express();
 const PORT = process.env.PORT || process.env.API_PORT || 5000;
@@ -132,6 +133,7 @@ app.use('/api/document-status', documentStatusRouter);
 app.use('/api/submittal-documents', submittalDocumentsRouter);
 app.use('/api/companies', companiesRouter);
 app.use('/api/users', usersRouter);
+app.use('/api/guest-users', guestUsersRouter);
 app.use('/api/task-types', taskTypesRouter);
 app.use('/api/tasks', tasksRouter);
 

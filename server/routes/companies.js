@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const guestUsers = require('./guestUsers');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
@@ -93,7 +94,14 @@ router.post('/', async (req, res) => {
         VALUES (@CompanyName, @CompanyCode, @Address, @City, @State, @ZipCode, @Country, @Phone, @Email, @Website, @IsActive, @CreatedBy, @CreatedBy)
       `);
 
-    res.status(201).json(result.recordset[0]);
+    const company = result.recordset[0];
+    try {
+      await guestUsers.provisionNewCompany(company.Id, company.CompanyName, req.user && req.user.oid);
+    } catch (provisionErr) {
+      console.error('Company provisioning (AD group + admin) failed for company', company.Id, provisionErr.message);
+    }
+
+    res.status(201).json(company);
   } catch (err) {
     console.error('POST /api/companies error:', err);
     res.status(500).json({ error: 'Failed to create company' });

@@ -17,6 +17,7 @@ import ProductType from './components/ProductType';
 import RFI from './components/RFI';
 import RFIStatusMgmt from './components/RFIStatusMgmt';
 import RFIKPIs from './components/RFIKPIs';
+import SubmittalKPIs from './components/SubmittalKPIs';
 import SubmittalStatuses from './components/SubmittalStatuses';
 import SubmittalType from './components/SubmittalType';
 import SubmittalStatusMgmt from './components/SubmittalStatusMgmt';
@@ -24,6 +25,7 @@ import DocumentStatusMgmt from './components/DocumentStatusMgmt';
 import TaskTypeMgmt from './components/TaskTypeMgmt';
 import Companies from './components/Companies';
 import Users from './components/Users';
+import UserControl from './components/UserControl';
 import { MsalProvider, AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
 import LoginButton from './components/LoginButton';
 import { BarChart2, Calendar, TrendingUp, Network } from 'lucide-react';
@@ -393,6 +395,13 @@ function App({ instance }) {
                             <TrendingUp size={14} className="nav-icon-svg" />
                             <span className="nav-label">RFI KPIs</span>
                           </button>
+                          <button 
+                            className={`nav-item ${activeTab === 'submittalkpis' ? 'active' : ''}`}
+                            onClick={() => setActiveTab('submittalkpis')}
+                          >
+                            <TrendingUp size={14} className="nav-icon-svg" />
+                            <span className="nav-label">Submittal KPIs</span>
+                          </button>
                         </div>
                       )}
                     </div>
@@ -532,6 +541,13 @@ function App({ instance }) {
                             <span className="e-icons e-people nav-sf-icon"></span>
                             <span className="nav-label">Users</span>
                           </button>
+                          <button 
+                            className={`nav-item ${activeTab === 'usercontrol' ? 'active' : ''}`}
+                            onClick={() => setActiveTab('usercontrol')}
+                          >
+                            <span className="e-icons e-user nav-sf-icon"></span>
+                            <span className="nav-label">User Control</span>
+                          </button>
                         </div>
                       )}
                     </div>
@@ -551,6 +567,7 @@ function App({ instance }) {
                   {activeTab === 'capacity' && 'Capacity'}
                   {activeTab === 'kpis' && 'Project KPIs'}
                   {activeTab === 'rfikpis' && 'RFI KPIs'}
+                  {activeTab === 'submittalkpis' && 'Submittal KPIs'}
                   {activeTab === 'submittalstatuses' && 'Submittal Return Status'}
                   {activeTab === 'tasks' && 'Project Tasks'}
                   {activeTab === 'projects' && 'Projects'}
@@ -565,6 +582,7 @@ function App({ instance }) {
                   {activeTab === 'documentstatusmgmt' && 'Document Status'}
                   {activeTab === 'companies' && 'Companies'}
                   {activeTab === 'users' && 'Users'}
+                  {activeTab === 'usercontrol' && 'User Control'}
                 </h1>
           </div>
           <div className="content-body">
@@ -576,6 +594,7 @@ function App({ instance }) {
             {activeTab === 'capacity' && <Capacity />}
             {activeTab === 'kpis' && <KPIs />}
             {activeTab === 'rfikpis' && <RFIKPIs projectId={selectedProject} />}
+            {activeTab === 'submittalkpis' && <SubmittalKPIs projectId={selectedProject} />}
             {activeTab === 'submittalstatuses' && <SubmittalStatuses key={selectedProject} projectId={selectedProject} />}
             {activeTab === 'tasks' && <Tasks projectId={selectedProject} />}
             {activeTab === 'projects' && <Projects />}
@@ -590,6 +609,7 @@ function App({ instance }) {
             {activeTab === 'documentstatusmgmt' && <DocumentStatusMgmt />}
             {activeTab === 'companies' && <Companies />}
             {activeTab === 'users' && <Users />}
+            {activeTab === 'usercontrol' && <UserControl />}
           </div>
         </div>
       </div>

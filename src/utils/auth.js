@@ -42,7 +42,17 @@ export async function getAccessToken() {
 
     const account = accounts[0];
 
-    // Try API-specific scope first (produces token with aud = our client ID)
+    // Prefer ID token first (always in cache after login, audience = client ID).
+    // Then try API scope for a proper access token.
+    try {
+      const loginResponse = await instance.acquireTokenSilent({
+        ...loginRequest,
+        account,
+      });
+      if (loginResponse.idToken) return loginResponse.idToken;
+    } catch {
+      // idToken silent failed, try API scope
+    }
     try {
       const response = await instance.acquireTokenSilent({
         ...apiTokenRequest,
@@ -50,13 +60,7 @@ export async function getAccessToken() {
       });
       return response.accessToken;
     } catch {
-      // API scope not configured in Azure AD app registration — fall back to
-      // the ID token whose audience matches our client ID (backend validates aud = clientId)
-      const response = await instance.acquireTokenSilent({
-        ...loginRequest,
-        account,
-      });
-      return response.idToken;
+      return null;
     }
   } catch (e) {
     // Token acquisition failed silently

@@ -376,8 +376,8 @@ function Schedule({ projectId }) {
             <ColumnDirective field='work' headerText='Work (Hours)*' width='120' allowEditing={false} />
             <ColumnDirective field='BaselineStartDate' headerText='Baseline Start' width='120' />
             <ColumnDirective field='BaselineEndDate' headerText='Baseline End' width='120' />
-            <ColumnDirective field='StartDate' headerText='Actual Start' width='120' />
-            <ColumnDirective field='EndDate' headerText='Actual End' width='120' />
+            <ColumnDirective field='StartDate' headerText='Replanned Start' width='120' />
+            <ColumnDirective field='EndDate' headerText='Replanned End' width='120' />
             <ColumnDirective field='Duration' headerText='Duration' width='100' />
             <ColumnDirective field='Progress' headerText='Progress' width='100' />
             <ColumnDirective field='Predecessor' headerText='Dependencies' width='120' />
