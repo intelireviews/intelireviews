@@ -43,6 +43,7 @@ const companiesRouter = require('./routes/companies');
 const usersRouter = require('./routes/users');
 const taskTypesRouter = require('./routes/taskTypes');
 const tasksRouter = require('./routes/tasks');
+const webhooksRouter = require('./routes/webhooks');
 // Optional: guest users route (depends on server/graph.js); skip if not in repo so deploy can start
 let guestUsersRouter;
 try {
@@ -106,11 +107,53 @@ app.use(cors({
   credentials: true,
 }));
 
+// Webhooks must be mounted before express.json() so Stripe route receives raw body for signature verification
+app.use('/api/webhooks', webhooksRouter);
+
 app.use(express.json());
 
-// Health check (no auth required)
-app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', timestamp: new Date().toISOString() });
+// Health check (no auth required). Returns quickly to avoid load balancer timeout; DB check has 5s cap.
+app.get('/api/health', async (req, res) => {
+  const payload = {
+    status: 'ok',
+    timestamp: new Date().toISOString(),
+    licensingEnforced: process.env.ENFORCE_LICENSING === 'true',
+  };
+  const DB_TIMEOUT_MS = 5000;
+  const dbCheck = (async () => {
+    let graph;
+    try {
+      graph = require('./graph');
+      payload.graphConfigured = graph.isGraphConfigured ? graph.isGraphConfigured() : false;
+    } catch (_) {
+      payload.graphConfigured = false;
+    }
+    const { getPool } = require('./db');
+    const pool = await getPool();
+    await pool.request().query('SELECT 1');
+    payload.db = 'ok';
+    const tables = [];
+    try {
+      const r = await pool.request().query(`
+        SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES
+        WHERE TABLE_NAME IN ('CompanySubscription', 'CompanyAdmin')
+      `);
+      if (r.recordset) r.recordset.forEach((row) => tables.push(row.TABLE_NAME));
+      payload.tables = tables;
+    } catch (_) {
+      payload.tables = [];
+    }
+  })();
+  try {
+    await Promise.race([
+      dbCheck,
+      new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), DB_TIMEOUT_MS)),
+    ]);
+  } catch (err) {
+    payload.db = err && err.message === 'timeout' ? 'timeout' : 'error';
+    payload.tables = [];
+  }
+  res.json(payload);
 });
 
 // Auth middleware for all /api routes (except health)
@@ -119,6 +162,73 @@ app.use('/api', authMiddleware);
 // Auth check endpoint: returns current user when token is valid (for debugging / verification)
 app.get('/api/auth/me', (req, res) => {
   res.json({ user: req.user });
+});
+
+// Current user's company (for company admin subscription view). Same resolution as subscription-status.
+app.get('/api/me/company', async (req, res) => {
+  try {
+    if (!req.user) return res.status(401).json({ error: 'Not authenticated' });
+    const emailOrUsername = (req.user.username || req.user.email || '').trim();
+    if (!emailOrUsername) return res.json({ companyId: null, companyName: null });
+    const { getPool, sql } = require('./db');
+    const pool = await getPool();
+    const userRow = await pool.request()
+      .input('email', sql.NVarChar(256), emailOrUsername.toLowerCase())
+      .query(`
+        SELECT u.CompanyId, c.CompanyName
+        FROM dbo.Users u
+        LEFT JOIN dbo.Companies c ON u.CompanyId = c.Id
+        WHERE LOWER(u.Username) = LOWER(@email) OR LOWER(u.Email) = LOWER(@email)
+      `);
+    const row = userRow.recordset && userRow.recordset[0];
+    if (!row || row.CompanyId == null) return res.json({ companyId: null, companyName: null });
+    res.json({ companyId: row.CompanyId, companyName: row.CompanyName || null });
+  } catch (err) {
+    console.error('GET /api/me/company error:', err);
+    res.status(500).json({ error: 'Failed to resolve company' });
+  }
+});
+
+// Subscription status for login-time enforcement (ENFORCE_SUBSCRIPTION_AT_LOGIN=true)
+app.get('/api/auth/subscription-status', async (req, res) => {
+  try {
+    if (!req.user) {
+      return res.status(401).json({ allowed: false, reason: 'Not authenticated.' });
+    }
+    if (process.env.ENFORCE_SUBSCRIPTION_AT_LOGIN !== 'true') {
+      return res.json({ allowed: true });
+    }
+    if (!guestUsersRouter) {
+      return res.json({ allowed: true });
+    }
+    if (await guestUsersRouter.isAdmin(req)) {
+      return res.json({ allowed: true });
+    }
+    const { getPool, sql } = require('./db');
+    const pool = await getPool();
+    if (guestUsersRouter) await guestUsersRouter.ensureTablesOnce();
+    const emailOrUsername = (req.user.username || req.user.email || '').trim();
+    if (!emailOrUsername) {
+      return res.json({ allowed: true });
+    }
+    const userRow = await pool.request()
+      .input('email', sql.NVarChar(256), emailOrUsername.toLowerCase())
+      .query(`
+        SELECT TOP 1 CompanyId FROM dbo.Users
+        WHERE LOWER(Username) = LOWER(@email) OR LOWER(Email) = LOWER(@email)
+      `);
+    const companyId = (userRow.recordset && userRow.recordset[0] && userRow.recordset[0].CompanyId) != null
+      ? userRow.recordset[0].CompanyId
+      : null;
+    if (companyId == null) {
+      return res.json({ allowed: true });
+    }
+    const status = await guestUsersRouter.getSubscriptionStatusForCompany(pool, companyId);
+    res.json({ allowed: status.allowed, reason: status.reason || null });
+  } catch (err) {
+    console.error('GET /api/auth/subscription-status error:', err);
+    res.status(500).json({ allowed: false, reason: 'Could not check subscription status.' });
+  }
 });
 
 // Routes
@@ -150,7 +260,7 @@ app.use('/api/tasks', tasksRouter);
 if (process.env.NODE_ENV === 'production') {
   app.use(express.static(path.join(__dirname, '..', 'build')));
 
-  app.get('*', (req, res) => {
+  app.get('/{*splat}', (req, res) => {
     res.sendFile(path.join(__dirname, '..', 'build', 'index.html'));
   });
 }
@@ -177,6 +287,10 @@ app.listen(PORT, async () => {
     const p = await getPool();
     const r = await p.request().query('SELECT COUNT(*) AS cnt FROM dbo.Projects');
     console.log(`DB check: ${r.recordset[0].cnt} projects in database`);
+    if (guestUsersRouter && guestUsersRouter.ensureTablesOnce) {
+      await guestUsersRouter.ensureTablesOnce();
+      console.log('Guest/tables ensure complete');
+    }
   } catch (err) {
     console.error('DB startup check failed:', err.message);
   }

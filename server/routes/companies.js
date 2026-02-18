@@ -45,9 +45,196 @@ router.get('/:id', async (req, res) => {
   }
 });
 
+const SUBSCRIPTION_STATUSES = ['active', 'past_due', 'cancelled'];
+
+// GET company subscription(s). Auth: app admin or company admin for this company.
+router.get('/:id/subscription', async (req, res) => {
+  try {
+    const companyId = parseInt(req.params.id, 10);
+    if (isNaN(companyId)) return res.status(400).json({ error: 'Invalid company ID' });
+    const pool = await getPool();
+    const companyCheck = await pool.request().input('id', sql.Int, companyId).query('SELECT Id FROM dbo.Companies WHERE Id = @id');
+    if (!companyCheck.recordset || companyCheck.recordset.length === 0) {
+      return res.status(404).json({ error: 'Company not found' });
+    }
+    const can = await guestUsers.canManageCompany(req, companyId);
+    if (!can) {
+      return res.status(403).json({ error: 'You do not have permission to view this company\'s subscription.' });
+    }
+    const rows = await pool.request()
+      .input('companyId', sql.Int, companyId)
+      .query(`
+        SELECT Id, CompanyId, PlanCode, SeatLimit, StartsAt, ExpiresAt, Status, ExternalSubscriptionId, CreatedAt
+        FROM dbo.CompanySubscription
+        WHERE CompanyId = @companyId
+        ORDER BY ExpiresAt DESC
+      `);
+    const subscriptions = (rows.recordset || []).map((r) => ({
+      id: r.Id,
+      companyId: r.CompanyId,
+      planCode: r.PlanCode,
+      seatLimit: r.SeatLimit,
+      startsAt: r.StartsAt,
+      expiresAt: r.ExpiresAt,
+      status: r.Status,
+      externalSubscriptionId: r.ExternalSubscriptionId,
+      createdAt: r.CreatedAt,
+    }));
+    const active = subscriptions.filter((s) => s.status === 'active' && (s.expiresAt == null || new Date(s.expiresAt) > new Date()));
+    res.json({ subscriptions, active: active[0] || null });
+  } catch (err) {
+    console.error('GET /api/companies/:id/subscription error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// POST create subscription. Auth: app admin only.
+router.post('/:id/subscription', async (req, res) => {
+  try {
+    if (!(await guestUsers.isAdmin(req))) {
+      return res.status(403).json({ error: 'App admin only.' });
+    }
+    const companyId = parseInt(req.params.id, 10);
+    if (isNaN(companyId)) return res.status(400).json({ error: 'Invalid company ID' });
+    const { PlanCode, SeatLimit, StartsAt, ExpiresAt, Status, ExternalSubscriptionId } = req.body;
+    if (!PlanCode || typeof PlanCode !== 'string' || !PlanCode.trim()) {
+      return res.status(400).json({ error: 'PlanCode is required and must be non-empty' });
+    }
+    if (SeatLimit != null && (typeof SeatLimit !== 'number' || SeatLimit < 0)) {
+      return res.status(400).json({ error: 'SeatLimit must be null (unlimited) or a non-negative number' });
+    }
+    const status = (Status && Status.trim()) || 'active';
+    if (!SUBSCRIPTION_STATUSES.includes(status)) {
+      return res.status(400).json({ error: `Status must be one of: ${SUBSCRIPTION_STATUSES.join(', ')}` });
+    }
+    const startsAt = StartsAt ? new Date(StartsAt) : new Date();
+    if (isNaN(startsAt.getTime())) return res.status(400).json({ error: 'StartsAt must be a valid date' });
+    const expiresAt = ExpiresAt != null && ExpiresAt !== '' ? new Date(ExpiresAt) : null;
+    if (expiresAt !== null && isNaN(expiresAt.getTime())) return res.status(400).json({ error: 'ExpiresAt must be a valid date or null' });
+    if (expiresAt && startsAt && expiresAt < startsAt) {
+      return res.status(400).json({ error: 'ExpiresAt must be >= StartsAt' });
+    }
+    const pool = await getPool();
+    const companyCheck = await pool.request().input('id', sql.Int, companyId).query('SELECT Id FROM dbo.Companies WHERE Id = @id');
+    if (!companyCheck.recordset || companyCheck.recordset.length === 0) {
+      return res.status(404).json({ error: 'Company not found' });
+    }
+    const result = await pool.request()
+      .input('CompanyId', sql.Int, companyId)
+      .input('PlanCode', sql.NVarChar(50), PlanCode.trim())
+      .input('SeatLimit', sql.Int, SeatLimit == null ? null : SeatLimit)
+      .input('StartsAt', sql.DateTime2, startsAt)
+      .input('ExpiresAt', sql.DateTime2, expiresAt)
+      .input('Status', sql.NVarChar(50), status)
+      .input('ExternalSubscriptionId', sql.NVarChar(256), (ExternalSubscriptionId && String(ExternalSubscriptionId).trim()) || null)
+      .query(`
+        INSERT INTO dbo.CompanySubscription (CompanyId, PlanCode, SeatLimit, StartsAt, ExpiresAt, Status, ExternalSubscriptionId)
+        OUTPUT INSERTED.Id, INSERTED.CompanyId, INSERTED.PlanCode, INSERTED.SeatLimit, INSERTED.StartsAt, INSERTED.ExpiresAt, INSERTED.Status, INSERTED.ExternalSubscriptionId, INSERTED.CreatedAt
+        VALUES (@CompanyId, @PlanCode, @SeatLimit, @StartsAt, @ExpiresAt, @Status, @ExternalSubscriptionId)
+      `);
+    const r = result.recordset[0];
+    res.status(201).json({
+      subscription: {
+        id: r.Id,
+        companyId: r.CompanyId,
+        planCode: r.PlanCode,
+        seatLimit: r.SeatLimit,
+        startsAt: r.StartsAt,
+        expiresAt: r.ExpiresAt,
+        status: r.Status,
+        externalSubscriptionId: r.ExternalSubscriptionId,
+        createdAt: r.CreatedAt,
+      },
+    });
+  } catch (err) {
+    console.error('POST /api/companies/:id/subscription error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PATCH update subscription. Auth: app admin only.
+router.patch('/:id/subscription/:subscriptionId', async (req, res) => {
+  try {
+    if (!(await guestUsers.isAdmin(req))) {
+      return res.status(403).json({ error: 'App admin only.' });
+    }
+    const companyId = parseInt(req.params.id, 10);
+    const subscriptionId = parseInt(req.params.subscriptionId, 10);
+    if (isNaN(companyId) || isNaN(subscriptionId)) {
+      return res.status(400).json({ error: 'Invalid company ID or subscription ID' });
+    }
+    const { Status, ExpiresAt, SeatLimit } = req.body;
+    const pool = await getPool();
+    const current = await pool.request()
+      .input('companyId', sql.Int, companyId)
+      .input('subId', sql.Int, subscriptionId)
+      .query('SELECT Id, Status, ExpiresAt, SeatLimit FROM dbo.CompanySubscription WHERE CompanyId = @companyId AND Id = @subId');
+    if (!current.recordset || current.recordset.length === 0) {
+      return res.status(404).json({ error: 'Subscription not found' });
+    }
+    let newStatus = current.recordset[0].Status;
+    let newExpiresAt = current.recordset[0].ExpiresAt;
+    let newSeatLimit = current.recordset[0].SeatLimit;
+    if (Status !== undefined) {
+      const s = String(Status).trim();
+      if (!SUBSCRIPTION_STATUSES.includes(s)) return res.status(400).json({ error: `Status must be one of: ${SUBSCRIPTION_STATUSES.join(', ')}` });
+      newStatus = s;
+    }
+    if (ExpiresAt !== undefined) {
+      const d = ExpiresAt != null && ExpiresAt !== '' ? new Date(ExpiresAt) : null;
+      if (d !== null && isNaN(d.getTime())) return res.status(400).json({ error: 'ExpiresAt must be a valid date or null' });
+      newExpiresAt = d;
+    }
+    if (SeatLimit !== undefined) {
+      if (SeatLimit != null && (typeof SeatLimit !== 'number' || SeatLimit < 0)) {
+        return res.status(400).json({ error: 'SeatLimit must be null (unlimited) or a non-negative number' });
+      }
+      newSeatLimit = SeatLimit == null ? null : SeatLimit;
+    }
+    await pool.request()
+      .input('companyId', sql.Int, companyId)
+      .input('subId', sql.Int, subscriptionId)
+      .input('Status', sql.NVarChar(50), newStatus)
+      .input('ExpiresAt', sql.DateTime2, newExpiresAt)
+      .input('SeatLimit', sql.Int, newSeatLimit)
+      .query(`
+        UPDATE dbo.CompanySubscription
+        SET Status = @Status, ExpiresAt = @ExpiresAt, SeatLimit = @SeatLimit
+        WHERE CompanyId = @companyId AND Id = @subId
+      `);
+    const updated = await pool.request()
+      .input('companyId', sql.Int, companyId)
+      .input('subId', sql.Int, subscriptionId)
+      .query(`
+        SELECT Id, CompanyId, PlanCode, SeatLimit, StartsAt, ExpiresAt, Status, ExternalSubscriptionId, CreatedAt
+        FROM dbo.CompanySubscription WHERE CompanyId = @companyId AND Id = @subId
+      `);
+    const r = updated.recordset[0];
+    res.json({
+      subscription: {
+        id: r.Id,
+        companyId: r.CompanyId,
+        planCode: r.PlanCode,
+        seatLimit: r.SeatLimit,
+        startsAt: r.StartsAt,
+        expiresAt: r.ExpiresAt,
+        status: r.Status,
+        externalSubscriptionId: r.ExternalSubscriptionId,
+        createdAt: r.CreatedAt,
+      },
+    });
+  } catch (err) {
+    console.error('PATCH /api/companies/:id/subscription/:subscriptionId error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // POST create new company
 router.post('/', async (req, res) => {
   try {
+    if (!req.user || !req.user.oid) {
+      return res.status(401).json({ error: 'You must be signed in to create a company. The creating user is set as company admin.' });
+    }
     const { CompanyName, CompanyCode, Address, City, State, ZipCode, Country, Phone, Email, Website, IsActive } = req.body;
     const username = getUsername(req);
 
@@ -95,16 +282,60 @@ router.post('/', async (req, res) => {
       `);
 
     const company = result.recordset[0];
+    let provisioning = {};
     try {
-      await guestUsers.provisionNewCompany(company.Id, company.CompanyName, req.user && req.user.oid);
+      const prov = await guestUsers.provisionNewCompany(company.Id, company.CompanyName, req.user.oid);
+      if (prov.skipped) {
+        provisioning = { skipped: true, reason: prov.skipped };
+      } else if (prov.alreadyExisted) {
+        provisioning = { alreadyExisted: true };
+      } else if (prov.error) {
+        provisioning = { success: false, error: prov.error };
+      } else {
+        provisioning = { success: true, groupId: prov.groupId };
+      }
     } catch (provisionErr) {
-      console.error('Company provisioning (AD group + admin) failed for company', company.Id, provisionErr.message);
+      console.error('Company provisioning failed for company', company.Id, provisionErr.message);
+      provisioning = { success: false, error: provisionErr.message };
     }
 
-    res.status(201).json(company);
+    res.status(201).json({ ...company, provisioning });
   } catch (err) {
     console.error('POST /api/companies error:', err);
     res.status(500).json({ error: 'Failed to create company' });
+  }
+});
+
+// POST provision company (create AD group + assign admin). App admin only. Idempotent.
+router.post('/:id/provision', async (req, res) => {
+  try {
+    if (!(await guestUsers.isAdmin(req))) {
+      return res.status(403).json({ error: 'App admin only.' });
+    }
+    const companyId = parseInt(req.params.id, 10);
+    if (isNaN(companyId)) {
+      return res.status(400).json({ error: 'Invalid company ID' });
+    }
+    const pool = await getPool();
+    const companyRow = await pool.request()
+      .input('id', sql.Int, companyId)
+      .query('SELECT Id, CompanyName FROM dbo.Companies WHERE Id = @id');
+    if (!companyRow.recordset || companyRow.recordset.length === 0) {
+      return res.status(404).json({ error: 'Company not found' });
+    }
+    const { CompanyName } = companyRow.recordset[0];
+    const adminRow = await pool.request()
+      .input('companyId', sql.Int, companyId)
+      .query('SELECT TOP 1 AzureAdOid FROM dbo.CompanyAdmin WHERE CompanyId = @companyId');
+    const adminOid = (adminRow.recordset && adminRow.recordset[0] && adminRow.recordset[0].AzureAdOid) || null;
+    const prov = await guestUsers.provisionNewCompany(companyId, CompanyName, adminOid);
+    if (prov.error) {
+      return res.status(200).json({ provisioning: { success: false, error: prov.error } });
+    }
+    res.json({ provisioning: { success: true, groupId: prov.groupId, alreadyExisted: prov.alreadyExisted || false } });
+  } catch (err) {
+    console.error('POST /api/companies/:id/provision error:', err);
+    res.status(500).json({ error: err.message });
   }
 });
 

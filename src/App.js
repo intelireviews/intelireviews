@@ -26,6 +26,8 @@ import TaskTypeMgmt from './components/TaskTypeMgmt';
 import Companies from './components/Companies';
 import Users from './components/Users';
 import UserControl from './components/UserControl';
+import SubscriptionManagement from './components/SubscriptionManagement';
+import SubscriptionGate from './components/SubscriptionGate';
 import { MsalProvider, AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
 import LoginButton from './components/LoginButton';
 import { BarChart2, Calendar, TrendingUp, Network } from 'lucide-react';
@@ -56,7 +58,13 @@ function LoginScreen() {
     <div className="login-screen">
       <div className="login-card">
         <div className="login-logo">
-          <img src="/logo.png" alt="Inteli Management System" className="login-logo-img" />
+          <div className="login-logo-img" aria-hidden="true">
+            <svg viewBox="0 0 120 40" fill="none" xmlns="http://www.w3.org/2000/svg" style={{ height: '48px', width: 'auto' }}>
+              <rect width="40" height="40" rx="8" fill="#1976d2"/>
+              <text x="20" y="28" fontFamily="Arial, sans-serif" fontSize="22" fontWeight="bold" fill="white" textAnchor="middle">I</text>
+              <text x="52" y="28" fontFamily="Arial, sans-serif" fontSize="20" fontWeight="600" fill="#333">Inteli</text>
+            </svg>
+          </div>
         </div>
         <h1 className="login-title">Inteli Management System</h1>
         <p className="login-subtitle">Sign in with your Microsoft account to continue</p>
@@ -210,6 +218,7 @@ function App({ instance }) {
         <LoginScreen />
       </UnauthenticatedTemplate>
       <AuthenticatedTemplate>
+      <SubscriptionGate>
       <div className="app">
         <div className="top-bar">
           <button className="toggle-btn" onClick={toggleSidebar}>
@@ -548,6 +557,13 @@ function App({ instance }) {
                             <span className="e-icons e-user nav-sf-icon"></span>
                             <span className="nav-label">User Control</span>
                           </button>
+                          <button 
+                            className={`nav-item ${activeTab === 'subscriptions' ? 'active' : ''}`}
+                            onClick={() => setActiveTab('subscriptions')}
+                          >
+                            <span className="e-icons e-receipt nav-sf-icon"></span>
+                            <span className="nav-label">Subscriptions</span>
+                          </button>
                         </div>
                       )}
                     </div>
@@ -583,6 +599,7 @@ function App({ instance }) {
                   {activeTab === 'companies' && 'Companies'}
                   {activeTab === 'users' && 'Users'}
                   {activeTab === 'usercontrol' && 'User Control'}
+                  {activeTab === 'subscriptions' && 'Subscriptions'}
                 </h1>
           </div>
           <div className="content-body">
@@ -610,10 +627,12 @@ function App({ instance }) {
             {activeTab === 'companies' && <Companies />}
             {activeTab === 'users' && <Users />}
             {activeTab === 'usercontrol' && <UserControl />}
+            {activeTab === 'subscriptions' && <SubscriptionManagement />}
           </div>
         </div>
       </div>
       </div>
+      </SubscriptionGate>
       </AuthenticatedTemplate>
     </MsalProvider>
   );

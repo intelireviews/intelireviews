@@ -26,7 +26,7 @@ function getActor(req) {
 async function ensureTables() {
   const pool = await getPool();
   const tables = await pool.request().query(`
-    SELECT name FROM sys.tables WHERE name IN ('AuditLog', 'GuestCompany', 'CompanyAzureAdGroup', 'AppAdmin', 'ProjectAzureAdGroup', 'ProjectGroupAdmin', 'GuestProject', 'CompanyAdmin', 'CompanySubscription')
+    SELECT name FROM sys.tables WHERE name IN ('AuditLog', 'GuestCompany', 'CompanyAzureAdGroup', 'AppAdmin', 'ProjectAzureAdGroup', 'ProjectGroupAdmin', 'GuestProject', 'CompanyAdmin', 'CompanySubscription', 'ProjectSubscription')
   `);
   const existing = new Set((tables.recordset || []).map((r) => r.name));
 
@@ -154,7 +154,7 @@ async function ensureTables() {
         Id INT IDENTITY(1,1) PRIMARY KEY,
         CompanyId INT NOT NULL,
         PlanCode NVARCHAR(50) NOT NULL,
-        SeatLimit INT NOT NULL,
+        SeatLimit INT NULL,
         StartsAt DATETIME2 NOT NULL,
         ExpiresAt DATETIME2 NULL,
         Status NVARCHAR(50) NOT NULL DEFAULT 'active',
@@ -166,6 +166,35 @@ async function ensureTables() {
       CREATE INDEX IX_CompanySubscription_Status ON dbo.CompanySubscription(Status);
     `);
     console.log('Created table CompanySubscription');
+  } else {
+    const col = await pool.request().query(`
+      SELECT is_nullable FROM INFORMATION_SCHEMA.COLUMNS
+      WHERE TABLE_NAME = 'CompanySubscription' AND COLUMN_NAME = 'SeatLimit'
+    `);
+    if (col.recordset.length > 0 && col.recordset[0].is_nullable === 'NO') {
+      await pool.request().query(`ALTER TABLE dbo.CompanySubscription ALTER COLUMN SeatLimit INT NULL`);
+      console.log('CompanySubscription.SeatLimit altered to NULL (unlimited seats support)');
+    }
+  }
+
+  if (!existing.has('ProjectSubscription')) {
+    await pool.request().query(`
+      CREATE TABLE dbo.ProjectSubscription (
+        Id INT IDENTITY(1,1) PRIMARY KEY,
+        ProjectId INT NOT NULL,
+        PlanCode NVARCHAR(50) NOT NULL,
+        SeatLimit INT NULL,
+        StartsAt DATETIME2 NOT NULL,
+        ExpiresAt DATETIME2 NULL,
+        Status NVARCHAR(50) NOT NULL DEFAULT 'active',
+        ExternalSubscriptionId NVARCHAR(256) NULL,
+        CreatedAt DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+        CONSTRAINT FK_ProjectSubscription_Project FOREIGN KEY (ProjectId) REFERENCES dbo.Projects(Id)
+      );
+      CREATE INDEX IX_ProjectSubscription_ProjectId ON dbo.ProjectSubscription(ProjectId);
+      CREATE INDEX IX_ProjectSubscription_Status ON dbo.ProjectSubscription(Status);
+    `);
+    console.log('Created table ProjectSubscription');
   }
 }
 
@@ -274,8 +303,8 @@ async function provisionNewCompany(companyId, companyName, adminOid) {
   try {
     group = await graph.createGroup(displayName, description, ownerOid);
   } catch (e) {
-    console.error('provisionNewCompany createGroup error:', e.message);
-    throw e;
+    console.error('Company provisioning failed: companyId=%s reason=%s', companyId, e.message);
+    return { groupId: null, error: e.message };
   }
   await pool.request()
     .input('companyId', sql.Int, companyId)
@@ -316,12 +345,40 @@ async function writeAudit(pool, req, action, targetType, targetId, companyId, de
     `);
 }
 
+function getLicenseExemptCompanyIds() {
+  const raw = process.env.LICENSE_EXEMPT_COMPANY_IDS || '';
+  return raw.split(',').map((s) => parseInt(s.trim(), 10)).filter((n) => !isNaN(n));
+}
+
+/**
+ * Returns { allowed, reason } for a company's subscription (for login-time enforcement).
+ * Exempt companies and no ENFORCE_SUBSCRIPTION_AT_LOGIN are not checked here; caller handles those.
+ */
+async function getSubscriptionStatusForCompany(pool, companyId) {
+  const exemptIds = getLicenseExemptCompanyIds();
+  if (exemptIds.includes(parseInt(companyId, 10))) return { allowed: true };
+  const sub = await pool.request()
+    .input('companyId', sql.Int, companyId)
+    .query(`
+      SELECT TOP 1 Id, SeatLimit, ExpiresAt, Status
+      FROM dbo.CompanySubscription
+      WHERE CompanyId = @companyId AND Status = 'active' AND (ExpiresAt IS NULL OR ExpiresAt > GETUTCDATE())
+      ORDER BY ExpiresAt DESC
+    `);
+  if (!sub.recordset || sub.recordset.length === 0) {
+    return { allowed: false, reason: 'No active subscription for your company.' };
+  }
+  return { allowed: true };
+}
+
 /**
  * For monetization: when ENFORCE_LICENSING=true, checks CompanySubscription (active, not expired) and seat count.
- * Returns { allowed, reason }. Without ENFORCE_LICENSING or with no subscription row, allowed is true.
+ * Returns { allowed, reason }. Exempt companies (LICENSE_EXEMPT_COMPANY_IDS) always allowed. NULL SeatLimit = unlimited.
  */
 async function checkCompanyLicenseForInvite(pool, companyId) {
   if (process.env.ENFORCE_LICENSING !== 'true') return { allowed: true };
+  const exemptIds = getLicenseExemptCompanyIds();
+  if (exemptIds.includes(parseInt(companyId, 10))) return { allowed: true };
   const sub = await pool.request()
     .input('companyId', sql.Int, companyId)
     .query(`
@@ -331,6 +388,7 @@ async function checkCompanyLicenseForInvite(pool, companyId) {
       ORDER BY ExpiresAt DESC
     `);
   if (!sub.recordset || sub.recordset.length === 0) {
+    console.warn('License block: companyId=%s reason=no active subscription', companyId);
     return { allowed: false, reason: 'No active subscription for this company.' };
   }
   const { SeatLimit } = sub.recordset[0];
@@ -339,7 +397,46 @@ async function checkCompanyLicenseForInvite(pool, companyId) {
     .query('SELECT COUNT(*) AS GuestCount FROM dbo.GuestCompany WHERE CompanyId = @companyId');
   const guestCount = (countResult.recordset && countResult.recordset[0] && countResult.recordset[0].GuestCount) || 0;
   if (SeatLimit != null && guestCount >= SeatLimit) {
+    console.warn('License block: companyId=%s reason=seat limit reached limit=%s count=%s', companyId, SeatLimit, guestCount);
     return { allowed: false, reason: `Seat limit (${SeatLimit}) reached for this company.` };
+  }
+  return { allowed: true };
+}
+
+/**
+ * Project-based licensing: when ENFORCE_LICENSING or ENFORCE_PROJECT_LICENSING=true, checks ProjectSubscription.
+ * If project's company is in LICENSE_EXEMPT_COMPANY_IDS, allowed. NULL SeatLimit = unlimited.
+ */
+async function checkProjectLicenseForInvite(pool, projectId) {
+  const enforce = process.env.ENFORCE_LICENSING === 'true' || process.env.ENFORCE_PROJECT_LICENSING === 'true';
+  if (!enforce) return { allowed: true };
+  const projRow = await pool.request()
+    .input('projectId', sql.Int, projectId)
+    .query('SELECT CompanyId FROM dbo.Projects WHERE Id = @projectId');
+  if (projRow.recordset && projRow.recordset[0]) {
+    const companyId = projRow.recordset[0].CompanyId;
+    if (getLicenseExemptCompanyIds().includes(parseInt(companyId, 10))) return { allowed: true };
+  }
+  const sub = await pool.request()
+    .input('projectId', sql.Int, projectId)
+    .query(`
+      SELECT TOP 1 SeatLimit, ExpiresAt, Status
+      FROM dbo.ProjectSubscription
+      WHERE ProjectId = @projectId AND Status = 'active' AND (ExpiresAt IS NULL OR ExpiresAt > GETUTCDATE())
+      ORDER BY ExpiresAt DESC
+    `);
+  if (!sub.recordset || sub.recordset.length === 0) {
+    console.warn('License block: projectId=%s reason=no active subscription', projectId);
+    return { allowed: false, reason: 'No active subscription for this project.' };
+  }
+  const { SeatLimit } = sub.recordset[0];
+  const countResult = await pool.request()
+    .input('projectId', sql.Int, projectId)
+    .query('SELECT COUNT(*) AS GuestCount FROM dbo.GuestProject WHERE ProjectId = @projectId');
+  const guestCount = (countResult.recordset && countResult.recordset[0] && countResult.recordset[0].GuestCount) || 0;
+  if (SeatLimit != null && guestCount >= SeatLimit) {
+    console.warn('License block: projectId=%s reason=seat limit reached limit=%s count=%s', projectId, SeatLimit, guestCount);
+    return { allowed: false, reason: `Seat limit (${SeatLimit}) reached for this project.` };
   }
   return { allowed: true };
 }
@@ -593,6 +690,11 @@ router.post('/invite', async (req, res) => {
         return res.status(404).json({ error: 'Project not found' });
       }
       const proj = projectCheck.recordset[0];
+
+      const projectLicenseCheck = await checkProjectLicenseForInvite(pool, pid);
+      if (!projectLicenseCheck.allowed) {
+        return res.status(403).json({ error: projectLicenseCheck.reason || 'License or seat limit exceeded for this project.' });
+      }
 
       if (!graph.isGraphConfigured()) {
         return res.status(503).json({
@@ -1035,4 +1137,7 @@ router.get('/audit-log', async (req, res) => {
 
 router.provisionNewCompany = provisionNewCompany;
 router.ensureTablesOnce = ensureTablesOnce;
+router.isAdmin = isAdmin;
+router.canManageCompany = canManageCompany;
+router.getSubscriptionStatusForCompany = getSubscriptionStatusForCompany;
 module.exports = router;
