@@ -43,7 +43,16 @@ const companiesRouter = require('./routes/companies');
 const usersRouter = require('./routes/users');
 const taskTypesRouter = require('./routes/taskTypes');
 const tasksRouter = require('./routes/tasks');
-const guestUsersRouter = require('./routes/guestUsers');
+// Optional: guest users route (depends on server/graph.js); skip if not in repo so deploy can start
+let guestUsersRouter;
+try {
+  guestUsersRouter = require('./routes/guestUsers');
+} catch (e) {
+  guestUsersRouter = null;
+  if (process.env.NODE_ENV === 'production') {
+    console.warn('[InteliPlanning] Guest users route not loaded (missing routes/guestUsers.js or server/graph.js).');
+  }
+}
 
 const app = express();
 const PORT = process.env.PORT || process.env.API_PORT || 5000;
@@ -133,7 +142,7 @@ app.use('/api/document-status', documentStatusRouter);
 app.use('/api/submittal-documents', submittalDocumentsRouter);
 app.use('/api/companies', companiesRouter);
 app.use('/api/users', usersRouter);
-app.use('/api/guest-users', guestUsersRouter);
+if (guestUsersRouter) app.use('/api/guest-users', guestUsersRouter);
 app.use('/api/task-types', taskTypesRouter);
 app.use('/api/tasks', tasksRouter);
 
@@ -141,7 +150,7 @@ app.use('/api/tasks', tasksRouter);
 if (process.env.NODE_ENV === 'production') {
   app.use(express.static(path.join(__dirname, '..', 'build')));
 
-  app.get('/{*splat}', (req, res) => {
+  app.get('*', (req, res) => {
     res.sendFile(path.join(__dirname, '..', 'build', 'index.html'));
   });
 }
