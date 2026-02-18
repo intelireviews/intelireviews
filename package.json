@@ -2,6 +2,7 @@
   "name": "zspjitry--run",
   "version": "0.0.0",
   "private": true,
+  "proxy": "http://localhost:5000",
   "dependencies": {
     "@azure/identity": "^4.13.0",
     "@azure/msal-browser": "^4.24.1",
@@ -41,12 +42,14 @@
   "scripts": {
     "start": "react-scripts start",
     "build": "react-scripts build",
+    "dev:server": "cross-env NODE_ENV=development node server/index.js",
     "start:production": "node server/index.js",
     "test": "react-scripts test --env=jsdom",
     "eject": "react-scripts eject",
     "migrate:db": "node scripts/migrate-db-to-azure.js"
   },
   "devDependencies": {
+    "cross-env": "^7.0.3",
     "react-scripts": "5.0.1"
   },
   "browserslist": {

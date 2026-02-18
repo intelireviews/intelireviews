@@ -73,10 +73,12 @@ To develop against the same database as production:
 
 ## Quick Start (Local)
 
+Development can use **Azure SQL** and **Azure Blob** (same as production): set `DB_TARGET=azure` in `server/.env`, create `server/.env.azure` with `DB_AZURE_SERVER` and `DB_AZURE_NAME`, run `az login`, then use `npm run dev:server` for the API so `NODE_ENV=development` is set correctly.
+
 ```bash
-# Terminal 1: API
+# Terminal 1: API (uses Azure SQL + Blob when DB_TARGET=azure and az login)
 cd e:\Inteliplanning
-node server/index.js
+npm run dev:server
 
 # Terminal 2: React
 npm start
@@ -84,4 +86,4 @@ npm start
 
 - React: http://localhost:3000  
 - API: http://localhost:5000  
-- DB: Local SQL Server (from `server/.env`)
+- DB: Azure SQL when `DB_TARGET=azure` (and `server/.env.azure`); otherwise local SQL from `server/.env`

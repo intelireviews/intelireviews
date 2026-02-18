@@ -23,12 +23,13 @@ let connectingPromise = null;
  * via @azure/identity's DefaultAzureCredential.
  */
 function buildManagedIdentityConfig() {
-  const server = isProduction
-    ? process.env.DB_SERVER
-    : process.env.DB_AZURE_SERVER;
-  const database = isProduction
-    ? process.env.DB_NAME
-    : process.env.DB_AZURE_NAME;
+  // When DB_TARGET=azure and DB_AZURE_SERVER are set, always use Azure SQL (dev and prod)
+  const server = useAzureCredentials
+    ? process.env.DB_AZURE_SERVER
+    : (isProduction ? process.env.DB_SERVER : process.env.DB_AZURE_SERVER);
+  const database = useAzureCredentials
+    ? process.env.DB_AZURE_NAME
+    : (isProduction ? process.env.DB_NAME : process.env.DB_AZURE_NAME);
 
   return {
     server,
@@ -87,10 +88,10 @@ async function getPool() {
     let config;
     if (useManagedIdentity) {
       config = buildManagedIdentityConfig();
-      console.log('Connecting to SQL Server via Azure AD (DefaultAzureCredential)...');
+      console.log(`Connecting to Azure SQL: ${config.server} (DefaultAzureCredential)`);
     } else {
       config = buildPasswordConfig();
-      console.log('Connecting to SQL Server via username/password...');
+      console.log(`Connecting to SQL Server: ${config.server} (username/password)`);
     }
 
     pool = await sql.connect(config);

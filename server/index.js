@@ -1,5 +1,19 @@
 // Load environment variables from .env file
 require('dotenv').config({ path: __dirname + '/.env' });
+if (process.env.DB_TARGET === 'azure') {
+  require('dotenv').config({ path: require('path').join(__dirname, '.env.azure') });
+}
+
+// Startup banner: dev vs production, DB target, Blob auth (same logic as db.js for DB)
+const useAzureCredentials = process.env.DB_TARGET === 'azure' && !!process.env.DB_AZURE_SERVER;
+const isProduction = process.env.NODE_ENV === 'production';
+const dbHost = useAzureCredentials
+  ? process.env.DB_AZURE_SERVER
+  : (isProduction ? process.env.DB_SERVER : process.env.DB_AZURE_SERVER);
+const mode = isProduction ? 'production' : 'development';
+const dbLabel = dbHost && dbHost.includes('.database.windows.net') ? `Azure SQL (${dbHost})` : (dbHost ? `SQL Server (${dbHost})` : 'not set');
+const blobAuth = process.env.USE_STORAGE_KEY === 'true' ? 'account key' : 'DefaultAzureCredential';
+console.log(`[InteliPlanning] Mode: ${mode} | DB: ${dbLabel} | Blob: ${blobAuth}`);
 
 const path = require('path');
 const express = require('express');
