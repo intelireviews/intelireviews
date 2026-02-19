@@ -3,7 +3,7 @@ import { GridComponent, ColumnsDirective, ColumnDirective, Sort, Inject, Toolbar
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
 import './RFI.css';
 import API_BASE_URL from '../config/api';
-import { getAuthHeaders } from '../utils/auth';
+import { getAuthHeaders, getAuthHeadersMultipart } from '../utils/auth';
 
 const API_URL = `${API_BASE_URL}/api/contract-sections`;
 const STATUSES_URL = `${API_BASE_URL}/api/statuses`;
@@ -66,7 +66,8 @@ function ContractSections({ projectId }) {
   useEffect(() => {
     const fetchStatusValues = async () => {
       try {
-        const response = await fetch(STATUSES_URL);
+        const headers = await getAuthHeaders();
+        const response = await fetch(STATUSES_URL, { headers });
         if (response.ok) {
           const data = await response.json();
           statusesRef.current = data.map(s => s.Name);
@@ -137,9 +138,11 @@ function ContractSections({ projectId }) {
   const uploadPdfToRecord = async (file, recordId) => {
     const formData = new FormData();
     formData.append('file', file);
-    
+
+    const headers = await getAuthHeadersMultipart();
     const response = await fetch(`${API_BASE_URL}/api/upload/contract-section/${recordId}`, {
       method: 'POST',
+      headers,
       body: formData
     });
     
@@ -153,9 +156,10 @@ function ContractSections({ projectId }) {
 
   // Apply an existing blob URL to sibling section records
   const applyPdfToSiblings = async (pdfUrl, siblingIds) => {
+    const headers = await getAuthHeaders();
     const response = await fetch(`${API_BASE_URL}/api/upload/contract-section/apply-to-siblings`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify({ pdfUrl, sectionIds: siblingIds })
     });
     const result = await response.json();
@@ -231,8 +235,10 @@ function ContractSections({ projectId }) {
   const doDeletePdfSingle = async (recordId) => {
     try {
       showNotification('Removing PDF...', 'info');
+      const headers = await getAuthHeaders();
       const response = await fetch(`${API_BASE_URL}/api/upload/contract-section/${recordId}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        headers
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Delete failed');
@@ -248,9 +254,11 @@ function ContractSections({ projectId }) {
   const doDeletePdfWithSiblings = async (recordId, siblingIds) => {
     try {
       showNotification('Removing PDF from all paragraphs...', 'info');
+      const headers = await getAuthHeaders();
       // Delete blob + clear URL for the main record
       const response = await fetch(`${API_BASE_URL}/api/upload/contract-section/${recordId}`, {
-        method: 'DELETE'
+        method: 'DELETE',
+        headers
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Delete failed');
@@ -258,7 +266,7 @@ function ContractSections({ projectId }) {
       if (siblingIds.length > 0) {
         await fetch(`${API_BASE_URL}/api/upload/contract-section/apply-to-siblings`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { ...headers, 'Content-Type': 'application/json' },
           body: JSON.stringify({ pdfUrl: null, sectionIds: siblingIds })
         });
       }
@@ -294,7 +302,8 @@ function ContractSections({ projectId }) {
     const handleViewClick = async (e) => {
       e.stopPropagation();
       try {
-        const response = await fetch(`${API_BASE_URL}/api/upload/contract-section/${props.Id}/view`);
+        const headers = await getAuthHeaders();
+        const response = await fetch(`${API_BASE_URL}/api/upload/contract-section/${props.Id}/view`, { headers });
         const result = await response.json();
         if (response.ok && result.url) {
           window.open(result.url, '_blank');
@@ -375,7 +384,8 @@ function ContractSections({ projectId }) {
       e.preventDefault();
       e.stopPropagation();
       try {
-        const response = await fetch(`${API_BASE_URL}/api/upload/contract-section/${props.Id}/view`);
+        const headers = await getAuthHeaders();
+        const response = await fetch(`${API_BASE_URL}/api/upload/contract-section/${props.Id}/view`, { headers });
         const result = await response.json();
         if (response.ok && result.url) {
           window.open(result.url, '_blank');
@@ -711,35 +721,31 @@ function ContractSections({ projectId }) {
               backgroundColor: '#fff', borderRadius: '8px', padding: '24px',
               width: '420px', maxWidth: '90vw', boxShadow: '0 8px 32px rgba(0,0,0,0.25)',
             }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="#d32f2f">
-                  <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="#e65100">
+                  <path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/>
                 </svg>
-                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 600 }}>Confirm Deletion</h3>
+                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 600, color: '#333' }}>Confirm Deletion</h3>
               </div>
-              <p style={{ margin: '0 0 8px 0', fontSize: '14px', color: '#333' }}>
+              <p style={{ margin: '0 0 8px 0', fontSize: '14px', color: '#555' }}>
                 Are you sure you want to delete {deleteConfirm.records.length > 1 ? `${deleteConfirm.records.length} contract sections` : `"${deleteConfirm.records[0]?.SectionName} — ${deleteConfirm.records[0]?.ParagraphName}"`}?
               </p>
-              <p style={{ margin: '0 0 20px 0', fontSize: '13px', color: '#d32f2f', fontWeight: 500 }}>
+              <p style={{ margin: '0 0 20px 0', fontSize: '13px', color: '#d32f2f', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="#d32f2f">
+                  <path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/>
+                </svg>
                 This action cannot be undone.
               </p>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-                <button
-                  className="cancel-btn"
-                  onClick={() => setDeleteConfirm({ show: false, records: [] })}
-                >
+                <button className="cancel-btn" onClick={() => setDeleteConfirm({ show: false, records: [] })}>
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <line x1="18" y1="6" x2="6" y2="18"></line>
                     <line x1="6" y1="6" x2="18" y2="18"></line>
                   </svg>
                   Cancel
                 </button>
-                <button
-                  className="cancel-btn"
-                  style={{ color: '#d32f2f' }}
-                  onClick={confirmDelete}
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="#d32f2f">
+                <button className="cancel-btn" onClick={confirmDelete}>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
                     <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
                   </svg>
                   Delete

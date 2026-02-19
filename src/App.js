@@ -13,6 +13,7 @@ import DocumentType from './components/DocumentType';
 import ContractSections from './components/ContractSections';
 import WBS from './components/WBS';
 import Groups from './components/Groups';
+import Functions from './components/Functions';
 import ProductType from './components/ProductType';
 import RFI from './components/RFI';
 import RFIStatusMgmt from './components/RFIStatusMgmt';
@@ -27,6 +28,9 @@ import Companies from './components/Companies';
 import Users from './components/Users';
 import UserControl from './components/UserControl';
 import SubscriptionManagement from './components/SubscriptionManagement';
+import Letters from './components/Letters';
+import LetterStatusMgmt from './components/LetterStatusMgmt';
+import LetterKPIs from './components/LetterKPIs';
 import SubscriptionGate from './components/SubscriptionGate';
 import { MsalProvider, AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
 import LoginButton from './components/LoginButton';
@@ -56,27 +60,42 @@ function LoginScreen() {
 
   return (
     <div className="login-screen">
-      <div className="login-card">
-        <div className="login-logo">
-          <div className="login-logo-img" aria-hidden="true">
-            <svg viewBox="0 0 120 40" fill="none" xmlns="http://www.w3.org/2000/svg" style={{ height: '48px', width: 'auto' }}>
-              <rect width="40" height="40" rx="8" fill="#1976d2"/>
-              <text x="20" y="28" fontFamily="Arial, sans-serif" fontSize="22" fontWeight="bold" fill="white" textAnchor="middle">I</text>
-              <text x="52" y="28" fontFamily="Arial, sans-serif" fontSize="20" fontWeight="600" fill="#333">Inteli</text>
-            </svg>
+      <div className="login-brand-panel">
+        <div className="login-brand-content">
+          <img src={`${process.env.PUBLIC_URL}/logo-icon.png`} alt="" className="login-brand-logo" />
+          <h2 className="login-brand-title">Inteli Management System</h2>
+          <p className="login-brand-tagline">A complete engineering and project management platform for power, energy, and industrial projects.</p>
+          <div className="login-brand-features">
+            <div className="login-feature"><span className="login-feature-icon">&#9679;</span>Engineering document control &amp; revision tracking</div>
+            <div className="login-feature"><span className="login-feature-icon">&#9679;</span>Submittal creation, routing &amp; approval workflows</div>
+            <div className="login-feature"><span className="login-feature-icon">&#9679;</span>RFI tracking with due dates &amp; status management</div>
+            <div className="login-feature"><span className="login-feature-icon">&#9679;</span>Letters &amp; correspondence log</div>
+            <div className="login-feature"><span className="login-feature-icon">&#9679;</span>Engineering schedule &amp; resource capacity planning</div>
+            <div className="login-feature"><span className="login-feature-icon">&#9679;</span>Project, submittal &amp; RFI KPI dashboards</div>
           </div>
         </div>
-        <h1 className="login-title">Inteli Management System</h1>
-        <p className="login-subtitle">Sign in with your Microsoft account to continue</p>
-        <button className="login-screen-btn" onClick={handleLogin}>
-          <svg className="login-ms-icon" viewBox="0 0 21 21" xmlns="http://www.w3.org/2000/svg">
-            <rect x="1" y="1" width="9" height="9" fill="#f25022"/>
-            <rect x="11" y="1" width="9" height="9" fill="#7fba00"/>
-            <rect x="1" y="11" width="9" height="9" fill="#00a4ef"/>
-            <rect x="11" y="11" width="9" height="9" fill="#ffb900"/>
-          </svg>
-          Sign In with Microsoft
-        </button>
+        <div className="login-brand-footer">&copy; {new Date().getFullYear()} Inteli Solutions LLC</div>
+      </div>
+      <div className="login-form-panel">
+        <div className="login-form-wrapper">
+          <img src={`${process.env.PUBLIC_URL}/logo-icon.png`} alt="Inteli Solutions" className="login-form-logo" />
+          <div className="login-form-brand">
+            <span className="login-form-brand-inteli">INTELI</span>
+            <span className="login-form-brand-solutions">Solutions LLC</span>
+          </div>
+          <h1 className="login-title">Welcome back</h1>
+          <p className="login-subtitle">Sign in with your Microsoft account to access your projects</p>
+          <button className="login-screen-btn" onClick={handleLogin}>
+            <svg className="login-ms-icon" viewBox="0 0 21 21" xmlns="http://www.w3.org/2000/svg">
+              <rect x="1" y="1" width="9" height="9" fill="#f25022"/>
+              <rect x="11" y="1" width="9" height="9" fill="#7fba00"/>
+              <rect x="1" y="11" width="9" height="9" fill="#00a4ef"/>
+              <rect x="11" y="11" width="9" height="9" fill="#ffb900"/>
+            </svg>
+            Sign In with Microsoft
+          </button>
+          <p className="login-help-text">Need access? Contact your company administrator.</p>
+        </div>
       </div>
     </div>
   );
@@ -90,6 +109,7 @@ function App({ instance }) {
   const [selectedProject, setSelectedProject] = useState(null);
   const [showProjectDropdown, setShowProjectDropdown] = useState(false);
   const [projects, setProjects] = useState([]);
+  const [projectsError, setProjectsError] = useState(null);
   const [expandedLetter, setExpandedLetter] = useState(null);
   const [initialRfiId, setInitialRfiId] = useState(null);
   const [initialSubmittalId, setInitialSubmittalId] = useState(null);
@@ -97,6 +117,7 @@ function App({ instance }) {
     workContent: true,
     submittals: true,
     projectManagement: true,
+    engineering: true,
     kpisSection: true,
     projectSetup: true,
     systemManagement: true,
@@ -133,6 +154,7 @@ function App({ instance }) {
   };
 
   const fetchProjects = async () => {
+    setProjectsError(null);
     try {
       const headers = await getAuthHeaders();
       const response = await fetch(`${API_BASE_URL}/api/projects`, { headers });
@@ -142,9 +164,12 @@ function App({ instance }) {
         if (data.length > 0 && !selectedProject) {
           setSelectedProject(data[0].Id);
         }
+      } else {
+        const msg = response.status === 401 ? 'Sign-in may have expired.' : `Projects failed (${response.status}).`;
+        setProjectsError(msg);
       }
     } catch (err) {
-      // Project fetch failed
+      setProjectsError('Cannot reach the server. Is the backend running on port 5000?');
     }
   };
 
@@ -224,6 +249,7 @@ function App({ instance }) {
           <button className="toggle-btn" onClick={toggleSidebar}>
             ☰
           </button>
+          <img src={`${process.env.PUBLIC_URL}/logo-icon.png`} alt="Inteli" className="top-bar-logo" />
           <h1 className="top-bar-title">Inteli Management System</h1>
           <LoginButton />
         </div>
@@ -282,6 +308,11 @@ function App({ instance }) {
                 </div>
               )}
             </div>
+            {projectsError && (
+              <div className="projects-error-banner" style={{ margin: '8px 15px', padding: '8px', background: '#fee', color: '#c00', borderRadius: '4px', fontSize: '13px' }}>
+                {projectsError} <button type="button" onClick={fetchProjects} style={{ marginLeft: '8px', padding: '2px 8px' }}>Retry</button>
+              </div>
+            )}
             <div className="sidebar-divider" style={{ margin: '0 15px' }}></div>
             <div className="sidebar-nav">
                   <div className="nav-section">
@@ -292,7 +323,7 @@ function App({ instance }) {
                         onClick={() => toggleSection('workContent')}
                       >
                         <span className={`e-icons ${expandedSections.workContent ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
-                        <span className="nav-dropdown-title">Work Content</span>
+                        <span className="nav-dropdown-title">Engineering Plan</span>
                       </button>
                       {expandedSections.workContent && (
                         <div className="nav-dropdown-items">
@@ -362,18 +393,40 @@ function App({ instance }) {
                             <span className="nav-label">RFIs</span>
                           </button>
                           <button 
+                            className={`nav-item ${activeTab === 'letters' ? 'active' : ''}`}
+                            onClick={() => setActiveTab('letters')}
+                          >
+                            <span className="e-icons e-mail nav-sf-icon"></span>
+                            <span className="nav-label">Letters</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Engineering Section */}
+                    <div className="nav-dropdown-section">
+                      <button 
+                        className="nav-dropdown-header"
+                        onClick={() => toggleSection('engineering')}
+                      >
+                        <span className={`e-icons ${expandedSections.engineering ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
+                        <span className="nav-dropdown-title">Engineering</span>
+                      </button>
+                      {expandedSections.engineering && (
+                        <div className="nav-dropdown-items">
+                          <button 
                             className={`nav-item ${activeTab === 'schedule' ? 'active' : ''}`}
                             onClick={() => setActiveTab('schedule')}
                           >
                             <Calendar size={14} className="nav-icon-svg" />
-                            <span className="nav-label">Schedule</span>
+                            <span className="nav-label">Engineering Schedule</span>
                           </button>
                           <button 
                             className={`nav-item ${activeTab === 'capacity' ? 'active' : ''}`}
                             onClick={() => setActiveTab('capacity')}
                           >
                             <BarChart2 size={14} className="nav-icon-svg" />
-                            <span className="nav-label">Capacity</span>
+                            <span className="nav-label">Engineering Capacity</span>
                           </button>
                         </div>
                       )}
@@ -410,6 +463,13 @@ function App({ instance }) {
                           >
                             <TrendingUp size={14} className="nav-icon-svg" />
                             <span className="nav-label">Submittal KPIs</span>
+                          </button>
+                          <button 
+                            className={`nav-item ${activeTab === 'letterkpis' ? 'active' : ''}`}
+                            onClick={() => setActiveTab('letterkpis')}
+                          >
+                            <TrendingUp size={14} className="nav-icon-svg" />
+                            <span className="nav-label">Letter KPIs</span>
                           </button>
                         </div>
                       )}
@@ -448,6 +508,13 @@ function App({ instance }) {
                             <span className="nav-label">Groups</span>
                           </button>
                           <button 
+                            className={`nav-item ${activeTab === 'functions' ? 'active' : ''}`}
+                            onClick={() => setActiveTab('functions')}
+                          >
+                            <span className="e-icons e-people nav-sf-icon"></span>
+                            <span className="nav-label">Functions</span>
+                          </button>
+                          <button 
                             className={`nav-item ${activeTab === 'submittalstatuses' ? 'active' : ''}`}
                             onClick={() => setActiveTab('submittalstatuses')}
                           >
@@ -467,6 +534,13 @@ function App({ instance }) {
                           >
                             <span className="e-icons e-circle-check nav-sf-icon"></span>
                             <span className="nav-label">RFI Status</span>
+                          </button>
+                          <button 
+                            className={`nav-item ${activeTab === 'letterstatusmgmt' ? 'active' : ''}`}
+                            onClick={() => setActiveTab('letterstatusmgmt')}
+                          >
+                            <span className="e-icons e-circle-check nav-sf-icon"></span>
+                            <span className="nav-label">Letter Status</span>
                           </button>
                         </div>
                       )}
@@ -578,12 +652,15 @@ function App({ instance }) {
                   {activeTab === 'documents' && 'Documents'}
                   {activeTab === 'rfis' && 'RFIs'}
                   {activeTab === 'rfistatusmgmt' && 'RFI Status'}
+                  {activeTab === 'letters' && 'Letters'}
+                  {activeTab === 'letterstatusmgmt' && 'Letter Status'}
                   {activeTab === 'submittals' && 'Submittals'}
-                  {activeTab === 'schedule' && 'Schedule'}
-                  {activeTab === 'capacity' && 'Capacity'}
+                  {activeTab === 'schedule' && 'Engineering Schedule'}
+                  {activeTab === 'capacity' && 'Engineering Capacity'}
                   {activeTab === 'kpis' && 'Project KPIs'}
                   {activeTab === 'rfikpis' && 'RFI KPIs'}
                   {activeTab === 'submittalkpis' && 'Submittal KPIs'}
+                  {activeTab === 'letterkpis' && 'Letter KPIs'}
                   {activeTab === 'submittalstatuses' && 'Submittal Return Status'}
                   {activeTab === 'tasks' && 'Project Tasks'}
                   {activeTab === 'projects' && 'Projects'}
@@ -592,6 +669,7 @@ function App({ instance }) {
                   {activeTab === 'contracts' && 'Contract Sections'}
                   {activeTab === 'wbs' && 'WBS Items'}
                   {activeTab === 'groups' && 'Groups'}
+                  {activeTab === 'functions' && 'Functions'}
                   {activeTab === 'producttype' && 'Product Type'}
                   {activeTab === 'submittaltype' && 'Submittal Type'}
                   {activeTab === 'submittalstatusmgmt' && 'Submittal Status'}
@@ -606,12 +684,15 @@ function App({ instance }) {
             {activeTab === 'documents' && <DataGrid projectId={selectedProject} />}
             {activeTab === 'rfis' && <RFI key={selectedProject} projectId={selectedProject} initialRfiId={initialRfiId} onRfiOpened={() => setInitialRfiId(null)} />}
             {activeTab === 'rfistatusmgmt' && <RFIStatusMgmt key={selectedProject} projectId={selectedProject} />}
+            {activeTab === 'letters' && <Letters key={selectedProject} selectedProject={selectedProjectData} />}
+            {activeTab === 'letterstatusmgmt' && <LetterStatusMgmt />}
             {activeTab === 'submittals' && <Submittals projectId={selectedProject} initialSubmittalId={initialSubmittalId} onSubmittalOpened={() => setInitialSubmittalId(null)} />}
             {activeTab === 'schedule' && <Schedule projectId={selectedProject} />}
             {activeTab === 'capacity' && <Capacity />}
             {activeTab === 'kpis' && <KPIs />}
             {activeTab === 'rfikpis' && <RFIKPIs projectId={selectedProject} />}
             {activeTab === 'submittalkpis' && <SubmittalKPIs projectId={selectedProject} />}
+            {activeTab === 'letterkpis' && <LetterKPIs projectId={selectedProject} />}
             {activeTab === 'submittalstatuses' && <SubmittalStatuses key={selectedProject} projectId={selectedProject} />}
             {activeTab === 'tasks' && <Tasks projectId={selectedProject} />}
             {activeTab === 'projects' && <Projects />}
@@ -620,6 +701,7 @@ function App({ instance }) {
             {activeTab === 'contracts' && <ContractSections key={selectedProject} projectId={selectedProject} />}
             {activeTab === 'wbs' && <WBS projectId={selectedProject} />}
             {activeTab === 'groups' && <Groups projectId={selectedProject} />}
+            {activeTab === 'functions' && <Functions key={selectedProject} projectId={selectedProject} />}
             {activeTab === 'producttype' && <ProductType />}
             {activeTab === 'submittaltype' && <SubmittalType key={selectedProject} projectId={selectedProject} />}
             {activeTab === 'submittalstatusmgmt' && <SubmittalStatusMgmt />}

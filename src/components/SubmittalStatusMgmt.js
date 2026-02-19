@@ -55,7 +55,8 @@ function SubmittalStatusMgmt() {
   useEffect(() => {
     const fetchStatusValues = async () => {
       try {
-        const response = await fetch(STATUSES_URL);
+        const headers = await getAuthHeaders();
+        const response = await fetch(STATUSES_URL, { headers });
         if (response.ok) {
           const data = await response.json();
           statusesRef.current = data.map(s => s.Name);

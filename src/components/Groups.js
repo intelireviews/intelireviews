@@ -55,7 +55,8 @@ function Groups({ projectId }) {
 
   const fetchStatuses = useCallback(async () => {
     try {
-      const response = await fetch(STATUSES_API_URL);
+      const headers = await getAuthHeaders();
+      const response = await fetch(STATUSES_API_URL, { headers });
       if (response.ok) {
         const data = await response.json();
         const names = data.map(s => s.Name);
@@ -69,7 +70,8 @@ function Groups({ projectId }) {
 
   const fetchProjects = useCallback(async () => {
     try {
-      const response = await fetch(PROJECTS_API_URL);
+      const headers = await getAuthHeaders();
+      const response = await fetch(PROJECTS_API_URL, { headers });
       if (response.ok) {
         const data = await response.json();
         setProjects(data);
@@ -81,7 +83,8 @@ function Groups({ projectId }) {
 
   const fetchProductTypes = useCallback(async () => {
     try {
-      const response = await fetch(PRODUCT_TYPES_API_URL);
+      const headers = await getAuthHeaders();
+      const response = await fetch(PRODUCT_TYPES_API_URL, { headers });
       if (response.ok) {
         const data = await response.json();
         productTypesRef.current = data;

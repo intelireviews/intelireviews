@@ -11,6 +11,7 @@ const SUBMITTALS_URL = `${API_BASE_URL}/api/submittals`;
 const WORKFLOW_STATUS_URL = `${API_BASE_URL}/api/submittal-workflow-status`;
 const RETURN_STATUS_URL = `${API_BASE_URL}/api/submittal-statuses`;
 const PROJECTS_URL = `${API_BASE_URL}/api/projects`;
+const FUNCTIONS_URL = `${API_BASE_URL}/api/functions`;
 
 function SubmittalKPIs({ projectId = 1 }) {
   const [submittalData, setSubmittalData] = useState([]);
@@ -18,6 +19,8 @@ function SubmittalKPIs({ projectId = 1 }) {
   const [workflowStatuses, setWorkflowStatuses] = useState([]);
   const [returnStatuses, setReturnStatuses] = useState([]);
   const [projectInfo, setProjectInfo] = useState(null);
+  const [functions, setFunctions] = useState([]);
+  const [selectedFunctionId, setSelectedFunctionId] = useState('');
   const [loading, setLoading] = useState(true);
   const [expandedTiles, setExpandedTiles] = useState({
     statusOverview: true,
@@ -75,12 +78,14 @@ function SubmittalKPIs({ projectId = 1 }) {
           ? `${SUBMITTALS_URL}?projectId=${projectId}&showObsolete=1`
           : SUBMITTALS_URL + '?showObsolete=1';
         const kpiSubmittalsUrl = projectId ? `${SUBMITTALS_URL}?projectId=${projectId}&showObsolete=1` : SUBMITTALS_URL + '?showObsolete=1';
-        const [subRes, kpiRes, workflowRes, returnRes, projectRes] = await Promise.all([
+        const functionsUrl = projectId ? `${FUNCTIONS_URL}?projectId=${projectId}` : FUNCTIONS_URL;
+        const [subRes, kpiRes, workflowRes, returnRes, projectRes, functionsRes] = await Promise.all([
           fetch(submittalsUrl, { headers }),
           fetch(kpiSubmittalsUrl, { headers }),
           fetch(WORKFLOW_STATUS_URL, { headers }),
           fetch(projectId ? `${RETURN_STATUS_URL}?projectId=${projectId}` : RETURN_STATUS_URL, { headers }),
-          fetch(`${PROJECTS_URL}/${projectId}`, { headers })
+          fetch(`${PROJECTS_URL}/${projectId}`, { headers }),
+          fetch(functionsUrl, { headers })
         ]);
         if (subRes.ok) {
           const data = await subRes.json();
@@ -101,6 +106,10 @@ function SubmittalKPIs({ projectId = 1 }) {
         if (projectRes.ok) {
           const data = await projectRes.json();
           setProjectInfo(data);
+        }
+        if (functionsRes.ok) {
+          const data = await functionsRes.json();
+          setFunctions(Array.isArray(data) ? data : []);
         }
       } catch (err) {
         setSubmittalData([]);
@@ -136,7 +145,15 @@ function SubmittalKPIs({ projectId = 1 }) {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
 
-  const totalSubmittals = submittalData.length;
+  const filteredData = selectedFunctionId
+    ? submittalData.filter(item => item.FunctionId === selectedFunctionId)
+    : submittalData;
+
+  const filteredDataForKpi = selectedFunctionId
+    ? submittalDataForKpi.filter(item => item.FunctionId === selectedFunctionId)
+    : submittalDataForKpi;
+
+  const totalSubmittals = filteredData.length;
 
   const statusCounts = {};
   const statusColorMap = {};
@@ -144,7 +161,7 @@ function SubmittalKPIs({ projectId = 1 }) {
     statusCounts[s.StatusName] = 0;
     statusColorMap[s.StatusName] = s.Color || '#999';
   });
-  submittalData.forEach(item => {
+  filteredData.forEach(item => {
     if ((item.SubmittalStatus || '').toLowerCase() === 'obsolete') return;
     const s = item.SubmittalStatus || 'Unknown';
     statusCounts[s] = (statusCounts[s] || 0) + 1;
@@ -161,7 +178,7 @@ function SubmittalKPIs({ projectId = 1 }) {
     returnCounts[r.StatusName] = 0;
     returnColorMap[r.StatusName] = r.Color || '#999';
   });
-  submittalData.forEach(item => {
+  filteredData.forEach(item => {
     const r = item.ReturnStatus || '—';
     if (r !== '—') {
       returnCounts[r] = (returnCounts[r] || 0) + 1;
@@ -177,7 +194,7 @@ function SubmittalKPIs({ projectId = 1 }) {
   const isObsolete = (item) => (item.SubmittalStatus || '').toLowerCase() === 'obsolete';
 
   const typeCounts = {};
-  submittalData.forEach(item => {
+  filteredData.forEach(item => {
     const t = item.SubmittalType || 'Unspecified';
     typeCounts[t] = (typeCounts[t] || 0) + 1;
   });
@@ -188,7 +205,7 @@ function SubmittalKPIs({ projectId = 1 }) {
 
   // Completion by submittal type: "complete" = transmitted (on time, late, or pending customer response)
   const completionByType = typeChartData.map(({ type, color }) => {
-    const ofType = submittalData.filter(item => (item.SubmittalType || 'Unspecified') === type && !isObsolete(item));
+    const ofType = filteredData.filter(item => (item.SubmittalType || 'Unspecified') === type && !isObsolete(item));
     const total = ofType.length;
     const completed = ofType.filter(isTransmitted).length;
     const remaining = total - completed;
@@ -207,12 +224,12 @@ function SubmittalKPIs({ projectId = 1 }) {
       const start = new Date(year, monthIndex - 1, 1);
       const end = new Date(year, monthIndex, 0);
       end.setHours(23, 59, 59, 999);
-      const count = submittalData.filter(item => {
+      const count = filteredData.filter(item => {
         if (isObsolete(item) || !item.DateTransmitted) return false;
         const d = new Date(item.DateTransmitted);
         return d >= start && d <= end;
       }).length;
-      const responseCount = submittalData.filter(item => {
+      const responseCount = filteredData.filter(item => {
         if (isObsolete(item) || !item.ReturnStatusDate) return false;
         const d = new Date(item.ReturnStatusDate);
         return d >= start && d <= end;
@@ -237,14 +254,14 @@ function SubmittalKPIs({ projectId = 1 }) {
   };
 
   // Transmittal overdue: not yet transmitted, not obsolete, has due date, and due date is in the past (respects Baseline/Replanned toggle)
-  const overdueSubmittals = submittalData.filter(item => {
+  const overdueSubmittals = filteredData.filter(item => {
     if (isTransmitted(item) || isObsolete(item)) return false;
     const due = getDueDate(item);
     if (!due) return false;
     return due.getTime() < today.getTime();
   });
 
-  const transmittedOnTime = submittalData.filter(item => {
+  const transmittedOnTime = filteredData.filter(item => {
     if (!isTransmitted(item) || isObsolete(item) || !item.DateTransmitted) return false;
     const due = getDueDate(item);
     if (!due) return false;
@@ -253,7 +270,7 @@ function SubmittalKPIs({ projectId = 1 }) {
     return transmitted <= due;
   });
 
-  const transmittedLate = submittalData.filter(item => {
+  const transmittedLate = filteredData.filter(item => {
     if (!isTransmitted(item) || isObsolete(item) || !item.DateTransmitted) return false;
     const due = getDueDate(item);
     if (!due) return false;
@@ -262,14 +279,14 @@ function SubmittalKPIs({ projectId = 1 }) {
     return transmitted > due;
   });
 
-  const pendingTransmittal = submittalData.filter(item => {
+  const pendingTransmittal = filteredData.filter(item => {
     if (isTransmitted(item) || isObsolete(item)) return false;
     const due = getDueDate(item);
     if (!due) return true;
     return due >= today;
   });
 
-  const pendingCustomerResponse = submittalData.filter(item => {
+  const pendingCustomerResponse = filteredData.filter(item => {
     if (!isTransmitted(item) || isObsolete(item)) return false;
     const returnStatus = (item.ReturnStatus || '').toLowerCase();
     return item.ReturnStatusId == null || returnStatus === 'pending';
@@ -283,7 +300,7 @@ function SubmittalKPIs({ projectId = 1 }) {
 
   // Review performance: customer response – expected response date (ReviewDueDate) vs actual (ReturnStatusDate)
   const getReviewPerformanceStats = () => {
-    const withResponse = submittalData.filter(item => {
+    const withResponse = filteredData.filter(item => {
       if (!isTransmitted(item) || isObsolete(item)) return false;
       if (!item.ReturnStatusDate) return false;
       const reviewDue = item.ReviewDueDate ? new Date(item.ReviewDueDate) : null;
@@ -309,7 +326,7 @@ function SubmittalKPIs({ projectId = 1 }) {
   // Submittal performance: transmittal required date (Baseline/Replanned per toggle) vs actual DateTransmitted.
   // Uses submittalDataForKpi (includes obsolete) for project KPI.
   const getSubmittalPerformanceStats = () => {
-    const source = submittalDataForKpi.length > 0 ? submittalDataForKpi : submittalData;
+    const source = filteredDataForKpi.length > 0 ? filteredDataForKpi : filteredData;
     const transmitted = source.filter(item => {
       if (!isTransmitted(item) || !item.DateTransmitted) return false;
       const due = getDueDate(item);
@@ -331,8 +348,8 @@ function SubmittalKPIs({ projectId = 1 }) {
   };
   const submittalPerformance = getSubmittalPerformanceStats();
 
-  const pendingNotTransmitted = submittalData.filter(item => !isTransmitted(item) && !isObsolete(item));
-  const pendingReviewBase = submittalData.filter(item => isTransmitted(item) && !isObsolete(item));
+  const pendingNotTransmitted = filteredData.filter(item => !isTransmitted(item) && !isObsolete(item));
+  const pendingReviewBase = filteredData.filter(item => isTransmitted(item) && !isObsolete(item));
   const getPendingAging = () => {
     const aging = {
       '0-7 days': { count: 0, color: '#4caf50' },
@@ -393,7 +410,7 @@ function SubmittalKPIs({ projectId = 1 }) {
     .map(p => ({ priority: p, count: pendingReviewByPriorityMapFiltered[p].length, items: pendingReviewByPriorityMapFiltered[p] }));
 
   // Pending resubmittals: revision > 0 and pending transmittal (not yet transmitted, not obsolete)
-  const pendingResubmittalBase = submittalData.filter(item => {
+  const pendingResubmittalBase = filteredData.filter(item => {
     if (isTransmitted(item) || isObsolete(item)) return false;
     if ((item.SubmittalRevision || 0) <= 0) return false;
     return true;
@@ -734,7 +751,7 @@ function SubmittalKPIs({ projectId = 1 }) {
       doc.setFont('helvetica', 'bold');
       doc.text(`Complete Submittal List (${totalSubmittals})`, margin, yPos);
       yPos += 8;
-      const allBody = submittalData.map(i => {
+      const allBody = filteredData.map(i => {
         const due = getDueDate(i);
         return [
           formatSubmittalNumber(i.SubmittalNumber),
@@ -791,6 +808,28 @@ function SubmittalKPIs({ projectId = 1 }) {
 
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', padding: '6px 12px', backgroundColor: '#f8f9fa', borderBottom: '1px solid #e0e0e0', fontSize: '13px', color: '#555', marginBottom: '15px', borderRadius: '4px', flexWrap: 'wrap' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span style={{ fontSize: '12px', color: '#666', fontWeight: '500' }}>Function:</span>
+              <select
+                value={selectedFunctionId}
+                onChange={e => setSelectedFunctionId(e.target.value ? Number(e.target.value) : '')}
+                style={{
+                  padding: '5px 10px',
+                  fontSize: '13px',
+                  border: '1px solid #ccc',
+                  borderRadius: '6px',
+                  backgroundColor: '#fff',
+                  color: '#333',
+                  cursor: 'pointer',
+                  minWidth: '160px'
+                }}
+              >
+                <option value="">All Functions</option>
+                {functions.filter(f => f.Status === 'Active').map(f => (
+                  <option key={f.Id} value={f.Id}>{f.FunctionName}</option>
+                ))}
+              </select>
+            </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }} title="Due date used for overdue and performance metrics">
               <span style={{ fontSize: '12px', color: '#666', fontWeight: '500', marginRight: '2px' }}>Due date:</span>
               <div style={{ display: 'inline-flex', border: '1px solid #ccc', borderRadius: '6px', overflow: 'hidden', backgroundColor: '#eee' }}>

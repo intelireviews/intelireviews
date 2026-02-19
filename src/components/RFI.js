@@ -6,11 +6,12 @@ import { PdfDocument, PdfStandardFont, PdfFontFamily, PdfFontStyle, PdfSolidBrus
 import { PDFDocument as PDFLib, rgb, StandardFonts } from 'pdf-lib';
 import './RFI.css';
 import API_BASE_URL from '../config/api';
-import { getAuthHeaders } from '../utils/auth';
+import { getAuthHeaders, getAuthHeadersMultipart } from '../utils/auth';
 import { sanitizeHtml } from '../utils/sanitize';
 
 const API_URL = `${API_BASE_URL}/api/rfis`;
 const RFI_STATUSES_URL = `${API_BASE_URL}/api/rfi-statuses`;
+const LETTERS_URL = `${API_BASE_URL}/api/letters`;
 
 const COST_IMPACT_OPTIONS = ['Yes', 'No', 'Unknown', '-'];
 const SCHEDULE_IMPACT_OPTIONS = ['Yes', 'No', 'Unknown', '-'];
@@ -142,6 +143,9 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
   const [saving, setSaving] = useState(false);
   const [contractSections, setContractSections] = useState([]);
   const [rfiStatuses, setRfiStatuses] = useState([]);
+  const [projectLetters, setProjectLetters] = useState([]);
+  const [rfiChain, setRfiChain] = useState([]);
+  const [projectUsers, setProjectUsers] = useState([]);
 
   // Print options modal state
   const [printModalOpen, setPrintModalOpen] = useState(false);
@@ -207,6 +211,24 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
         setRfiStatuses(data || []);
       } catch { /* Error handled silently */ }
     })();
+    // Fetch received letters for this project (for Letter Reference dropdown)
+    (async () => {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(`${LETTERS_URL}?projectId=${projectId}`, { headers });
+        const data = await res.json();
+        setProjectLetters((data || []).filter(l => l.IsActive !== false));
+      } catch { /* Error handled silently */ }
+    })();
+    // Fetch users for Requested By / Answered By dropdowns
+    (async () => {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(`${API_BASE_URL}/api/users`, { headers });
+        const data = await res.json();
+        setProjectUsers((data || []).filter(u => u.IsActive !== false));
+      } catch { /* Error handled silently */ }
+    })();
     // Close modal when project changes
     setModalOpen(false);
     setSelectedRFI(null);
@@ -232,7 +254,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
         setEditedRFI({ ...rfi });
         setActiveTab('requestor');
         setModalOpen(true);
-        // Notify parent that RFI was opened
+        fetchRfiChain(rfi.Id);
         if (onRfiOpened) {
           onRfiOpened();
         }
@@ -269,6 +291,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
       setEditedRFI({ ...fullRFI });
       setActiveTab('requestor');
       setModalOpen(true);
+      fetchRfiChain(fullRFI.Id);
     }
   };
 
@@ -339,7 +362,8 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
         ProjectId: projectId,
         CoReviewers: [],
         Attachments: [],
-        PreviousRFIReference: ''
+        PreviousRFIId: null,
+        LinkedLetterId: null
       };
       setSelectedRFI(null);
       setEditedRFI(newRFI);
@@ -348,10 +372,21 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
     }
   };
 
+  const fetchRfiChain = async (rfiId) => {
+    if (!rfiId) { setRfiChain([]); return; }
+    try {
+      const headers = await getAuthHeaders();
+      const resp = await fetch(`${API_URL}/chain/${rfiId}`, { headers });
+      if (resp.ok) setRfiChain(await resp.json());
+      else setRfiChain([]);
+    } catch { setRfiChain([]); }
+  };
+
   const closeModal = () => {
     setModalOpen(false);
     setSelectedRFI(null);
     setEditedRFI(null);
+    setRfiChain([]);
     setModalMaximized(false);
   };
 
@@ -385,9 +420,10 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
       formData.append('file', file);
 
       try {
+        const headers = await getAuthHeadersMultipart();
         const response = await fetch(`${API_BASE_URL}/api/upload/rfi-attachment/${currentRfiId}`, {
           method: 'POST',
-          headers: await getAuthHeaders(),
+          headers,
           body: formData
         });
 
@@ -435,9 +471,10 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
         formData.append('attachmentType', attachmentType);
         formData.append('file', file);
 
+        const uploadHeaders = await getAuthHeadersMultipart();
         const response = await fetch(`${API_BASE_URL}/api/upload/rfi-attachment/${rfiIdRef.current}`, {
           method: 'POST',
-          headers: await getAuthHeaders(),
+          headers: uploadHeaders,
           body: formData
         });
 
@@ -635,7 +672,8 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
           AnsweredBy: editedRFI.AnsweredBy,
           DateAnswered: editedRFI.DateAnswered,
           ProjectId: projectId,
-          PreviousRFIReference: editedRFI.PreviousRFIReference
+          PreviousRFIId: editedRFI.PreviousRFIId || null,
+          LinkedLetterId: editedRFI.LinkedLetterId || null
         })
       });
 
@@ -980,22 +1018,28 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
       cx += opt.length * 5 + 22;
     });
 
+    const refHalfW = impCol3W / 2;
+    g.drawRectangle(borderPen, col3X + refHalfW, y, refHalfW, impactH);
     g.drawString('14. Previous RFI Reference', labelFont, null, blackBrush, col3X + pad, y + 2, null);
-    g.drawString(sanitize(rfi.PreviousRFIReference || ''), valueFont, null, blackBrush, col3X + pad, y + 14, null);
+    const prevRfiText = rfi.PreviousRFINumber ? `RFI-${String(rfi.PreviousRFINumber).padStart(3, '0')}` : '';
+    g.drawString(sanitize(prevRfiText), valueFont, null, blackBrush, col3X + pad, y + 14, null);
+    g.drawString('15. Letter Reference', labelFont, null, blackBrush, col3X + refHalfW + pad, y + 2, null);
+    const letterRefText = rfi.LinkedLetterNumber ? `LTR-${String(rfi.LinkedLetterNumber).padStart(3, '0')}` : '';
+    g.drawString(sanitize(letterRefText), valueFont, null, blackBrush, col3X + refHalfW + pad, y + 14, null);
     y += impactH;
 
     // ======== Subject ========
     ensureSpace(subjectH);
     g.drawRectangle(borderPen, m, y, formWidth, subjectH);
-    g.drawString('15. Subject', labelFont, null, blackBrush, m + pad, y + 2, null);
+    g.drawString('16. Subject', labelFont, null, blackBrush, m + pad, y + 2, null);
     g.drawString(sanitize(rfi.Title || ''), valueFont, null, blackBrush, m + pad, y + 14, null);
     y += subjectH;
 
     // ======== 16. Information Requested (dynamic) ========
-    drawTextField('16. Information Requested', rfi.Question, dynInfoReq);
+    drawTextField('17. Information Requested', rfi.Question, dynInfoReq);
 
     // ======== 17. Suggested Answer (dynamic) ========
-    drawTextField('17. Suggested Answer', rfi.SuggestedAnswer, dynSugAnswer);
+    drawTextField('18. Suggested Answer', rfi.SuggestedAnswer, dynSugAnswer);
 
     // ======== 18. Attachments from Requestor ========
     let reqAttList = '';
@@ -1005,7 +1049,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
         reqAttList += `- ${sanitize(att.FileName)}\n`;
       });
     }
-    drawTextField('18. Attachments from Requestor', reqAttList || 'None', dynAttReq);
+    drawTextField('19. Attachments from Requestor', reqAttList || 'None', dynAttReq);
 
     // ======== SECTION II - RESPONDER ========
     ensureSpace(secBarH);
@@ -1015,7 +1059,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
     y += secBarH;
 
     // ======== 19. Response (dynamic) ========
-    drawTextField('19. Response', rfi.OfficialResponse, dynResponse);
+    drawTextField('20. Response', rfi.OfficialResponse, dynResponse);
 
     // ======== 20. Attachments from Responder ========
     let respAttList = '';
@@ -1025,7 +1069,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
         respAttList += `- ${sanitize(att.FileName)}\n`;
       });
     }
-    drawTextField('20. Attachments from Responder', respAttList || 'None', dynAttResp);
+    drawTextField('21. Attachments from Responder', respAttList || 'None', dynAttResp);
 
     // ======== Row: Answered By | Date Answered ========
     const halfW = formWidth * 0.7;
@@ -1033,9 +1077,9 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
     ensureSpace(ansRowH);
     g.drawRectangle(borderPen, m, y, halfW, ansRowH);
     g.drawRectangle(borderPen, m + halfW, y, halfW2, ansRowH);
-    g.drawString('21. Answered By', labelFont, null, blackBrush, m + pad, y + 2, null);
+    g.drawString('22. Answered By', labelFont, null, blackBrush, m + pad, y + 2, null);
     g.drawString(sanitize(rfi.AnsweredBy || ''), valueFont, null, blackBrush, m + pad, y + 14, null);
-    g.drawString('22. Date Answered', labelFont, null, blackBrush, m + halfW + pad, y + 2, null);
+    g.drawString('23. Date Answered', labelFont, null, blackBrush, m + halfW + pad, y + 2, null);
     g.drawString(rfi.DateAnswered ? fmtDate(rfi.DateAnswered) : '', valueFont, null, blackBrush, m + halfW + pad, y + 14, null);
     y += ansRowH;
 
@@ -1123,8 +1167,10 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
     try {
       const formData = new FormData();
       formData.append('file', pdfBlob, fileName);
+      const uploadHeaders = await getAuthHeadersMultipart();
       const uploadRes = await fetch(`${API_BASE_URL}/api/upload/rfi-pdf/${rfiId}`, {
         method: 'POST',
+        headers: uploadHeaders,
         body: formData,
       });
       const uploadResult = await uploadRes.json();
@@ -1132,7 +1178,8 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
         throw new Error(uploadResult.error || 'Upload failed');
       }
       // Get a SAS URL and open in a new tab
-      const viewRes = await fetch(`${API_BASE_URL}/api/upload/rfi-pdf/${rfiId}/view`);
+      const viewHeaders = await getAuthHeaders();
+      const viewRes = await fetch(`${API_BASE_URL}/api/upload/rfi-pdf/${rfiId}/view`, { headers: viewHeaders });
       const viewResult = await viewRes.json();
       if (viewRes.ok && viewResult.url) {
         window.open(viewResult.url, '_blank');
@@ -1261,8 +1308,9 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
   const printRFI = async () => {
     if (!editedRFI?.Id) return;
     try {
+      const headers = await getAuthHeaders();
       // Fetch full RFI data from API (includes project info)
-      const response = await fetch(`${API_URL}/${editedRFI.Id}`);
+      const response = await fetch(`${API_URL}/${editedRFI.Id}`, { headers });
       const fullRFI = response.ok ? await response.json() : editedRFI;
       openPrintModal(fullRFI);
     } catch (err) {
@@ -1272,8 +1320,9 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
 
   const handleGridPdfClick = async (rfiRow) => {
     try {
+      const headers = await getAuthHeaders();
       // Fetch full RFI data from API (includes project info)
-      const response = await fetch(`${API_URL}/${rfiRow.Id}`);
+      const response = await fetch(`${API_URL}/${rfiRow.Id}`, { headers });
       const fullRFI = response.ok ? await response.json() : rfiRow;
       openPrintModal(fullRFI);
     } catch (err) {
@@ -1335,7 +1384,9 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
           SuggestedAnswer: rfi.SuggestedAnswer,
           OfficialResponse: rfi.OfficialResponse,
           AnsweredBy: rfi.AnsweredBy,
-          DateAnswered: rfi.DateAnswered
+          DateAnswered: rfi.DateAnswered,
+          PreviousRFIId: rfi.PreviousRFIId || null,
+          LinkedLetterId: rfi.LinkedLetterId || null
         })
       });
       if (!response.ok) {
@@ -1571,35 +1622,31 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
               backgroundColor: '#fff', borderRadius: '8px', padding: '24px',
               width: '420px', maxWidth: '90vw', boxShadow: '0 8px 32px rgba(0,0,0,0.25)',
             }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="#d32f2f">
-                  <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="#e65100">
+                  <path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/>
                 </svg>
-                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 600 }}>Confirm Deletion</h3>
+                <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 600, color: '#333' }}>Confirm Deletion</h3>
               </div>
-              <p style={{ margin: '0 0 8px 0', fontSize: '14px', color: '#333' }}>
+              <p style={{ margin: '0 0 8px 0', fontSize: '14px', color: '#555' }}>
                 Are you sure you want to delete RFI {deleteConfirm.records.map(r => `#${r.RFINumber}`).join(', ')}?
               </p>
-              <p style={{ margin: '0 0 20px 0', fontSize: '13px', color: '#d32f2f', fontWeight: 500 }}>
+              <p style={{ margin: '0 0 20px 0', fontSize: '13px', color: '#d32f2f', fontWeight: 500, display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="#d32f2f">
+                  <path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/>
+                </svg>
                 This action cannot be undone.
               </p>
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-                <button
-                  className="cancel-btn"
-                  onClick={() => setDeleteConfirm({ show: false, records: [] })}
-                >
+                <button className="cancel-btn" onClick={() => setDeleteConfirm({ show: false, records: [] })}>
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <line x1="18" y1="6" x2="6" y2="18"></line>
                     <line x1="6" y1="6" x2="18" y2="18"></line>
                   </svg>
                   Cancel
                 </button>
-                <button
-                  className="cancel-btn"
-                  style={{ color: '#d32f2f' }}
-                  onClick={confirmDelete}
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="#d32f2f">
+                <button className="cancel-btn" onClick={confirmDelete}>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
                     <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/>
                   </svg>
                   Delete
@@ -1671,6 +1718,14 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
                 >
                   Section II - Responder
                 </button>
+                {selectedRFI && (
+                  <button 
+                    className={`tab-btn ${activeTab === 'flow' ? 'active' : ''}`}
+                    onClick={() => setActiveTab('flow')}
+                  >
+                    Communication Flow {rfiChain.length > 1 ? <span className="tab-badge">{rfiChain.length}</span> : null}
+                  </button>
+                )}
               </div>
 
               <div className="rfi-modal-content">
@@ -1732,12 +1787,16 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
                     <div className="rfi-field-row">
                       <div className="rfi-field">
                         <label>Requested By <span style={{ color: '#d32f2f' }}>*</span></label>
-                        <input 
-                          type="text"
+                        <select
                           value={editedRFI.BallInCourt || ''}
                           onChange={(e) => handleInputChange('BallInCourt', e.target.value)}
-                          placeholder="Requestor name"
-                        />
+                        >
+                          <option value="">-- Select --</option>
+                          {projectUsers.map(u => {
+                            const name = [u.FirstName, u.LastName].filter(Boolean).join(' ') || u.Email || u.Username;
+                            return <option key={u.Id} value={name}>{name}</option>;
+                          })}
+                        </select>
                       </div>
                       <div className="rfi-field">
                         <label>Requested Date <span style={{ color: '#d32f2f' }}>*</span></label>
@@ -1792,18 +1851,39 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
                           ))}
                         </select>
                       </div>
+                    </div>
+
+                    {/* Row: Previous RFI Reference | Letter Reference */}
+                    <div className="rfi-field-row">
                       <div className="rfi-field">
                         <label>Previous RFI Reference</label>
                         <select
-                          value={editedRFI.PreviousRFIReference || ''}
-                          onChange={(e) => handleInputChange('PreviousRFIReference', e.target.value)}
+                          value={editedRFI.PreviousRFIId || ''}
+                          onChange={(e) => handleInputChange('PreviousRFIId', e.target.value ? parseInt(e.target.value) : null)}
                         >
                           <option value="">-- None --</option>
                           {rfiData
-                            .filter(r => r.Status === 'Closed' && r.Id !== selectedRFI?.Id)
+                            .filter(r => r.Id !== selectedRFI?.Id && r.Id !== editedRFI?.Id)
                             .map(r => (
-                              <option key={r.Id} value={formatRFINumber(r.RFINumber)}>
+                              <option key={r.Id} value={r.Id}>
                                 {formatRFINumber(r.RFINumber)} - {r.Title || 'Untitled'}
+                              </option>
+                            ))
+                          }
+                        </select>
+                      </div>
+                      <div className="rfi-field">
+                        <label>Letter Reference</label>
+                        <select
+                          value={editedRFI.LinkedLetterId || ''}
+                          onChange={(e) => handleInputChange('LinkedLetterId', e.target.value ? parseInt(e.target.value) : null)}
+                        >
+                          <option value="">-- None --</option>
+                          {projectLetters
+                            .filter(l => l.LetterType === 'Incoming')
+                            .map(l => (
+                              <option key={l.Id} value={l.Id}>
+                                {l.LetterNumber} - {l.Subject || 'Untitled'}
                               </option>
                             ))
                           }
@@ -1866,12 +1946,16 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
                     <div className="rfi-field-row" style={{ marginTop: '16px' }}>
                       <div className="rfi-field">
                         <label>Answered By</label>
-                        <input 
-                          type="text"
+                        <select
                           value={editedRFI.AnsweredBy || ''}
                           onChange={(e) => handleInputChange('AnsweredBy', e.target.value)}
-                          placeholder="Enter name of person who answered"
-                        />
+                        >
+                          <option value="">-- Select --</option>
+                          {projectUsers.map(u => {
+                            const name = [u.FirstName, u.LastName].filter(Boolean).join(' ') || u.Email || u.Username;
+                            return <option key={u.Id} value={name}>{name}</option>;
+                          })}
+                        </select>
                       </div>
                       <div className="rfi-field">
                         <label>Date Answered</label>
@@ -1881,6 +1965,90 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
                           onChange={(e) => handleInputChange('DateAnswered', e.target.value || null)}
                         />
                       </div>
+                    </div>
+                  </div>
+                )}
+
+                {activeTab === 'flow' && (
+                  <div className="rfi-section-content">
+                    <div className="letter-flow-log">
+                      {(() => {
+                        const fmtDate = (d) => {
+                          if (!d) return '—';
+                          const dt = new Date(d);
+                          return dt.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric', timeZone: 'UTC' });
+                        };
+                        if (rfiChain.length === 0) {
+                          return <p style={{ color: '#888', textAlign: 'center', padding: '40px 0' }}>No linked RFIs found.</p>;
+                        }
+                        return rfiChain.map((item, idx) => {
+                          const isLast = idx === rfiChain.length - 1;
+                          const isCurrent = item.Id === editedRFI?.Id;
+                          const rfiDue = item.DueDate ? new Date(item.DueDate) : null;
+                          const rfiAnswered = item.DateAnswered ? new Date(item.DateAnswered) : null;
+                          const rfiLate = rfiDue && rfiAnswered && rfiAnswered > rfiDue;
+                          const rfiOverdue = rfiDue && !rfiAnswered && new Date() > rfiDue;
+
+                          return (
+                            <div key={item.Id} className={`flow-item ${isLast ? 'current' : ''}`}>
+                              <div className="flow-connector">
+                                <div className="flow-dot rfi" />
+                                {!isLast && <div className="flow-line" />}
+                              </div>
+                              <div
+                                className={`flow-card ${isCurrent ? 'flow-card-active' : ''}`}
+                                onDoubleClick={() => {
+                                  if (!isCurrent) {
+                                    const target = rfiData.find(r => r.Id === item.Id);
+                                    if (target) {
+                                      setSelectedRFI(target);
+                                      setEditedRFI({ ...target });
+                                      fetchRfiChain(target.Id);
+                                    }
+                                  }
+                                }}
+                                style={{ cursor: !isCurrent ? 'pointer' : undefined }}
+                                title={!isCurrent ? 'Double-click to open this RFI' : ''}
+                              >
+                                <div className="flow-card-header" style={{ paddingBottom: '6px', borderBottom: '1px solid #eee' }}>
+                                  <span className="flow-type-badge rfi">
+                                    {item.ProjectCompanyName || 'RFI'}
+                                  </span>
+                                  <span className="flow-number">RFI-{String(item.RFINumber).padStart(3, '0')}</span>
+                                  <span className="flow-status">{item.Status}</span>
+                                  {isLast && <span className="flow-current-tag">Latest</span>}
+                                </div>
+                                <div className="flow-card-dates">
+                                  <span className="flow-date"><strong>Transmittal Date:</strong> {fmtDate(item.RequestedDate)}</span>
+                                  <span className="flow-date"><strong>Response Due Date:</strong> {fmtDate(item.DueDate)}</span>
+                                  <span className={`flow-date ${rfiLate ? 'late' : ''} ${rfiOverdue ? 'overdue' : ''}`}>
+                                    <strong>Response Received Date:</strong> {fmtDate(item.DateAnswered)}
+                                    {rfiLate && <span className="flow-late-flag" title="Response was received after the due date"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg> Late</span>}
+                                    {rfiOverdue && <span className="flow-overdue-flag" title="Response is overdue"><svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg> Overdue</span>}
+                                  </span>
+                                </div>
+                                <div className="flow-card-body">
+                                  <span className="flow-subject">{item.Title || 'No subject'}</span>
+                                </div>
+                                {item.LinkedLetterNumber && (
+                                  <div className="flow-card-ref" style={{ fontSize: '11px', color: '#666', padding: '4px 12px 8px' }}>
+                                    Linked Letter: LTR-{String(item.LinkedLetterNumber).padStart(3, '0')}
+                                  </div>
+                                )}
+                                {item.PdfUrl && (
+                                  <div className="flow-card-doc" onClick={(e) => { e.stopPropagation(); window.open(item.PdfUrl, '_blank'); }} title="View RFI Document">
+                                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" style={{ color: '#757575' }}>
+                                      <path d="M14 2H6C4.9 2 4 2.9 4 4V20C4 21.1 4.9 22 6 22H18C19.1 22 20 21.1 20 20V8L14 2Z" fill="currentColor" opacity="0.3"/>
+                                      <path d="M14 2V8H20L14 2Z" fill="currentColor"/>
+                                      <text x="12" y="17" fontSize="6" fontWeight="bold" fill="currentColor" textAnchor="middle">PDF</text>
+                                    </svg>
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        });
+                      })()}
                     </div>
                   </div>
                 )}

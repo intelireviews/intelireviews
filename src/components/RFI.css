@@ -731,3 +731,22 @@
 .pill-switch-thumb.active {
   left: 20px;
 }
+
+/* Tab badge for Communication Flow count */
+.rfi-modal-tabs .tab-badge {
+  background: #e3f2fd;
+  color: #1976d2;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 10px;
+  min-width: 18px;
+  text-align: center;
+  margin-left: 4px;
+}
+
+/* Active flow card highlight */
+.flow-card-active {
+  border-color: #1976d2 !important;
+  box-shadow: 0 0 0 2px rgba(25, 118, 210, 0.15) !important;
+}

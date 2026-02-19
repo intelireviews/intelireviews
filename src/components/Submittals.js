@@ -6,7 +6,7 @@ import { PdfDocument, PdfStandardFont, PdfFontFamily, PdfFontStyle, PdfSolidBrus
 import { PDFDocument as PDFLib, rgb, StandardFonts } from 'pdf-lib';
 import './Submittals.css';
 import API_BASE_URL from '../config/api';
-import { getAuthHeaders } from '../utils/auth';
+import { getAuthHeaders, getAuthHeadersMultipart } from '../utils/auth';
 import { sanitizeHtml } from '../utils/sanitize';
 
 const SUBMITTALS_API = `${API_BASE_URL}/api/submittals`;
@@ -16,6 +16,7 @@ const SUBMITTAL_STATUSES_API = `${API_BASE_URL}/api/submittal-workflow-status`;
 const RETURN_STATUSES_API = `${API_BASE_URL}/api/submittal-statuses`;
 const SUBMITTAL_DOCUMENTS_API = `${API_BASE_URL}/api/submittal-documents`;
 const SUBMITTAL_ATTACHMENTS_API = `${API_BASE_URL}/api/upload/submittal-attachment`;
+const FUNCTIONS_API = `${API_BASE_URL}/api/functions`;
 
 const PRIORITY_OPTIONS = ['Low', 'Medium', 'High', 'Critical'];
 const REVIEW_INTENT_OPTIONS = ['For Information', 'For Approval'];
@@ -139,7 +140,8 @@ function SubmittalDocumentsDetail({ submittalItemId }) {
     async function fetchDocuments() {
       try {
         setLoading(true);
-        const response = await fetch(`${SUBMITTAL_DOCUMENTS_API}/by-submittal/${submittalItemId}`);
+        const headers = await getAuthHeaders();
+        const response = await fetch(`${SUBMITTAL_DOCUMENTS_API}/by-submittal/${submittalItemId}`, { headers });
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}: ${response.statusText}`);
         }
@@ -167,7 +169,8 @@ function SubmittalDocumentsDetail({ submittalItemId }) {
     const handleClick = async (e) => {
       e.stopPropagation();
       try {
-        const response = await fetch(`${API_BASE_URL}/api/upload/document/${props.DocumentId}/view`);
+        const headers = await getAuthHeaders();
+        const response = await fetch(`${API_BASE_URL}/api/upload/document/${props.DocumentId}/view`, { headers });
         const result = await response.json();
         if (response.ok && result.url) window.open(result.url, '_blank');
       } catch (err) {
@@ -299,7 +302,8 @@ function SubmittalDocumentsSection({ submittalItemId, revision }) {
       try {
         setLoading(true);
         // Include removed documents so we can show them in the "Deleted" section
-        const response = await fetch(`${SUBMITTAL_DOCUMENTS_API}/by-submittal/${submittalItemId}?includeRemoved=true`);
+        const headers = await getAuthHeaders();
+        const response = await fetch(`${SUBMITTAL_DOCUMENTS_API}/by-submittal/${submittalItemId}?includeRemoved=true`, { headers });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const data = await response.json();
         if (!cancelled) setDocuments(data);
@@ -402,6 +406,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
   const contractSectionsDataRef = useRef([]);
   const submittalStatusesRef = useRef([]);
   const returnStatusesRef = useRef([]);
+  const functionsRef = useRef([]);
 
   // Submittal Detail Modal state
   const [modalOpen, setModalOpen] = useState(false);
@@ -513,7 +518,8 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
 
   const fetchSubmittalTypes = useCallback(async () => {
     try {
-      const response = await fetch(`${SUBMITTAL_TYPES_API}?projectId=${projectId || 1}`);
+      const headers = await getAuthHeaders();
+      const response = await fetch(`${SUBMITTAL_TYPES_API}?projectId=${projectId || 1}`, { headers });
       if (response.ok) {
         const data = await response.json();
         // Store full objects for modal, but also keep string array for grid
@@ -526,7 +532,8 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
 
   const fetchContractSections = useCallback(async () => {
     try {
-      const response = await fetch(CONTRACT_SECTIONS_API);
+      const headers = await getAuthHeaders();
+      const response = await fetch(CONTRACT_SECTIONS_API, { headers });
       if (response.ok) {
         const data = await response.json();
         const filtered = data.filter(cs => cs.ProjectId === (projectId || 1));
@@ -540,7 +547,8 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
 
   const fetchSubmittalStatuses = useCallback(async () => {
     try {
-      const response = await fetch(SUBMITTAL_STATUSES_API);
+      const headers = await getAuthHeaders();
+      const response = await fetch(SUBMITTAL_STATUSES_API, { headers });
       if (response.ok) {
         const data = await response.json();
         submittalStatusesRef.current = data;
@@ -552,10 +560,24 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
 
   const fetchReturnStatuses = useCallback(async () => {
     try {
-      const response = await fetch(`${RETURN_STATUSES_API}?projectId=${projectId || 1}`);
+      const headers = await getAuthHeaders();
+      const response = await fetch(`${RETURN_STATUSES_API}?projectId=${projectId || 1}`, { headers });
       if (response.ok) {
         const data = await response.json();
         returnStatusesRef.current = data;
+      }
+    } catch (err) {
+      // Error handled silently
+    }
+  }, [projectId]);
+
+  const fetchFunctions = useCallback(async () => {
+    try {
+      const headers = await getAuthHeaders();
+      const response = await fetch(`${FUNCTIONS_API}?projectId=${projectId || 1}`, { headers });
+      if (response.ok) {
+        const data = await response.json();
+        functionsRef.current = data;
       }
     } catch (err) {
       // Error handled silently
@@ -568,7 +590,8 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
     fetchContractSections();
     fetchSubmittalStatuses();
     fetchReturnStatuses();
-  }, [fetchItems, fetchSubmittalTypes, fetchContractSections, fetchSubmittalStatuses, fetchReturnStatuses]);
+    fetchFunctions();
+  }, [fetchItems, fetchSubmittalTypes, fetchContractSections, fetchSubmittalStatuses, fetchReturnStatuses, fetchFunctions]);
 
   // Track if we're in "navigation mode" (opened from Documents grid via URL parameter)
   // Only set to true if there's actually a submittalId URL parameter present
@@ -682,6 +705,32 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
     }
   };
 
+  const functionIdEdit = {
+    create: () => document.createElement('input'),
+    read: (el) => {
+      const val = el?.ej2_instances?.[0]?.value;
+      return val != null ? parseInt(val, 10) : null;
+    },
+    destroy: (el) => el?.ej2_instances?.[0]?.destroy(),
+    write: (args) => {
+      const activeFunctions = functionsRef.current.filter(f => f.Status === 'Active');
+      new DropDownList({
+        dataSource: activeFunctions,
+        fields: { text: 'FunctionName', value: 'Id' },
+        value: args.rowData[args.column.field] || null,
+        placeholder: 'Select Function',
+        floatLabelType: 'Never'
+      }).appendTo(args.element);
+    }
+  };
+
+  const functionNameAccessor = (field, data) => {
+    if (!data.FunctionId) return '';
+    if (data.FunctionName) return data.FunctionName;
+    const fn = functionsRef.current.find(f => f.Id === data.FunctionId);
+    return fn ? fn.FunctionName : '';
+  };
+
   // Combined Status template - shows both Submittal Status and Return Status circles
   const combinedStatusTemplate = (props) => {
     const submittalStatusName = props.SubmittalStatus;
@@ -706,7 +755,8 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
     const handleDocClick = async (e) => {
       e.stopPropagation();
       try {
-        const response = await fetch(`${API_BASE_URL}/api/upload/submittal-item/${props.Id}/view`);
+        const headers = await getAuthHeaders();
+        const response = await fetch(`${API_BASE_URL}/api/upload/submittal-item/${props.Id}/view`, { headers });
         const result = await response.json();
         if (response.ok && result.url) {
           window.open(result.url, '_blank');
@@ -886,10 +936,24 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
   };
 
   const filterSettings = { type: 'Excel' };
+  const groupCaptionTemplate = (props) => {
+    let displayKey = props.key;
+    if (props.field === 'FunctionId') {
+      if (props.items && props.items.length > 0 && props.items[0].FunctionName) {
+        displayKey = props.items[0].FunctionName;
+      } else {
+        const fn = functionsRef.current.find(f => f.Id === Number(props.key));
+        displayKey = fn ? fn.FunctionName : '';
+      }
+      if (!displayKey) displayKey = '(Unassigned)';
+    }
+    return <span>{props.headerText}: {displayKey} - {props.count} Item{props.count !== 1 ? 's' : ''}</span>;
+  };
   const groupSettings = {
     columns: ['ContractSection', 'SubmittalType'],
     showDropArea: true,
-    showGroupedColumn: true
+    showGroupedColumn: true,
+    captionTemplate: groupCaptionTemplate
   };
   const toolbar = [
     'Add',
@@ -941,6 +1005,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
               Predecessor: args.data.Predecessor,
               Lag: args.data.Lag,
               Remarks: args.data.Remarks,
+              FunctionId: args.data.FunctionId || null,
             }),
           });
           if (!response.ok) {
@@ -970,6 +1035,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
               Predecessor: args.data.Predecessor,
               Lag: args.data.Lag,
               Remarks: args.data.Remarks,
+              FunctionId: args.data.FunctionId || null,
             }),
           });
           if (!response.ok) {
@@ -1031,6 +1097,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
           ParagraphDescription: selected.ParagraphDescription || '',
           Description: '',
           Priority: selected.Priority || 'Medium',
+          FunctionId: selected.FunctionId || null,
           keepReviewIntent: true,
           keepVariance: !!selected.HasVariance,
           autoTransmittalNumber: true,
@@ -1438,6 +1505,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
           ParagraphName: copyFields.ParagraphName,
           ParagraphDescription: copyFields.ParagraphDescription,
           Priority: copyFields.Priority,
+          FunctionId: copyFields.FunctionId || null,
           ReviewIntent: copyFields.keepReviewIntent ? copySource.ReviewIntent : '',
           HasVariance: copyFields.keepVariance,
           TransmittalNumber: copyFields.autoTransmittalNumber 
@@ -1526,7 +1594,8 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
   // Fetch attachments for a submittal
   const fetchSubmittalAttachments = async (submittalId) => {
     try {
-      const response = await fetch(`${SUBMITTAL_ATTACHMENTS_API}/${submittalId}`);
+      const headers = await getAuthHeaders();
+      const response = await fetch(`${SUBMITTAL_ATTACHMENTS_API}/${submittalId}`, { headers });
       if (response.ok) {
         const attachments = await response.json();
         setEditedSubmittal(prev => ({ ...prev, Attachments: attachments }));
@@ -2237,14 +2306,17 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
     try {
       const formData = new FormData();
       formData.append('file', pdfBlob, fileName);
+      const uploadHeaders = await getAuthHeadersMultipart();
       const uploadRes = await fetch(`${API_BASE_URL}/api/upload/submittal-pdf/${submittalId}`, {
         method: 'POST',
+        headers: uploadHeaders,
         body: formData,
       });
       const uploadResult = await uploadRes.json();
       if (!uploadRes.ok) throw new Error(uploadResult.error || 'Upload failed');
       
-      const viewRes = await fetch(`${API_BASE_URL}/api/upload/submittal-pdf/${submittalId}/view`);
+      const viewHeaders = await getAuthHeaders();
+      const viewRes = await fetch(`${API_BASE_URL}/api/upload/submittal-pdf/${submittalId}/view`, { headers: viewHeaders });
       const viewResult = await viewRes.json();
       if (viewRes.ok && viewResult.url) {
         window.open(viewResult.url, '_blank');
@@ -2360,11 +2432,12 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
   const printSubmittal = async () => {
     if (!editedSubmittal?.Id) return;
     try {
+      const headers = await getAuthHeaders();
       // Fetch full submittal data (with project info), documents (including removed) and attachments
       const [submittalRes, docsRes, attachmentsRes] = await Promise.all([
-        fetch(`${SUBMITTALS_API}/${editedSubmittal.Id}`),
-        fetch(`${SUBMITTAL_DOCUMENTS_API}/by-submittal/${editedSubmittal.Id}?includeRemoved=true`),
-        fetch(`${SUBMITTAL_ATTACHMENTS_API}/${editedSubmittal.Id}`)
+        fetch(`${SUBMITTALS_API}/${editedSubmittal.Id}`, { headers }),
+        fetch(`${SUBMITTAL_DOCUMENTS_API}/by-submittal/${editedSubmittal.Id}?includeRemoved=true`, { headers }),
+        fetch(`${SUBMITTAL_ATTACHMENTS_API}/${editedSubmittal.Id}`, { headers })
       ]);
       const fullSubmittal = submittalRes.ok ? await submittalRes.json() : editedSubmittal;
       const docs = docsRes.ok ? await docsRes.json() : [];
@@ -2377,11 +2450,12 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
   
   const handleGridPdfClick = async (submittalRow) => {
     try {
+      const headers = await getAuthHeaders();
       // Fetch full submittal data (with project info), attachments and documents (including removed) for the print modal
       const [submittalRes, attachmentsRes, docsRes] = await Promise.all([
-        fetch(`${SUBMITTALS_API}/${submittalRow.Id}`),
-        fetch(`${SUBMITTAL_ATTACHMENTS_API}/${submittalRow.Id}`),
-        fetch(`${SUBMITTAL_DOCUMENTS_API}/by-submittal/${submittalRow.Id}?includeRemoved=true`)
+        fetch(`${SUBMITTALS_API}/${submittalRow.Id}`, { headers }),
+        fetch(`${SUBMITTAL_ATTACHMENTS_API}/${submittalRow.Id}`, { headers }),
+        fetch(`${SUBMITTAL_DOCUMENTS_API}/by-submittal/${submittalRow.Id}?includeRemoved=true`, { headers })
       ]);
       const fullSubmittal = submittalRes.ok ? await submittalRes.json() : submittalRow;
       const attachments = attachmentsRes.ok ? await attachmentsRes.json() : [];
@@ -2431,6 +2505,10 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
     }
     if (!editedSubmittal.ReviewIntent) {
       showNotification('Review Intent is required', 'error');
+      return;
+    }
+    if (!editedSubmittal.FunctionId) {
+      showNotification('Function is required', 'error');
       return;
     }
 
@@ -2668,6 +2746,15 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
               validationRules={{ required: true }}
             />
             <ColumnDirective
+              field='FunctionId'
+              headerText='Function'
+              width='180'
+              editType='dropdownedit'
+              edit={functionIdEdit}
+              valueAccessor={functionNameAccessor}
+              validationRules={{ required: true }}
+            />
+            <ColumnDirective
               field='SubmittalNumber'
               headerText='Submittal #'
               width='120'
@@ -2897,7 +2984,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                         <label>Revision</label>
                         <input type="text" value={editedSubmittal.SubmittalRevision || '0'} disabled />
                       </div>
-                      <div className="submittal-field" style={{ flex: '0 0 19%' }}>
+                      <div className="submittal-field" style={{ flex: '0 0 13%' }}>
                         <label>Priority</label>
                         <select 
                           value={editedSubmittal.Priority || 'Medium'}
@@ -3063,9 +3150,23 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                       </div>
                     </div>
 
-                    {/* Row: Baseline Required Date | Replanned Required Date */}
+                    {/* Row: Function | Baseline Required Date | Replanned Required Date */}
                     <div className="submittal-field-row">
-                      <div className="submittal-field" style={{ flex: '0 0 50%' }}>
+                      <div className="submittal-field" style={{ flex: '1 1 0' }}>
+                        <label>Function <span style={{ color: '#d32f2f' }}>*</span></label>
+                        <select
+                          value={editedSubmittal.FunctionId || ''}
+                          onChange={(e) => handleModalInputChange('FunctionId', e.target.value ? parseInt(e.target.value) : null)}
+                          disabled={editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending'}
+                          style={(editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending') ? { backgroundColor: '#f5f5f5', color: '#666' } : {}}
+                        >
+                          <option value="">Select function</option>
+                          {functionsRef.current.filter(f => f.Status === 'Active').map(f => (
+                            <option key={f.Id} value={f.Id}>{f.FunctionName}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div className="submittal-field" style={{ flex: '1 1 0' }}>
                         <label>Baseline Required Date</label>
                         <input 
                           type="date"
@@ -3075,7 +3176,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                           style={(editedSubmittal?.SubmittalStatus && editedSubmittal.SubmittalStatus !== 'Pending') ? { backgroundColor: '#f5f5f5', color: '#666' } : {}}
                         />
                       </div>
-                      <div className="submittal-field" style={{ flex: '0 0 50%' }}>
+                      <div className="submittal-field" style={{ flex: '1 1 0' }}>
                         <label>Replanned Required Date</label>
                         <input 
                           type="date"
@@ -3907,6 +4008,21 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                     <option value="">Select type</option>
                     {submittalTypesRef.current.map(t => (
                       <option key={t.Id} value={t.SubmittalType}>{t.SubmittalType}</option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Function */}
+                <div className="submittal-field" style={{ marginBottom: '12px' }}>
+                  <label style={{ fontSize: '13px', fontWeight: 600, marginBottom: '4px', display: 'block' }}>Function <span style={{ color: '#c62828' }}>*</span></label>
+                  <select
+                    value={copyFields.FunctionId || ''}
+                    onChange={(e) => setCopyFields(prev => ({ ...prev, FunctionId: e.target.value ? parseInt(e.target.value) : null }))}
+                    style={{ width: '100%', padding: '8px', fontSize: '13px', borderRadius: '4px', border: '1px solid #ccc' }}
+                  >
+                    <option value="">Select function</option>
+                    {functionsRef.current.filter(f => f.Status === 'Active').map(f => (
+                      <option key={f.Id} value={f.Id}>{f.FunctionName}</option>
                     ))}
                   </select>
                 </div>

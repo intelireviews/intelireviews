@@ -46,7 +46,8 @@ function ProductType() {
 
   const fetchStatuses = useCallback(async () => {
     try {
-      const response = await fetch(STATUSES_API_URL);
+      const headers = await getAuthHeaders();
+      const response = await fetch(STATUSES_API_URL, { headers });
       if (response.ok) {
         const data = await response.json();
         const names = data.map(s => s.Name);

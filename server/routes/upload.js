@@ -386,14 +386,12 @@ router.post('/submittal-item/:id', upload.single('file'), async (req, res) => {
       return res.status(400).json({ error: 'No file uploaded' });
     }
 
-    // Get the ProjectId and CompanyId via SubmittalRequirement -> Project
     const pool = await getPool();
     const projectResult = await pool.request()
       .input('id', sql.Int, itemId)
-      .query(`SELECT sr.ProjectId, p.CompanyId 
+      .query(`SELECT si.ProjectId, p.CompanyId 
               FROM dbo.SubmittalItems si
-              JOIN dbo.SubmittalRequirements sr ON si.SubmittalRequirementId = sr.Id
-              JOIN dbo.Projects p ON sr.ProjectId = p.Id
+              JOIN dbo.Projects p ON si.ProjectId = p.Id
               WHERE si.Id = @id`);
 
     if (projectResult.recordset.length === 0) {
@@ -933,6 +931,290 @@ router.delete('/submittal-attachment/:id', async (req, res) => {
     res.json({ success: true, message: 'Attachment deleted successfully' });
   } catch (error) {
     console.error('Submittal attachment delete error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ===== Letter Content (SFDT) =====
+
+// Save SFDT document content for a letter
+router.post('/letter-content/:letterId', express.json({ limit: '50mb' }), async (req, res) => {
+  try {
+    const letterId = req.params.letterId;
+    const sfdtContent = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
+    const pool = await getPool();
+
+    const letterResult = await pool.request()
+      .input('id', sql.Int, letterId)
+      .query(`SELECT l.ProjectId, p.CompanyId FROM dbo.Letters l JOIN dbo.Projects p ON l.ProjectId = p.Id WHERE l.Id = @id`);
+    if (letterResult.recordset.length === 0) {
+      return res.status(404).json({ error: 'Letter not found' });
+    }
+    const { ProjectId: projectId, CompanyId: companyId } = letterResult.recordset[0];
+
+    const folderPath = `companies/${companyId}/projects/${projectId}/letters/content`;
+    const fileName = `letter-${letterId}.sfdt`;
+    const buffer = Buffer.from(sfdtContent, 'utf-8');
+    const result = await uploadFile(buffer, fileName, 'application/json', folderPath, true);
+    if (!result.success) {
+      return res.status(500).json({ error: result.error });
+    }
+
+    await pool.request()
+      .input('id', sql.Int, letterId)
+      .input('ContentBlobUrl', sql.NVarChar(500), result.url)
+      .input('ModifiedBy', sql.NVarChar(100), (req.user && req.user.username) || 'system')
+      .query('UPDATE dbo.Letters SET ContentBlobUrl = @ContentBlobUrl, ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE() WHERE Id = @id');
+
+    res.json({ success: true, url: result.url });
+  } catch (error) {
+    console.error('Letter content save error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Get SAS URL for letter SFDT content
+router.get('/letter-content/:letterId/view', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, req.params.letterId)
+      .query('SELECT ContentBlobUrl FROM dbo.Letters WHERE Id = @id');
+    if (result.recordset.length === 0) return res.status(404).json({ error: 'Letter not found' });
+    const url = result.recordset[0].ContentBlobUrl;
+    if (!url) return res.status(404).json({ error: 'No content saved for this letter' });
+    const sasUrl = await generateSasUrl(url, 60);
+    if (!sasUrl) return res.status(500).json({ error: 'Failed to generate secure URL' });
+    res.json({ success: true, url: sasUrl, expiresIn: '60 minutes' });
+  } catch (error) {
+    console.error('Letter content view error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ===== Letter Attachments =====
+
+router.post('/letter-attachment/:letterId', rfiAttachmentUpload.single('file'), async (req, res) => {
+  try {
+    const letterId = req.params.letterId;
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+
+    const pool = await getPool();
+    const letterResult = await pool.request()
+      .input('id', sql.Int, letterId)
+      .query(`SELECT l.ProjectId, p.CompanyId FROM dbo.Letters l JOIN dbo.Projects p ON l.ProjectId = p.Id WHERE l.Id = @id`);
+    if (letterResult.recordset.length === 0) return res.status(404).json({ error: 'Letter not found' });
+
+    const { ProjectId: projectId, CompanyId: companyId } = letterResult.recordset[0];
+    const folderPath = `companies/${companyId}/projects/${projectId}/letters/attachments`;
+    const result = await uploadFile(req.file.buffer, req.file.originalname, req.file.mimetype, folderPath);
+    if (!result.success) return res.status(500).json({ error: result.error });
+
+    const attachmentType = req.body.attachmentType || 'Attachment';
+    const insertResult = await pool.request()
+      .input('LetterId', sql.Int, letterId)
+      .input('FileName', sql.NVarChar(500), req.file.originalname)
+      .input('FileSize', sql.Int, req.file.size)
+      .input('ContentType', sql.NVarChar(100), req.file.mimetype)
+      .input('BlobUrl', sql.NVarChar(500), result.url)
+      .input('AttachmentType', sql.NVarChar(50), attachmentType)
+      .input('CreatedBy', sql.NVarChar(100), (req.user && req.user.username) || 'system')
+      .query(`
+        INSERT INTO dbo.LetterAttachments (LetterId, FileName, FileSize, ContentType, BlobUrl, AttachmentType, CreatedBy)
+        OUTPUT INSERTED.*
+        VALUES (@LetterId, @FileName, @FileSize, @ContentType, @BlobUrl, @AttachmentType, @CreatedBy)
+      `);
+
+    res.status(201).json({ success: true, attachment: insertResult.recordset[0] });
+  } catch (error) {
+    console.error('Letter attachment upload error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+router.get('/letter-attachment/:letterId', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('LetterId', sql.Int, req.params.letterId)
+      .query('SELECT * FROM dbo.LetterAttachments WHERE LetterId = @LetterId ORDER BY Id');
+    res.json(result.recordset);
+  } catch (error) {
+    console.error('Get letter attachments error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+router.get('/letter-attachment/view/:id', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('SELECT BlobUrl, FileName FROM dbo.LetterAttachments WHERE Id = @id');
+    if (result.recordset.length === 0) return res.status(404).json({ error: 'Attachment not found' });
+    const sasUrl = await generateSasUrl(result.recordset[0].BlobUrl, 60);
+    if (!sasUrl) return res.status(500).json({ error: 'Failed to generate secure URL' });
+    res.json({ success: true, url: sasUrl, fileName: result.recordset[0].FileName, expiresIn: '60 minutes' });
+  } catch (error) {
+    console.error('Letter attachment view error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+router.delete('/letter-attachment/:id', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('SELECT BlobUrl FROM dbo.LetterAttachments WHERE Id = @id');
+    if (result.recordset.length === 0) return res.status(404).json({ error: 'Attachment not found' });
+    if (result.recordset[0].BlobUrl) await deleteFile(result.recordset[0].BlobUrl);
+    await pool.request().input('id', sql.Int, req.params.id).query('DELETE FROM dbo.LetterAttachments WHERE Id = @id');
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Letter attachment delete error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ===== Letter PDF (main document) =====
+
+router.post('/letter/:letterId', upload.single('file'), async (req, res) => {
+  try {
+    const letterId = req.params.letterId;
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+
+    const pool = await getPool();
+    const letterResult = await pool.request()
+      .input('id', sql.Int, letterId)
+      .query(`SELECT l.ProjectId, l.ContentBlobUrl, p.CompanyId FROM dbo.Letters l JOIN dbo.Projects p ON l.ProjectId = p.Id WHERE l.Id = @id`);
+    if (letterResult.recordset.length === 0) return res.status(404).json({ error: 'Letter not found' });
+
+    const { ProjectId: projectId, CompanyId: companyId, ContentBlobUrl: oldUrl } = letterResult.recordset[0];
+    if (oldUrl) await deleteFile(oldUrl);
+
+    const folderPath = `companies/${companyId}/projects/${projectId}/letters/documents`;
+    const result = await uploadFile(req.file.buffer, req.file.originalname, req.file.mimetype, folderPath);
+    if (!result.success) return res.status(500).json({ error: result.error });
+
+    await pool.request()
+      .input('id', sql.Int, letterId)
+      .input('ContentBlobUrl', sql.NVarChar(500), result.url)
+      .input('ModifiedBy', sql.NVarChar(100), (req.user && req.user.username) || 'system')
+      .query('UPDATE dbo.Letters SET ContentBlobUrl = @ContentBlobUrl, ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE() WHERE Id = @id');
+
+    res.json({ success: true, url: result.url });
+  } catch (error) {
+    console.error('Letter PDF upload error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+router.get('/letter/:letterId/view', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, req.params.letterId)
+      .query('SELECT ContentBlobUrl FROM dbo.Letters WHERE Id = @id');
+    if (result.recordset.length === 0) return res.status(404).json({ error: 'Letter not found' });
+    const url = result.recordset[0].ContentBlobUrl;
+    if (!url) return res.status(404).json({ error: 'No document uploaded for this letter' });
+    const sasUrl = await generateSasUrl(url, 60);
+    if (!sasUrl) return res.status(500).json({ error: 'Failed to generate secure URL' });
+    res.json({ success: true, url: sasUrl, expiresIn: '60 minutes' });
+  } catch (error) {
+    console.error('Letter view error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+router.delete('/letter/:letterId', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, req.params.letterId)
+      .query('SELECT ContentBlobUrl FROM dbo.Letters WHERE Id = @id');
+    if (result.recordset.length === 0) return res.status(404).json({ error: 'Letter not found' });
+    const url = result.recordset[0].ContentBlobUrl;
+    if (url) await deleteFile(url);
+    await pool.request()
+      .input('id', sql.Int, req.params.letterId)
+      .input('ModifiedBy', sql.NVarChar(100), (req.user && req.user.username) || 'system')
+      .query('UPDATE dbo.Letters SET ContentBlobUrl = NULL, ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE() WHERE Id = @id');
+    res.json({ success: true });
+  } catch (error) {
+    console.error('Letter PDF delete error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ===== User Signatures =====
+
+const signatureUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (file.mimetype.startsWith('image/')) cb(null, true);
+    else cb(new Error('Only image files are allowed for signatures'), false);
+  }
+});
+
+router.post('/user-signature', signatureUpload.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+    const username = (req.user && req.user.username) || 'system';
+
+    const pool = await getPool();
+    const userRow = await pool.request()
+      .input('uname', sql.NVarChar(256), username)
+      .query("SELECT TOP 1 Id FROM dbo.Users WHERE Username = @uname OR Email = @uname");
+    if (userRow.recordset.length === 0) return res.status(400).json({ error: 'User not found' });
+    const userId = userRow.recordset[0].Id;
+
+    // Delete old signature blob if exists
+    const existing = await pool.request()
+      .input('userId', sql.Int, userId)
+      .query('SELECT BlobUrl FROM dbo.UserSignatures WHERE UserId = @userId');
+    if (existing.recordset.length > 0 && existing.recordset[0].BlobUrl) {
+      await deleteFile(existing.recordset[0].BlobUrl);
+    }
+
+    const folderPath = 'signatures';
+    const result = await uploadFile(req.file.buffer, `sig-${userId}.png`, req.file.mimetype, folderPath, true);
+    if (!result.success) return res.status(500).json({ error: result.error });
+
+    if (existing.recordset.length > 0) {
+      await pool.request()
+        .input('userId', sql.Int, userId)
+        .input('BlobUrl', sql.NVarChar(500), result.url)
+        .query('UPDATE dbo.UserSignatures SET BlobUrl = @BlobUrl, IsActive = 1, CreatedDate = GETDATE() WHERE UserId = @userId');
+    } else {
+      await pool.request()
+        .input('UserId', sql.Int, userId)
+        .input('BlobUrl', sql.NVarChar(500), result.url)
+        .input('CreatedBy', sql.NVarChar(100), username)
+        .query('INSERT INTO dbo.UserSignatures (UserId, BlobUrl, CreatedBy) VALUES (@UserId, @BlobUrl, @CreatedBy)');
+    }
+
+    res.json({ success: true, url: result.url });
+  } catch (error) {
+    console.error('User signature upload error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+router.get('/user-signature/:userId/view', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('userId', sql.Int, req.params.userId)
+      .query('SELECT BlobUrl FROM dbo.UserSignatures WHERE UserId = @userId AND IsActive = 1');
+    if (result.recordset.length === 0) return res.status(404).json({ error: 'No signature found' });
+    const sasUrl = await generateSasUrl(result.recordset[0].BlobUrl, 60);
+    if (!sasUrl) return res.status(500).json({ error: 'Failed to generate secure URL' });
+    res.json({ success: true, url: sasUrl, expiresIn: '60 minutes' });
+  } catch (error) {
+    console.error('User signature view error:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });

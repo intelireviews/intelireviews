@@ -6,6 +6,34 @@ function getUsername(req) {
   return (req.user && req.user.username) || 'system';
 }
 
+// Auto-migration: add LinkedLetterId and PreviousRFIId columns
+(async () => {
+  try {
+    const pool = await getPool();
+    const col = await pool.request().query("SELECT COL_LENGTH('dbo.RFIs', 'LinkedLetterId') AS col");
+    if (col.recordset[0].col == null) {
+      await pool.request().query("ALTER TABLE dbo.RFIs ADD LinkedLetterId INT NULL");
+      console.log('[RFIs] Added LinkedLetterId column');
+    }
+    const col2 = await pool.request().query("SELECT COL_LENGTH('dbo.RFIs', 'PreviousRFIId') AS col");
+    if (col2.recordset[0].col == null) {
+      await pool.request().query("ALTER TABLE dbo.RFIs ADD PreviousRFIId INT NULL");
+      console.log('[RFIs] Added PreviousRFIId column');
+      // Migrate existing string references to IDs
+      await pool.request().query(`
+        UPDATE r SET r.PreviousRFIId = prev.Id
+        FROM dbo.RFIs r
+        INNER JOIN dbo.RFIs prev ON r.PreviousRFIReference = 'RFI-' + RIGHT('000' + CAST(prev.RFINumber AS VARCHAR), 3)
+          AND r.ProjectId = prev.ProjectId
+        WHERE r.PreviousRFIReference IS NOT NULL AND r.PreviousRFIId IS NULL
+      `);
+      console.log('[RFIs] Migrated PreviousRFIReference strings to PreviousRFIId');
+    }
+  } catch (err) {
+    console.error('[RFIs] migration error:', err.message);
+  }
+})();
+
 // GET all RFIs with co-reviewers and references (filtered by projectId)
 router.get('/', async (req, res) => {
   try {
@@ -16,12 +44,16 @@ router.get('/', async (req, res) => {
       SELECT r.Id, r.RFINumber, r.Title, r.Status, r.BallInCourt, r.RequestedDate, r.DueDate, r.CostImpact, r.ScheduleImpact, 
              r.Priority, r.ContractSectionId, r.Discipline, r.Location, r.Question, r.SuggestedAnswer, r.OfficialResponse, r.ProjectId,
              r.CreatedBy, r.ModifiedBy, r.CreatedDate, r.ModifiedDate,
-             r.AnsweredBy, r.DateAnswered, r.PdfUrl, r.PreviousRFIReference,
+             r.AnsweredBy, r.DateAnswered, r.PdfUrl, r.PreviousRFIId,
+             prevRfi.RFINumber AS PreviousRFINumber,
+             r.LinkedLetterId, lt.LetterNumber AS LinkedLetterNumber,
              cs.SectionName AS ContractSectionName, cs.ParagraphName AS ContractParagraphName,
              p.ContractNumber AS ProjectContractNumber, p.Plant AS ProjectPlant, p.Customer AS ProjectCustomer, p.ProjectNumber AS ProjectNumber
       FROM dbo.RFIs r
       LEFT JOIN dbo.ContractSections cs ON r.ContractSectionId = cs.Id
-      LEFT JOIN dbo.Projects p ON r.ProjectId = p.Id`;
+      LEFT JOIN dbo.Projects p ON r.ProjectId = p.Id
+      LEFT JOIN dbo.Letters lt ON r.LinkedLetterId = lt.Id
+      LEFT JOIN dbo.RFIs prevRfi ON r.PreviousRFIId = prevRfi.Id`;
     
     const request = pool.request();
     if (projectId) {
@@ -66,6 +98,52 @@ router.get('/', async (req, res) => {
   }
 });
 
+// GET RFI chain (linked RFIs via PreviousRFIId)
+router.get('/chain/:id', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const rfi = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('SELECT ProjectId FROM dbo.RFIs WHERE Id = @id');
+    if (rfi.recordset.length === 0) return res.status(404).json({ error: 'RFI not found' });
+
+    const all = await pool.request()
+      .input('pid', sql.Int, rfi.recordset[0].ProjectId)
+      .query(`
+        SELECT r.Id, r.RFINumber, r.Title, r.Status, r.RequestedDate, r.DueDate,
+               r.DateAnswered, r.PreviousRFIId, r.PdfUrl, r.CreatedDate,
+               r.LinkedLetterId, lt.LetterNumber AS LinkedLetterNumber,
+               c.CompanyName AS ProjectCompanyName
+        FROM dbo.RFIs r
+        LEFT JOIN dbo.Letters lt ON r.LinkedLetterId = lt.Id
+        LEFT JOIN dbo.Projects p ON r.ProjectId = p.Id
+        LEFT JOIN dbo.Companies c ON p.CompanyId = c.Id
+        WHERE r.ProjectId = @pid
+      `);
+
+    const byId = {};
+    all.recordset.forEach(r => { byId[r.Id] = r; });
+
+    const connected = new Set();
+    const chain = [];
+    function collect(id) {
+      if (!id || connected.has(id) || !byId[id]) return;
+      connected.add(id);
+      chain.push(byId[id]);
+      const r = byId[id];
+      if (r.PreviousRFIId) collect(r.PreviousRFIId);
+      all.recordset.filter(o => o.PreviousRFIId === id).forEach(o => collect(o.Id));
+    }
+    collect(parseInt(req.params.id));
+    chain.sort((a, b) => new Date(a.RequestedDate || a.CreatedDate) - new Date(b.RequestedDate || b.CreatedDate));
+
+    res.json(chain);
+  } catch (err) {
+    console.error('GET /api/rfis/chain/:id error:', err);
+    res.status(500).json({ error: 'Failed to fetch RFI chain' });
+  }
+});
+
 // GET single RFI
 router.get('/:id', async (req, res) => {
   try {
@@ -76,12 +154,16 @@ router.get('/:id', async (req, res) => {
         SELECT r.Id, r.RFINumber, r.Title, r.Status, r.BallInCourt, r.RequestedDate, r.DueDate, r.CostImpact, r.ScheduleImpact, 
                r.Priority, r.ContractSectionId, r.Discipline, r.Location, r.Question, r.SuggestedAnswer, r.OfficialResponse, r.ProjectId,
                r.CreatedBy, r.ModifiedBy, r.CreatedDate, r.ModifiedDate,
-               r.AnsweredBy, r.DateAnswered, r.PreviousRFIReference,
+               r.AnsweredBy, r.DateAnswered, r.PreviousRFIId,
+               prevRfi.RFINumber AS PreviousRFINumber,
+               r.LinkedLetterId, lt.LetterNumber AS LinkedLetterNumber,
                cs.SectionName AS ContractSectionName, cs.ParagraphName AS ContractParagraphName,
                p.ContractNumber AS ProjectContractNumber, p.Plant AS ProjectPlant, p.Customer AS ProjectCustomer, p.ProjectNumber AS ProjectNumber
         FROM dbo.RFIs r
         LEFT JOIN dbo.ContractSections cs ON r.ContractSectionId = cs.Id
         LEFT JOIN dbo.Projects p ON r.ProjectId = p.Id
+        LEFT JOIN dbo.Letters lt ON r.LinkedLetterId = lt.Id
+        LEFT JOIN dbo.RFIs prevRfi ON r.PreviousRFIId = prevRfi.Id
         WHERE r.Id = @id
       `);
 
@@ -115,7 +197,7 @@ router.post('/', async (req, res) => {
   try {
     const { RFINumber, Title, Status, BallInCourt, RequestedDate, DueDate, CostImpact, ScheduleImpact, 
             Priority, ContractSectionId, Question, SuggestedAnswer, OfficialResponse, ProjectId,
-            AnsweredBy, DateAnswered, PreviousRFIReference } = req.body;
+            AnsweredBy, DateAnswered, PreviousRFIId, LinkedLetterId } = req.body;
     const username = getUsername(req);
 
     if (!ProjectId) {
@@ -157,15 +239,16 @@ router.post('/', async (req, res) => {
       .input('CreatedBy', sql.NVarChar(100), username)
       .input('AnsweredBy', sql.NVarChar(200), AnsweredBy || null)
       .input('DateAnswered', sql.DateTime, DateAnswered || null)
-      .input('PreviousRFIReference', sql.NVarChar(100), PreviousRFIReference || null)
+      .input('PreviousRFIId', sql.Int, PreviousRFIId || null)
+      .input('LinkedLetterId', sql.Int, LinkedLetterId || null)
       .query(`
         INSERT INTO dbo.RFIs (RFINumber, Title, Status, BallInCourt, RequestedDate, DueDate, CostImpact, ScheduleImpact, 
                               Priority, ContractSectionId, Question, SuggestedAnswer, OfficialResponse, ProjectId, CreatedBy, ModifiedBy,
-                              AnsweredBy, DateAnswered, PreviousRFIReference)
+                              AnsweredBy, DateAnswered, PreviousRFIId, LinkedLetterId)
         OUTPUT INSERTED.*
         VALUES (@RFINumber, @Title, @Status, @BallInCourt, @RequestedDate, @DueDate, @CostImpact, @ScheduleImpact,
                 @Priority, @ContractSectionId, @Question, @SuggestedAnswer, @OfficialResponse, @ProjectId, @CreatedBy, @CreatedBy,
-                @AnsweredBy, @DateAnswered, @PreviousRFIReference)
+                @AnsweredBy, @DateAnswered, @PreviousRFIId, @LinkedLetterId)
       `);
 
     // Re-fetch with JOIN to include ContractSection names
@@ -173,9 +256,12 @@ router.post('/', async (req, res) => {
     const fullResult = await pool.request()
       .input('newId', sql.Int, created.Id)
       .query(`
-        SELECT r.*, cs.SectionName AS ContractSectionName, cs.ParagraphName AS ContractParagraphName
+        SELECT r.*, cs.SectionName AS ContractSectionName, cs.ParagraphName AS ContractParagraphName,
+               lt.LetterNumber AS LinkedLetterNumber, prevRfi.RFINumber AS PreviousRFINumber
         FROM dbo.RFIs r
         LEFT JOIN dbo.ContractSections cs ON r.ContractSectionId = cs.Id
+        LEFT JOIN dbo.Letters lt ON r.LinkedLetterId = lt.Id
+        LEFT JOIN dbo.RFIs prevRfi ON r.PreviousRFIId = prevRfi.Id
         WHERE r.Id = @newId
       `);
     res.status(201).json({ ...fullResult.recordset[0], CoReviewers: [], Attachments: [] });
@@ -190,7 +276,7 @@ router.put('/:id', async (req, res) => {
   try {
     const { Title, Status, BallInCourt, RequestedDate, DueDate, CostImpact, ScheduleImpact, 
             Priority, ContractSectionId, Question, SuggestedAnswer, OfficialResponse,
-            AnsweredBy, DateAnswered, PreviousRFIReference } = req.body;
+            AnsweredBy, DateAnswered, PreviousRFIId, LinkedLetterId } = req.body;
     const username = getUsername(req);
 
     const pool = await getPool();
@@ -211,7 +297,8 @@ router.put('/:id', async (req, res) => {
       .input('ModifiedBy', sql.NVarChar(100), username)
       .input('AnsweredBy', sql.NVarChar(200), AnsweredBy || null)
       .input('DateAnswered', sql.DateTime, DateAnswered || null)
-      .input('PreviousRFIReference', sql.NVarChar(100), PreviousRFIReference || null)
+      .input('PreviousRFIId', sql.Int, PreviousRFIId || null)
+      .input('LinkedLetterId', sql.Int, LinkedLetterId || null)
       .query(`
         UPDATE dbo.RFIs
         SET Title = @Title, Status = @Status, BallInCourt = @BallInCourt, 
@@ -221,7 +308,7 @@ router.put('/:id', async (req, res) => {
             SuggestedAnswer = @SuggestedAnswer, OfficialResponse = @OfficialResponse,
             ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE(),
             AnsweredBy = @AnsweredBy, DateAnswered = @DateAnswered,
-            PreviousRFIReference = @PreviousRFIReference
+            PreviousRFIId = @PreviousRFIId, LinkedLetterId = @LinkedLetterId
         OUTPUT INSERTED.*
         WHERE Id = @id
       `);
@@ -234,9 +321,12 @@ router.put('/:id', async (req, res) => {
     const fullResult = await pool.request()
       .input('updatedId', sql.Int, updated.Id)
       .query(`
-        SELECT r.*, cs.SectionName AS ContractSectionName, cs.ParagraphName AS ContractParagraphName
+        SELECT r.*, cs.SectionName AS ContractSectionName, cs.ParagraphName AS ContractParagraphName,
+               lt.LetterNumber AS LinkedLetterNumber, prevRfi.RFINumber AS PreviousRFINumber
         FROM dbo.RFIs r
         LEFT JOIN dbo.ContractSections cs ON r.ContractSectionId = cs.Id
+        LEFT JOIN dbo.Letters lt ON r.LinkedLetterId = lt.Id
+        LEFT JOIN dbo.RFIs prevRfi ON r.PreviousRFIId = prevRfi.Id
         WHERE r.Id = @updatedId
       `);
     res.json(fullResult.recordset[0]);

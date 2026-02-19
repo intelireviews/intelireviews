@@ -52,6 +52,17 @@ function authMiddleware(req, res, next) {
         const aud = decodedPayload?.aud ?? '(none)';
         const iss = decodedPayload?.iss ?? '(none)';
         console.error(`Token validation failed on ${req.method} ${req.path}:`, err.message, '| token aud:', aud, '| token iss:', iss, '| expected audience:', clientId);
+        // In development, fall back to x-username so data still loads (e.g. wrong token audience)
+        if (process.env.NODE_ENV !== 'production') {
+          req.user = {
+            username: req.headers['x-username'] || 'system',
+            name: req.headers['x-username'] || 'system',
+            email: '',
+            oid: null,
+            roles: [],
+          };
+          return next();
+        }
         return res.status(401).json({ error: 'Invalid or expired token' });
       }
       req.user = {

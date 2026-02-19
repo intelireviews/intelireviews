@@ -60,7 +60,8 @@ function SubmittalStatuses({ projectId }) {
 
   const fetchProjects = useCallback(async () => {
     try {
-      const response = await fetch(`${API_BASE_URL}/api/projects`);
+      const headers = await getAuthHeaders();
+      const response = await fetch(`${API_BASE_URL}/api/projects`, { headers });
       if (response.ok) {
         const data = await response.json();
         setProjects(data);
@@ -103,7 +104,8 @@ function SubmittalStatuses({ projectId }) {
 
   const fetchStatusValues = useCallback(async () => {
     try {
-      const response = await fetch(STATUSES_URL);
+      const headers = await getAuthHeaders();
+      const response = await fetch(STATUSES_URL, { headers });
       if (response.ok) {
         const data = await response.json();
         statusesRef.current = data.map(s => s.Name);

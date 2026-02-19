@@ -125,7 +125,8 @@ async function ensureTableExists() {
         { name: 'ReturnStatusBy', type: 'NVARCHAR(100)' },
         { name: 'OriginalSubmittalItemId', type: 'INT NULL' },
         { name: 'IsActive', type: 'BIT DEFAULT 1' },
-        { name: 'SubmittalStatusId', type: 'INT NULL' }
+        { name: 'SubmittalStatusId', type: 'INT NULL' },
+        { name: 'FunctionId', type: 'INT NULL' }
       ];
       for (const col of newCols) {
         const colCheck = await pool.request().query(`
@@ -135,6 +136,27 @@ async function ensureTableExists() {
         if (colCheck.recordset[0].cnt === 0) {
           await pool.request().query(`ALTER TABLE dbo.SubmittalItems ADD ${col.name} ${col.type}`);
         }
+      }
+
+      // Backfill FunctionId for project 1 submittals with "Design Engineering"
+      if (typeof globalThis.__functionIdBackfillDone === 'undefined') {
+        try {
+          const fnTableCheck = await pool.request().query(`SELECT OBJECT_ID('dbo.Functions') AS tid`);
+          if (fnTableCheck.recordset[0].tid != null) {
+            const backfilled = await pool.request().query(`
+              UPDATE si SET si.FunctionId = f.Id
+              FROM dbo.SubmittalItems si
+              JOIN dbo.Functions f ON f.ProjectId = si.ProjectId AND f.FunctionName = 'Design Engineering'
+              WHERE si.FunctionId IS NULL AND si.ProjectId = 1
+            `);
+            if (backfilled.rowsAffected[0] > 0) {
+              console.log(`Submittals: backfilled FunctionId for ${backfilled.rowsAffected[0]} project-1 rows`);
+            }
+          }
+        } catch (bfErr) {
+          console.error('Submittals: FunctionId backfill error:', bfErr.message);
+        }
+        globalThis.__functionIdBackfillDone = true;
       }
 
       // Migrate: if old SubmittalStatus text column exists, populate SubmittalStatusId from it
@@ -207,7 +229,8 @@ router.get('/', async (req, res) => {
              si.ReturnStatusDate, si.ReturnStatusComments, si.ReturnStatusDocLink, si.ReturnStatusBy,
              si.OriginalSubmittalItemId, si.IsActive, si.SubmittalStatusId,
              si.HasVariance, si.VarianceRemarks, si.ReviewIntent, si.PdfUrl, si.TransmittalNumber,
-             si.ReturnStatusId,
+             si.ReturnStatusId, si.FunctionId,
+             fn.FunctionName,
              ss.StatusName AS SubmittalStatus,
              ss.Color AS SubmittalStatusColor,
              rs.Color AS ReturnStatusColor,
@@ -219,6 +242,7 @@ router.get('/', async (req, res) => {
       FROM dbo.SubmittalItems si
       LEFT JOIN dbo.SubmittalStatus ss ON si.SubmittalStatusId = ss.Id
       LEFT JOIN dbo.SubmittalReturnStatus rs ON si.ReturnStatusId = rs.Id
+      LEFT JOIN dbo.Functions fn ON si.FunctionId = fn.Id
       LEFT JOIN dbo.Projects p ON si.ProjectId = p.Id
     `;
     const request = pool.request();
@@ -262,7 +286,8 @@ router.get('/:id', async (req, res) => {
                si.ReturnStatusDate, si.ReturnStatusComments, si.ReturnStatusDocLink, si.ReturnStatusBy,
                si.OriginalSubmittalItemId, si.IsActive, si.SubmittalStatusId,
                si.HasVariance, si.VarianceRemarks, si.ReviewIntent, si.PdfUrl, si.TransmittalNumber,
-               si.ReturnStatusId,
+               si.ReturnStatusId, si.FunctionId,
+               fn.FunctionName,
                ss.StatusName AS SubmittalStatus, 
                ss.Color AS SubmittalStatusColor,
                rs.Color AS ReturnStatusColor,
@@ -274,6 +299,7 @@ router.get('/:id', async (req, res) => {
         FROM dbo.SubmittalItems si
         LEFT JOIN dbo.SubmittalStatus ss ON si.SubmittalStatusId = ss.Id
         LEFT JOIN dbo.SubmittalReturnStatus rs ON si.ReturnStatusId = rs.Id
+        LEFT JOIN dbo.Functions fn ON si.FunctionId = fn.Id
         LEFT JOIN dbo.Projects p ON si.ProjectId = p.Id
         WHERE si.Id = @id
       `);
@@ -309,12 +335,14 @@ router.get('/:id/revisions', async (req, res) => {
                si.ReturnStatusDate, si.ReturnStatusComments, si.ReturnStatusDocLink, si.ReturnStatusBy,
                si.OriginalSubmittalItemId, si.IsActive, si.SubmittalStatusId,
                si.HasVariance, si.VarianceRemarks, si.ReviewIntent, si.PdfUrl, si.TransmittalNumber,
-               si.ReturnStatusId,
+               si.ReturnStatusId, si.FunctionId,
+               fn.FunctionName,
                ss.StatusName AS SubmittalStatus, ss.Color AS SubmittalStatusColor,
                rs.Color AS ReturnStatusColor
         FROM dbo.SubmittalItems si
         LEFT JOIN dbo.SubmittalStatus ss ON si.SubmittalStatusId = ss.Id
         LEFT JOIN dbo.SubmittalReturnStatus rs ON si.ReturnStatusId = rs.Id
+        LEFT JOIN dbo.Functions fn ON si.FunctionId = fn.Id
         WHERE si.Id = @originalId OR si.OriginalSubmittalItemId = @originalId
         ORDER BY si.SubmittalRevision
       `);
@@ -359,7 +387,8 @@ async function getFullSubmittalById(pool, id) {
              si.ReturnStatusDate, si.ReturnStatusComments, si.ReturnStatusDocLink, si.ReturnStatusBy,
              si.OriginalSubmittalItemId, si.IsActive, si.SubmittalStatusId,
              si.HasVariance, si.VarianceRemarks, si.ReviewIntent, si.PdfUrl, si.TransmittalNumber,
-             si.ReturnStatusId,
+             si.ReturnStatusId, si.FunctionId,
+             fn.FunctionName,
              ss.StatusName AS SubmittalStatus, 
              ss.Color AS SubmittalStatusColor,
              rs.Color AS ReturnStatusColor,
@@ -371,6 +400,7 @@ async function getFullSubmittalById(pool, id) {
       FROM dbo.SubmittalItems si
       LEFT JOIN dbo.SubmittalStatus ss ON si.SubmittalStatusId = ss.Id
       LEFT JOIN dbo.SubmittalReturnStatus rs ON si.ReturnStatusId = rs.Id
+      LEFT JOIN dbo.Functions fn ON si.FunctionId = fn.Id
       LEFT JOIN dbo.Projects p ON si.ProjectId = p.Id
       WHERE si.Id = @id
     `);
@@ -504,7 +534,8 @@ router.post('/', async (req, res) => {
       ProjectId, SubmittalType, ItemNumber, SubmittalRevision,
       SubmittalStatusId, Description, ContractSection, ParagraphName, ParagraphDescription,
       Priority, BaselineRequiredDate, ActualRequiredDate, SubmittedDate, ReviewDueDate,
-      Predecessor, Lag, Remarks, ReviewIntent, HasVariance, VarianceRemarks, TransmittalNumber
+      Predecessor, Lag, Remarks, ReviewIntent, HasVariance, VarianceRemarks, TransmittalNumber,
+      FunctionId
     } = req.body;
     const username = getUsername(req);
 
@@ -566,19 +597,20 @@ router.post('/', async (req, res) => {
       .input('VarianceRemarks', sql.NVarChar(sql.MAX), VarianceRemarks || '')
       .input('TransmittalNumber', sql.NVarChar(100), TransmittalNumber || '')
       .input('ReturnStatusId', sql.Int, pendingReturnStatusId)
+      .input('FunctionId', sql.Int, FunctionId || null)
       .input('CreatedBy', sql.NVarChar(100), username)
       .query(`
         INSERT INTO dbo.SubmittalItems 
         (ProjectId, SubmittalNumber, SubmittalType, ItemNumber, SubmittalRevision, SubmittalStatusId,
          Description, ContractSection, ParagraphName, ParagraphDescription, Priority,
          BaselineRequiredDate, ActualRequiredDate, SubmittedDate, ReviewDueDate,
-         Predecessor, Lag, Remarks, ReviewIntent, HasVariance, VarianceRemarks, TransmittalNumber, ReturnStatusId, IsActive, CreatedBy, ModifiedBy)
+         Predecessor, Lag, Remarks, ReviewIntent, HasVariance, VarianceRemarks, TransmittalNumber, ReturnStatusId, FunctionId, IsActive, CreatedBy, ModifiedBy)
         OUTPUT INSERTED.*
         VALUES 
         (@ProjectId, @SubmittalNumber, @SubmittalType, @ItemNumber, @SubmittalRevision, @SubmittalStatusId,
          @Description, @ContractSection, @ParagraphName, @ParagraphDescription, @Priority,
          @BaselineRequiredDate, @ActualRequiredDate, @SubmittedDate, @ReviewDueDate,
-         @Predecessor, @Lag, @Remarks, @ReviewIntent, @HasVariance, @VarianceRemarks, @TransmittalNumber, @ReturnStatusId, 1, @CreatedBy, @CreatedBy)
+         @Predecessor, @Lag, @Remarks, @ReviewIntent, @HasVariance, @VarianceRemarks, @TransmittalNumber, @ReturnStatusId, @FunctionId, 1, @CreatedBy, @CreatedBy)
       `);
 
     res.status(201).json(result.recordset[0]);
@@ -604,7 +636,7 @@ router.put('/:id', async (req, res) => {
       SubmittalStatusId, Description, ContractSection, ParagraphName, ParagraphDescription,
       Priority, BaselineRequiredDate, ActualRequiredDate, SubmittedDate, ReviewDueDate,
       Predecessor, Lag, Remarks, HasVariance, VarianceRemarks, ReviewIntent, TransmittalNumber,
-      ReturnStatusId, ReturnStatusDate, ReturnStatusBy, ReturnStatusComments
+      ReturnStatusId, ReturnStatusDate, ReturnStatusBy, ReturnStatusComments, FunctionId
     } = req.body;
     const username = getUsername(req);
 
@@ -618,7 +650,7 @@ router.put('/:id', async (req, res) => {
                si.SubmittalStatusId, si.Description, si.ContractSection, si.ParagraphName, si.ParagraphDescription,
                si.Priority, si.BaselineRequiredDate, si.ActualRequiredDate, si.SubmittedDate, si.ReviewDueDate,
                si.Predecessor, si.Lag, si.Remarks, si.HasVariance, si.VarianceRemarks, si.ReviewIntent, si.TransmittalNumber,
-               si.ReturnStatusId, si.ReturnStatusDate, si.ReturnStatusBy, si.ReturnStatusComments,
+               si.ReturnStatusId, si.ReturnStatusDate, si.ReturnStatusBy, si.ReturnStatusComments, si.FunctionId,
                ss.StatusName AS SubmittalStatus
         FROM dbo.SubmittalItems si
         LEFT JOIN dbo.SubmittalStatus ss ON si.SubmittalStatusId = ss.Id
@@ -648,6 +680,7 @@ router.put('/:id', async (req, res) => {
       Lag = current.Lag;
       ReviewIntent = current.ReviewIntent;
       TransmittalNumber = current.TransmittalNumber;
+      FunctionId = current.FunctionId;
     } else {
       if (!ReviewIntent) return res.status(400).json({ error: 'Review Intent is required' });
     }
@@ -690,6 +723,7 @@ router.put('/:id', async (req, res) => {
       .input('ReturnStatusDate', sql.DateTime, returnStatusDate || null)
       .input('ReturnStatusBy', sql.NVarChar(100), returnStatusBy || '')
       .input('ReturnStatusComments', sql.NVarChar(sql.MAX), returnStatusComments || '')
+      .input('FunctionId', sql.Int, FunctionId || null)
       .input('ModifiedBy', sql.NVarChar(100), username)
       .query(`
         UPDATE dbo.SubmittalItems
@@ -704,6 +738,7 @@ router.put('/:id', async (req, res) => {
             ReviewIntent = @ReviewIntent, TransmittalNumber = @TransmittalNumber,
             ReturnStatusId = @ReturnStatusId, ReturnStatusDate = @ReturnStatusDate,
             ReturnStatusBy = @ReturnStatusBy, ReturnStatusComments = @ReturnStatusComments,
+            FunctionId = @FunctionId,
             ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE()
         WHERE Id = @id
       `);
@@ -1135,6 +1170,7 @@ router.post('/:id/revise', async (req, res) => {
         .input('HasVariance', sql.Bit, newHasVariance)
         .input('VarianceRemarks', sql.NVarChar(sql.MAX), newVarianceRemarks)
         .input('ReviewIntent', sql.NVarChar(100), newReviewIntent)
+        .input('FunctionId', sql.Int, si.FunctionId || null)
         .input('OriginalSubmittalItemId', sql.Int, origSubmittalId)
         .input('CreatedBy', sql.NVarChar(100), username)
         .input('RevisedBy', sql.NVarChar(100), username)
@@ -1142,13 +1178,13 @@ router.post('/:id/revise', async (req, res) => {
           INSERT INTO dbo.SubmittalItems (ProjectId, SubmittalNumber, SubmittalType, ItemNumber,
             SubmittalRevision, SubmittalStatusId, ReturnStatusId, Description, ContractSection, ParagraphName, ParagraphDescription,
             Priority, BaselineRequiredDate, ActualRequiredDate, Predecessor, Lag, Remarks,
-            HasVariance, VarianceRemarks, ReviewIntent,
+            HasVariance, VarianceRemarks, ReviewIntent, FunctionId,
             OriginalSubmittalItemId, IsActive, DateRevised, RevisedBy, CreatedBy, ModifiedBy)
           OUTPUT INSERTED.*
           VALUES (@ProjectId, @SubmittalNumber, @SubmittalType, @ItemNumber,
             @SubmittalRevision, @SubmittalStatusId, @ReturnStatusId, @Description, @ContractSection, @ParagraphName, @ParagraphDescription,
             @Priority, @BaselineRequiredDate, @ActualRequiredDate, @Predecessor, @Lag, @Remarks,
-            @HasVariance, @VarianceRemarks, @ReviewIntent,
+            @HasVariance, @VarianceRemarks, @ReviewIntent, @FunctionId,
             @OriginalSubmittalItemId, 1, GETDATE(), @RevisedBy, @CreatedBy, @CreatedBy)
         `);
       const newSubmittalId = newSi.recordset[0].Id;

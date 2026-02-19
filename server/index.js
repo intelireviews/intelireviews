@@ -22,6 +22,7 @@ const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const authMiddleware = require('./middleware/auth');
 const groupsRouter = require('./routes/groups');
+const functionsRouter = require('./routes/functions');
 const documentTypesRouter = require('./routes/documentTypes');
 const productTypesRouter = require('./routes/productTypes');
 const wbsItemsRouter = require('./routes/wbsItems');
@@ -43,6 +44,8 @@ const companiesRouter = require('./routes/companies');
 const usersRouter = require('./routes/users');
 const taskTypesRouter = require('./routes/taskTypes');
 const tasksRouter = require('./routes/tasks');
+const lettersRouter = require('./routes/letters');
+const letterStatusesRouter = require('./routes/letterStatuses');
 const webhooksRouter = require('./routes/webhooks');
 // Optional: guest users route (depends on server/graph.js); skip if not in repo so deploy can start
 let guestUsersRouter;
@@ -233,6 +236,7 @@ app.get('/api/auth/subscription-status', async (req, res) => {
 
 // Routes
 app.use('/api/groups', groupsRouter);
+app.use('/api/functions', functionsRouter);
 app.use('/api/document-types', documentTypesRouter);
 app.use('/api/product-types', productTypesRouter);
 app.use('/api/wbs-items', wbsItemsRouter);
@@ -255,6 +259,8 @@ app.use('/api/users', usersRouter);
 if (guestUsersRouter) app.use('/api/guest-users', guestUsersRouter);
 app.use('/api/task-types', taskTypesRouter);
 app.use('/api/tasks', tasksRouter);
+app.use('/api/letters', lettersRouter);
+app.use('/api/letter-statuses', letterStatusesRouter);
 
 // Serve React static files in production
 if (process.env.NODE_ENV === 'production') {
