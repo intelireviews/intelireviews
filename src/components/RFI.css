@@ -363,19 +363,20 @@
   gap: 12px;
   flex: 1;
 }
+/* ECR Approve/Reject use same neutral style as Cancel/Save (icon + text, no colored fill) */
 .rfi-modal-footer .ecr-btn-approve.save-btn {
-  background-color: #388e3c;
-  color: #fff;
+  background-color: transparent;
+  color: rgba(0, 0, 0, 0.87);
 }
 .rfi-modal-footer .ecr-btn-approve.save-btn:hover:not(:disabled) {
-  background-color: #2e7d32;
+  background-color: rgba(0, 0, 0, 0.04);
 }
 .rfi-modal-footer .ecr-btn-reject {
   padding: 8px 12px;
-  border: 1px solid #c62828;
-  color: #c62828;
+  border: none;
   border-radius: 4px;
-  background: transparent;
+  background-color: transparent;
+  color: rgba(0, 0, 0, 0.87);
   cursor: pointer;
   font-size: 14px;
   display: inline-flex;
@@ -385,7 +386,7 @@
   font-family: "Segoe UI", "Helvetica Neue", "Helvetica", "Arial", sans-serif;
 }
 .rfi-modal-footer .ecr-btn-reject:hover:not(:disabled) {
-  background-color: rgba(198, 40, 40, 0.08);
+  background-color: rgba(0, 0, 0, 0.04);
 }
 .rfi-modal-footer .ecr-btn-reject:disabled {
   opacity: 0.5;

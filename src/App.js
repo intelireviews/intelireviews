@@ -34,6 +34,7 @@ import Letters from './components/Letters';
 import EngineeringChangeRequest from './components/EngineeringChangeRequest';
 import LetterStatusMgmt from './components/LetterStatusMgmt';
 import LetterKPIs from './components/LetterKPIs';
+import DocumentRevisionKPIs from './components/DocumentRevisionKPIs';
 import SubscriptionGate from './components/SubscriptionGate';
 import { MsalProvider, AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
 import LoginButton from './components/LoginButton';
@@ -506,6 +507,13 @@ function App({ instance }) {
                             <TrendingUp size={14} className="nav-icon-svg" />
                             <span className="nav-label">Letter KPIs</span>
                           </button>
+                          <button 
+                            className={`nav-item ${activeTab === 'documentrevisionkpis' ? 'active' : ''}`}
+                            onClick={() => setActiveTab('documentrevisionkpis')}
+                          >
+                            <TrendingUp size={14} className="nav-icon-svg" />
+                            <span className="nav-label">Document Revision KPIs</span>
+                          </button>
                         </div>
                       )}
                     </div>
@@ -704,6 +712,7 @@ function App({ instance }) {
                   {activeTab === 'rfikpis' && 'RFI KPIs'}
                   {activeTab === 'submittalkpis' && 'Submittal KPIs'}
                   {activeTab === 'letterkpis' && 'Letter KPIs'}
+                  {activeTab === 'documentrevisionkpis' && 'Document Revision KPIs'}
                   {activeTab === 'submittalstatuses' && 'Submittal Return Status'}
                   {activeTab === 'tasks' && 'Project Tasks'}
                   {activeTab === 'ecr' && 'Engineering Change Requests'}
@@ -739,6 +748,7 @@ function App({ instance }) {
             {activeTab === 'rfikpis' && <RFIKPIs projectId={selectedProject} />}
             {activeTab === 'submittalkpis' && <SubmittalKPIs projectId={selectedProject} />}
             {activeTab === 'letterkpis' && <LetterKPIs projectId={selectedProject} />}
+            {activeTab === 'documentrevisionkpis' && <DocumentRevisionKPIs projectId={selectedProject} />}
             {activeTab === 'submittalstatuses' && <SubmittalStatuses key={selectedProject} projectId={selectedProject} />}
             {activeTab === 'tasks' && <Tasks projectId={selectedProject} />}
             {activeTab === 'ecr' && <EngineeringChangeRequest projectId={selectedProject} filterDocId={ecrFilterDocId} autoEditEcrId={ecrAutoEditId} onClearFilter={handleClearEcrFilter} onAutoEditConsumed={handleEcrAutoEditConsumed} />}

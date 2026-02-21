@@ -377,7 +377,7 @@ router.get('/', async (req, res) => {
   try {
     const pool = await getPool();
     const { projectId } = req.query;
-    
+
     let query = `
       SELECT d.Id, d.ProjectId, d.DocNumber, d.DocTitle, d.RevInternal,
              d.DocTypeId, dt.TypeDescription AS DocTypeDescription,
@@ -753,6 +753,9 @@ router.patch('/:id/revision-metadata', async (req, res) => {
       return res.status(400).json({ error: `Cannot update revision metadata for a ${status} document. Only In Revision or In Progress documents can be edited.` });
     }
 
+    if (!meta.RevisionCause || !String(meta.RevisionCause).trim()) {
+      return res.status(400).json({ error: 'Revision Cause is mandatory. Please select Internal, Customer, or Vendor.' });
+    }
     if (!meta.ItemsUnderConstruction || !meta.ItemsManufactured || !meta.ItemsDelivered) {
       return res.status(400).json({ error: 'Impact analysis is mandatory: Items Under Construction, Items Manufactured, and Items Delivered are all required.' });
     }
@@ -797,7 +800,7 @@ router.post('/:id/revise', async (req, res) => {
     const pool = await getPool();
     const meta = req.body || {};
 
-    // Validate mandatory impact analysis fields
+    // Validate mandatory impact analysis fields (Revision Cause is required only when saving metadata, not when creating)
     if (!meta.ItemsUnderConstruction || !meta.ItemsManufactured || !meta.ItemsDelivered) {
       return res.status(400).json({ error: 'Impact analysis is mandatory: Items Under Construction, Items Manufactured, and Items Delivered are all required.' });
     }
@@ -822,6 +825,12 @@ router.post('/:id/revise', async (req, res) => {
     // 3. Get status IDs
     const obsoleteStatusId = await getStatusId(pool, 'Obsolete');
     const inRevisionStatusId = await getStatusId(pool, 'In Revision');
+    if (obsoleteStatusId == null) {
+      return res.status(400).json({ error: 'Document status "Obsolete" is missing. Please add it to DocumentStatus table.' });
+    }
+    if (inRevisionStatusId == null) {
+      return res.status(400).json({ error: 'Document status "In Revision" is missing. Please add it to DocumentStatus table.' });
+    }
     const originalId = doc.OriginalDocumentId || doc.Id;
     const nextRev = getNextRevision(doc.RevInternal);
 
@@ -1021,7 +1030,11 @@ router.post('/:id/revise', async (req, res) => {
     res.json({ newDocument: newDocRecord, oldDocumentId: doc.Id, submittalAction });
   } catch (err) {
     console.error('POST /api/documents/:id/revise error:', err);
-    res.status(500).json({ error: 'Failed to revise document' });
+    let message = (err && err.message) ? err.message : 'Failed to revise document';
+    if (message.includes('UNIQUE') || message.includes('duplicate') || message.includes('UQ_Documents')) {
+      message = 'A revision with this document number and revision already exists. The document may have been revised elsewhere.';
+    }
+    res.status(500).json({ error: message });
   }
 });
 

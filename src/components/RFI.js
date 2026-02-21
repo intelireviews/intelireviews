@@ -1738,7 +1738,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
                         <input type="text" value={selectedRFI?.RFINumber ? formatRFINumber(selectedRFI.RFINumber) : 'Auto'} disabled />
                       </div>
                       <div className="rfi-field" style={{ flex: '0 0 42%' }}>
-                        <label>Contract Section <span style={{ color: '#d32f2f' }}>*</span></label>
+                        <label>Contract Section <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></label>
                         <select 
                           value={editedRFI.ContractSectionName || ''}
                           onChange={(e) => {
@@ -1758,7 +1758,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
                         </select>
                       </div>
                       <div className="rfi-field" style={{ flex: '0 0 42%' }}>
-                        <label>Paragraph <span style={{ color: '#d32f2f' }}>*</span></label>
+                        <label>Paragraph <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></label>
                         <select
                           value={editedRFI.ContractSectionId || ''}
                           onChange={(e) => {
@@ -1786,7 +1786,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
                     {/* Row: Requested By | Requested Date | Due Date */}
                     <div className="rfi-field-row">
                       <div className="rfi-field">
-                        <label>Requested By <span style={{ color: '#d32f2f' }}>*</span></label>
+                        <label>Requested By <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></label>
                         <select
                           value={editedRFI.BallInCourt || ''}
                           onChange={(e) => handleInputChange('BallInCourt', e.target.value)}
@@ -1799,7 +1799,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
                         </select>
                       </div>
                       <div className="rfi-field">
-                        <label>Requested Date <span style={{ color: '#d32f2f' }}>*</span></label>
+                        <label>Requested Date <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></label>
                         <input 
                           type="date"
                           value={editedRFI.RequestedDate ? editedRFI.RequestedDate.split('T')[0] : (editedRFI.CreatedDate ? editedRFI.CreatedDate.split('T')[0] : '')}
@@ -1807,7 +1807,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
                         />
                       </div>
                       <div className="rfi-field">
-                        <label>Due Date <span style={{ color: '#d32f2f' }}>*</span></label>
+                        <label>Due Date <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></label>
                         <input 
                           type="date"
                           value={editedRFI.DueDate ? editedRFI.DueDate.split('T')[0] : ''}
@@ -1893,7 +1893,7 @@ function RFI({ projectId = 1, initialRfiId = null, onRfiOpened = null }) {
 
                     {/* Subject */}
                     <div className="rfi-field">
-                      <label>Subject <span style={{ color: '#d32f2f' }}>*</span></label>
+                      <label>Subject <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></label>
                       <input 
                         type="text"
                         value={editedRFI.Title || ''}

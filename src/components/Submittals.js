@@ -2962,7 +2962,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                         />
                       </div>
                       <div className="submittal-field" style={{ flex: '0 0 22%' }}>
-                        <label>Submittal Type <span style={{ color: '#d32f2f' }}>*</span></label>
+                        <label>Submittal Type <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></label>
                         <select 
                           value={editedSubmittal.SubmittalType || ''}
                           onChange={(e) => handleModalInputChange('SubmittalType', e.target.value)}
@@ -3008,7 +3008,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                     {/* Row: Contract Section | Paragraph */}
                     <div className="submittal-field-row">
                       <div className="submittal-field" style={{ flex: '0 0 50%' }}>
-                        <label>Contract Section <span style={{ color: '#d32f2f' }}>*</span></label>
+                        <label>Contract Section <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></label>
                         <select 
                           value={editedSubmittal.ContractSection || ''}
                           onChange={(e) => {
@@ -3026,7 +3026,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                         </select>
                       </div>
                       <div className="submittal-field" style={{ flex: '0 0 50%' }}>
-                        <label>Paragraph <span style={{ color: '#d32f2f' }}>*</span></label>
+                        <label>Paragraph <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></label>
                         <select
                           value={editedSubmittal.ParagraphName || ''}
                           onChange={(e) => handleModalInputChange('ParagraphName', e.target.value)}
@@ -3048,7 +3048,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                     {/* Description and Review Intent */}
                     <div className="submittal-field-row">
                       <div className="submittal-field" style={{ flex: '0 0 70%' }}>
-                        <label>Description <span style={{ color: '#d32f2f' }}>*</span></label>
+                        <label>Description <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></label>
                         <input 
                           type="text"
                           value={editedSubmittal.Description || ''}
@@ -3110,7 +3110,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                     </div>
                     <div className="submittal-field-row">
                       <div className="submittal-field">
-                        <label>Transmittal Number {!autoTransmittalNumber && editedSubmittal?.SubmittalStatus !== 'Transmitted' && <span style={{ color: '#d32f2f' }}>*</span>}</label>
+                        <label>Transmittal Number {!autoTransmittalNumber && editedSubmittal?.SubmittalStatus !== 'Transmitted' && <span style={{ color: '#c62828', fontSize: '11px' }}> (required)</span>}</label>
                         <input 
                           type="text"
                           value={autoTransmittalNumber 
@@ -3159,7 +3159,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                     {/* Row: Function | Baseline Required Date | Replanned Required Date */}
                     <div className="submittal-field-row">
                       <div className="submittal-field" style={{ flex: '1 1 0' }}>
-                        <label>Function <span style={{ color: '#d32f2f' }}>*</span></label>
+                        <label>Function <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></label>
                         <select
                           value={editedSubmittal.FunctionId || ''}
                           onChange={(e) => handleModalInputChange('FunctionId', e.target.value ? parseInt(e.target.value) : null)}
@@ -3297,7 +3297,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                             <div className="submittal-field" style={{ flex: '0 0 50%' }}>
                               <label>
                                 Return Status Date
-                                {returnStatusChanged && <span style={{ color: '#d32f2f' }}> *</span>}
+                                {returnStatusChanged && <span style={{ color: '#c62828', fontSize: '11px' }}> (required)</span>}
                               </label>
                               <input 
                                 type="date"
@@ -3314,7 +3314,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                             <div className="submittal-field">
                               <label>
                                 Return Status By
-                                {returnStatusChanged && <span style={{ color: '#d32f2f' }}> *</span>}
+                                {returnStatusChanged && <span style={{ color: '#c62828', fontSize: '11px' }}> (required)</span>}
                               </label>
                               <input 
                                 type="text"
@@ -3983,7 +3983,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                 {/* Item Number */}
                 <div className="submittal-field" style={{ marginBottom: '12px' }}>
                   <label style={{ fontSize: '13px', fontWeight: 600, marginBottom: '4px', display: 'block' }}>
-                    Item Number <span style={{ color: '#c62828' }}>*</span>
+                    Item Number <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span>
                   </label>
                   <input
                     type="text"
@@ -4020,7 +4020,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
 
                 {/* Function */}
                 <div className="submittal-field" style={{ marginBottom: '12px' }}>
-                  <label style={{ fontSize: '13px', fontWeight: 600, marginBottom: '4px', display: 'block' }}>Function <span style={{ color: '#c62828' }}>*</span></label>
+                  <label style={{ fontSize: '13px', fontWeight: 600, marginBottom: '4px', display: 'block' }}>Function <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></label>
                   <select
                     value={copyFields.FunctionId || ''}
                     onChange={(e) => setCopyFields(prev => ({ ...prev, FunctionId: e.target.value ? parseInt(e.target.value) : null }))}
@@ -4036,7 +4036,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
                 {/* Description */}
                 <div className="submittal-field" style={{ marginBottom: '12px' }}>
                   <label style={{ fontSize: '13px', fontWeight: 600, marginBottom: '4px', display: 'block' }}>
-                    Description <span style={{ color: '#c62828' }}>*</span>
+                    Description <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span>
                   </label>
                   <textarea
                     value={copyFields.Description}

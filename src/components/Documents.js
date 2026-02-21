@@ -194,7 +194,6 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
   const [showSubmittalModal, setShowSubmittalModal] = useState(false);
   const [selectedDocuments, setSelectedDocuments] = useState([]);
   const [selectedSubmittalItem, setSelectedSubmittalItem] = useState(null);
-  const [documentData, setDocumentData] = useState([]);
   const [documentTypes, setDocumentTypes] = useState([]);
   const [groups, setGroups] = useState([]);
   const [notification, setNotification] = useState(null);
@@ -219,6 +218,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
   const [showEcrChooser, setShowEcrChooser] = useState(false);
   const [ecrChooserDoc, setEcrChooserDoc] = useState(null);
   const [gridSelectionSummary, setGridSelectionSummary] = useState({ count: 0, singleStatus: null, hasInProgress: false });
+  const [documentData, setDocumentData] = useState([]);
   const gridRef = useRef(null);
   const groupsRef = useRef([]);
   const documentTypesRef = useRef([]);
@@ -514,6 +514,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       showNotification('Document released and PDF uploaded!', 'success');
       setShowReleaseModal(false);
       setReleaseRecord(null);
+      closeRevisionModal();
       await fetchDocuments();
     } catch (error) {
       showNotification('Failed to upload: ' + error.message, 'error');
@@ -606,9 +607,10 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
     setShowRevisionModal(true);
   };
 
-  const validateRevisionForm = () => {
+  const validateRevisionForm = (requireRevisionCause = false) => {
     const missing = [];
     if (!revisionFormData.ProjectPhase) missing.push('Project Phase');
+    if (requireRevisionCause && !revisionFormData.RevisionCause) missing.push('Revision Cause');
     if (!revisionFormData.ItemsUnderConstruction) missing.push('Items Under Construction');
     if (!revisionFormData.ItemsManufactured) missing.push('Items Manufactured');
     if (!revisionFormData.ItemsDelivered) missing.push('Items Delivered');
@@ -635,7 +637,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
   // "Create Revision" -- POST /revise with metadata body (create mode only)
   const handleCreateRevision = async () => {
     if (!revisionRecord) return;
-    if (!validateRevisionForm()) return;
+    if (!validateRevisionForm(false)) return;
     const doc = revisionRecord;
     try {
       const headers = await getAuthHeaders();
@@ -664,7 +666,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
   // "Save" / "Save & Close" -- PATCH /revision-metadata (edit mode only)
   const handleRevisionSave = async (closeAfterSave = false) => {
     if (!revisionRecord) return;
-    if (!validateRevisionForm()) return;
+    if (!validateRevisionForm(true)) return;
     const doc = revisionRecord;
     try {
       const headers = await getAuthHeaders();
@@ -1592,11 +1594,11 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
         </div>
       )}
 
-      {/* Release Document Modal */}
+      {/* Release Document Modal - higher z-index so it appears above Edit Revision modal when opened from it */}
       {showReleaseModal && releaseRecord && (
         <div style={{
           position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 10000,
+          backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 10100,
           display: 'flex', justifyContent: 'center', alignItems: 'center'
         }} onClick={() => { setShowReleaseModal(false); setReleaseRecord(null); }}>
           <div style={{
@@ -1726,7 +1728,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
                   </button>
                 </div>
                 <div style={{ marginTop: '12px' }}>
-                  <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '4px' }}>Project Phase <span style={{ color: '#c00' }}>*</span></label>
+                  <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '4px' }}>Project Phase <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></label>
                   <select value={revisionFormData.ProjectPhase}
                     disabled={isRevisionFormLocked}
                     onChange={(e) => {
@@ -1756,11 +1758,11 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
               {/* Top row: Revision Cause, Document Type, Document Number, Hours */}
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 120px', gap: '12px', marginBottom: '16px' }}>
                 <div>
-                  <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '4px' }}>Revision Cause</label>
+                  <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '4px' }}>Revision Cause{revisionModalMode === 'edit' && <span style={{ color: '#c62828', fontSize: '11px' }}> (required)</span>}</label>
                   <select value={revisionFormData.RevisionCause}
                     disabled={isRevisionFormLocked}
                     onChange={(e) => setRevisionFormData(prev => ({ ...prev, RevisionCause: e.target.value }))}
-                    style={{ width: '100%', padding: '6px 8px', fontSize: '13px', border: '1px solid #ccc', borderRadius: '4px', ...(isRevisionFormLocked && { background: '#f5f5f5', cursor: 'not-allowed' }) }}>
+                    style={{ width: '100%', padding: '6px 8px', fontSize: '13px', border: `1px solid ${revisionModalMode === 'edit' && !revisionFormData.RevisionCause ? '#e57373' : '#ccc'}`, borderRadius: '4px', ...(isRevisionFormLocked && { background: '#f5f5f5', cursor: 'not-allowed' }) }}>
                     <option value="">-- Select --</option>
                     {REVISION_CAUSE_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
                   </select>
@@ -1808,7 +1810,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
                   <h4 style={{ margin: '0 0 10px 0', fontSize: '13px', fontWeight: 700, color: '#333' }}>Effect Analysis <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></h4>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                     <div>
-                      <label style={{ fontSize: '12px', color: '#555', display: 'block', marginBottom: '2px' }}>Items Under Construction *</label>
+                      <label style={{ fontSize: '12px', color: '#555', display: 'block', marginBottom: '2px' }}>Items Under Construction <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></label>
                       <select value={revisionFormData.ItemsUnderConstruction}
                         disabled={isRevisionFormLocked}
                         onChange={(e) => {
@@ -1827,7 +1829,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
                       </select>
                     </div>
                     <div>
-                      <label style={{ fontSize: '12px', color: '#555', display: 'block', marginBottom: '2px' }}>Items Manufactured *</label>
+                      <label style={{ fontSize: '12px', color: '#555', display: 'block', marginBottom: '2px' }}>Items Manufactured <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></label>
                       <select value={revisionFormData.ItemsManufactured}
                         disabled={isRevisionFormLocked}
                         onChange={(e) => {
@@ -1846,7 +1848,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
                       </select>
                     </div>
                     <div>
-                      <label style={{ fontSize: '12px', color: '#555', display: 'block', marginBottom: '2px' }}>Items Delivered *</label>
+                      <label style={{ fontSize: '12px', color: '#555', display: 'block', marginBottom: '2px' }}>Items Delivered <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></label>
                       <select value={revisionFormData.ItemsDelivered}
                         disabled={isRevisionFormLocked}
                         onChange={(e) => {
