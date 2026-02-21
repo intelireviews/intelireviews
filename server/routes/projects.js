@@ -18,13 +18,33 @@ function getUsername(req) {
   }
 })();
 
+// Add schedule display color columns to Projects if missing
+(async function ensureScheduleColorColumns() {
+  try {
+    const pool = await getPool();
+    const check = await pool.request().query(`
+      SELECT c.name FROM sys.columns c
+      INNER JOIN sys.tables t ON c.object_id = t.object_id
+      WHERE t.name = 'Projects' AND c.name = 'ScheduleReplannedColor'
+    `);
+    if (check.recordset.length === 0) {
+      await pool.request().query(`
+        ALTER TABLE dbo.Projects ADD ScheduleReplannedColor NVARCHAR(50) NULL, ScheduleBaselineColor NVARCHAR(50) NULL
+      `);
+      console.log('Projects: added ScheduleReplannedColor and ScheduleBaselineColor columns');
+    }
+  } catch (err) {
+    console.error('ensureScheduleColorColumns error:', err);
+  }
+})();
+
 // GET all projects (each includes its Outage array)
 router.get('/', async (req, res) => {
   try {
     const pool = await getPool();
 
     const projectsResult = await pool.request().query(
-      `SELECT p.Id, p.ProjectNumber, p.Plant, p.Engineer, p.Customer, p.State, p.Manager, p.ContractNumber, p.ResubmittalTime, p.ReviewTime, p.DocumentNumberPrefix, p.ProjectTypeId, p.CompanyId, pt.Name AS ProjectType, c.CompanyName AS Company, p.CreatedBy, p.ModifiedBy, p.CreatedDate, p.ModifiedDate 
+      `SELECT p.Id, p.ProjectNumber, p.Plant, p.Engineer, p.Customer, p.State, p.Manager, p.ContractNumber, p.ResubmittalTime, p.ReviewTime, p.DocumentNumberPrefix, p.ProjectTypeId, p.CompanyId, p.ScheduleReplannedColor, p.ScheduleBaselineColor, pt.Name AS ProjectType, c.CompanyName AS Company, p.CreatedBy, p.ModifiedBy, p.CreatedDate, p.ModifiedDate 
        FROM dbo.Projects p 
        LEFT JOIN dbo.ProjectTypes pt ON p.ProjectTypeId = pt.Id 
        LEFT JOIN dbo.Companies c ON p.CompanyId = c.Id 
@@ -61,7 +81,7 @@ router.get('/:id', async (req, res) => {
     const pool = await getPool();
     const projectResult = await pool.request()
       .input('id', sql.Int, req.params.id)
-      .query(`SELECT p.Id, p.ProjectNumber, p.Plant, p.Engineer, p.Customer, p.State, p.Manager, p.ContractNumber, p.ResubmittalTime, p.ReviewTime, p.DocumentNumberPrefix, p.ProjectTypeId, p.CompanyId, pt.Name AS ProjectType, c.CompanyName AS Company, p.CreatedBy, p.ModifiedBy, p.CreatedDate, p.ModifiedDate 
+      .query(`SELECT p.Id, p.ProjectNumber, p.Plant, p.Engineer, p.Customer, p.State, p.Manager, p.ContractNumber, p.ResubmittalTime, p.ReviewTime, p.DocumentNumberPrefix, p.ProjectTypeId, p.CompanyId, p.ScheduleReplannedColor, p.ScheduleBaselineColor, pt.Name AS ProjectType, c.CompanyName AS Company, p.CreatedBy, p.ModifiedBy, p.CreatedDate, p.ModifiedDate 
               FROM dbo.Projects p 
               LEFT JOIN dbo.ProjectTypes pt ON p.ProjectTypeId = pt.Id 
               LEFT JOIN dbo.Companies c ON p.CompanyId = c.Id 
@@ -90,7 +110,7 @@ router.get('/:id', async (req, res) => {
 // POST create new project
 router.post('/', async (req, res) => {
   try {
-    const { ProjectNumber, Plant, Engineer, Customer, State, Manager, ContractNumber, ResubmittalTime, ReviewTime, DocumentNumberPrefix, ProjectTypeId, CompanyId } = req.body;
+    const { ProjectNumber, Plant, Engineer, Customer, State, Manager, ContractNumber, ResubmittalTime, ReviewTime, DocumentNumberPrefix, ProjectTypeId, CompanyId, ScheduleReplannedColor, ScheduleBaselineColor } = req.body;
     const username = getUsername(req);
 
     if (!ProjectNumber) {
@@ -126,11 +146,13 @@ router.post('/', async (req, res) => {
       .input('DocumentNumberPrefix', sql.NVarChar(50), DocumentNumberPrefix || null)
       .input('ProjectTypeId', sql.Int, ProjectTypeId || null)
       .input('CompanyId', sql.Int, CompanyId)
+      .input('ScheduleReplannedColor', sql.NVarChar(50), ScheduleReplannedColor || null)
+      .input('ScheduleBaselineColor', sql.NVarChar(50), ScheduleBaselineColor || null)
       .input('CreatedBy', sql.NVarChar(100), username)
       .query(`
-        INSERT INTO dbo.Projects (ProjectNumber, Plant, Engineer, Customer, State, Manager, ContractNumber, ResubmittalTime, ReviewTime, DocumentNumberPrefix, ProjectTypeId, CompanyId, CreatedBy, ModifiedBy)
+        INSERT INTO dbo.Projects (ProjectNumber, Plant, Engineer, Customer, State, Manager, ContractNumber, ResubmittalTime, ReviewTime, DocumentNumberPrefix, ProjectTypeId, CompanyId, ScheduleReplannedColor, ScheduleBaselineColor, CreatedBy, ModifiedBy)
         OUTPUT INSERTED.*
-        VALUES (@ProjectNumber, @Plant, @Engineer, @Customer, @State, @Manager, @ContractNumber, @ResubmittalTime, @ReviewTime, @DocumentNumberPrefix, @ProjectTypeId, @CompanyId, @CreatedBy, @CreatedBy)
+        VALUES (@ProjectNumber, @Plant, @Engineer, @Customer, @State, @Manager, @ContractNumber, @ResubmittalTime, @ReviewTime, @DocumentNumberPrefix, @ProjectTypeId, @CompanyId, @ScheduleReplannedColor, @ScheduleBaselineColor, @CreatedBy, @CreatedBy)
       `);
 
     const newProject = { ...result.recordset[0], Outage: [] };
@@ -144,7 +166,7 @@ router.post('/', async (req, res) => {
 // PUT update project
 router.put('/:id', async (req, res) => {
   try {
-    const { ProjectNumber, Plant, Engineer, Customer, State, Manager, ContractNumber, ResubmittalTime, ReviewTime, DocumentNumberPrefix, ProjectTypeId, CompanyId } = req.body;
+    const { ProjectNumber, Plant, Engineer, Customer, State, Manager, ContractNumber, ResubmittalTime, ReviewTime, DocumentNumberPrefix, ProjectTypeId, CompanyId, ScheduleReplannedColor, ScheduleBaselineColor } = req.body;
     const username = getUsername(req);
 
     if (!ProjectNumber) {
@@ -182,6 +204,8 @@ router.put('/:id', async (req, res) => {
       .input('DocumentNumberPrefix', sql.NVarChar(50), DocumentNumberPrefix || null)
       .input('ProjectTypeId', sql.Int, ProjectTypeId || null)
       .input('CompanyId', sql.Int, CompanyId)
+      .input('ScheduleReplannedColor', sql.NVarChar(50), ScheduleReplannedColor || null)
+      .input('ScheduleBaselineColor', sql.NVarChar(50), ScheduleBaselineColor || null)
       .input('ModifiedBy', sql.NVarChar(100), username)
       .query(`
         UPDATE dbo.Projects
@@ -197,6 +221,8 @@ router.put('/:id', async (req, res) => {
             DocumentNumberPrefix = @DocumentNumberPrefix,
             ProjectTypeId = @ProjectTypeId,
             CompanyId = @CompanyId,
+            ScheduleReplannedColor = @ScheduleReplannedColor,
+            ScheduleBaselineColor = @ScheduleBaselineColor,
             ModifiedBy = @ModifiedBy,
             ModifiedDate = GETDATE()
         OUTPUT INSERTED.*

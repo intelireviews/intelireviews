@@ -52,21 +52,21 @@
   display: inline-block;
 }
 
-/* Project Selector in Sidebar - fixed above scrollable nav */
+/* Project Selector in Sidebar - fixed above scrollable nav, left-aligned */
 .sidebar .project-selector {
   width: 100%;
   margin-bottom: 0;
   padding: 10px 15px 6px 15px;
   display: flex;
-  justify-content: center;
+  justify-content: flex-start;
   align-items: center;
   flex-shrink: 0;
 }
 
 .sidebar .project-selector-btn {
-  width: auto;
-  max-width: 200px;
-  min-width: 150px;
+  width: 100%;
+  max-width: none;
+  min-width: 0;
   padding: 6px 15px;
   background: #f8f9fa;
   border: none;
@@ -626,6 +626,12 @@
   background: white;
   border-radius: 4px;
   box-shadow: 0 1px 3px rgba(0,0,0,0.1);
+}
+
+/* Hide cell focus highlight (blue) so only row selection is visible when using Ctrl/Shift multi-select */
+.e-grid td.e-rowcell.e-focus.e-focused {
+  background-color: transparent !important;
+  box-shadow: none !important;
 }
 
 /* Grid Lines Visibility */
@@ -1337,3 +1343,13 @@
 .subscription-modal label input, .subscription-modal label select { display: block; width: 100%; margin-top: 0.25rem; padding: 0.4rem; }
 .subscription-modal .modal-actions { margin-top: 1rem; display: flex; gap: 0.5rem; justify-content: flex-end; }
 .subscription-modal .modal-actions button { padding: 0.4rem 0.75rem; cursor: pointer; }
+
+/* Gantt: submittal task bars – duration not editable (no resize grippers) */
+.e-gantt-chart .e-preventEdit .e-right-resize-gripper,
+.e-gantt-chart .e-preventEdit .e-left-resize-gripper,
+.e-gantt-chart .e-preventEdit .e-progress-resize-gripper,
+.e-gantt-chart .e-preventEdit .e-left-connectorpoint-outer-div,
+.e-gantt-chart .e-preventEdit .e-right-connectorpoint-outer-div {
+  display: none;
+}
+

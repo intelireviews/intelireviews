@@ -248,6 +248,30 @@ function Tasks({ projectId }) {
     }
   };
 
+  // Schedule Relevance dropdown editor (Yes/No - controls visibility in schedule view)
+  const scheduleRelevanceEdit = {
+    create: () => document.createElement('input'),
+    read: (element) => {
+      if (element && element.ej2_instances && element.ej2_instances[0]) {
+        return element.ej2_instances[0].value;
+      }
+      return 'Yes';
+    },
+    destroy: (element) => {
+      if (element && element.ej2_instances && element.ej2_instances[0]) {
+        element.ej2_instances[0].destroy();
+      }
+    },
+    write: (args) => {
+      new DropDownList({
+        dataSource: ['Yes', 'No'],
+        value: args.rowData[args.column.field] || 'Yes',
+        placeholder: 'Select',
+        floatLabelType: 'Never'
+      }).appendTo(args.element);
+    }
+  };
+
   // Calculate status: On Time, Late, or Finished
   const calculateStatus = (task) => {
     const currentFinish = task.CurrentFinishDate ? new Date(task.CurrentFinishDate) : null;
@@ -295,6 +319,7 @@ function Tasks({ projectId }) {
               ReplannedHours: d.ReplannedHours,
               CurrentHours: d.CurrentHours,
               KPIRelevance: d.KPIRelevance || 'Yes',
+              ScheduleRelevance: d.ScheduleRelevance || 'Yes',
             }),
           });
           if (!response.ok) {
@@ -318,6 +343,7 @@ function Tasks({ projectId }) {
               ReplannedHours: d.ReplannedHours,
               CurrentHours: d.CurrentHours,
               KPIRelevance: d.KPIRelevance,
+              ScheduleRelevance: d.ScheduleRelevance,
             }),
           });
           if (!response.ok) {
@@ -421,6 +447,7 @@ function Tasks({ projectId }) {
               ReplannedHours: selected.ReplannedHours,
               CurrentHours: 0,
               KPIRelevance: selected.KPIRelevance,
+              ScheduleRelevance: selected.ScheduleRelevance || 'Yes',
             }),
           });
           if (!response.ok) {
@@ -650,6 +677,15 @@ function Tasks({ projectId }) {
                   </span>
                 );
               }}
+            />
+            <ColumnDirective
+              field='ScheduleRelevance'
+              headerText='Schedule Relevant'
+              width='130'
+              textAlign='Center'
+              editType='dropdownedit'
+              edit={scheduleRelevanceEdit}
+              template={(props) => props.ScheduleRelevance || 'Yes'}
             />
             <ColumnDirective
               field='HasSubmittalDateConflict'

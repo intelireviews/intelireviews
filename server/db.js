@@ -78,6 +78,45 @@ function buildPasswordConfig() {
   };
 }
 
+// Retry delays (ms) for Serverless cold start (DB resuming after auto-pause)
+const CONNECT_RETRY_DELAYS_MS = [5000, 15000, 30000];
+const MAX_CONNECT_ATTEMPTS = 1 + CONNECT_RETRY_DELAYS_MS.length;
+
+function isRetryableConnectionError(err) {
+  const msg = (err && err.message) ? String(err.message).toLowerCase() : '';
+  const code = err && err.code;
+  return (
+    msg.includes('timeout') ||
+    msg.includes('econnrefused') ||
+    msg.includes('connection') ||
+    msg.includes('unable to connect') ||
+    msg.includes('database is unavailable') ||
+    msg.includes('resuming') ||
+    code === 'ETIMEDOUT' ||
+    code === 'ECONNREFUSED' ||
+    code === 'ESOCKET'
+  );
+}
+
+async function connectWithRetry(config) {
+  let lastErr;
+  for (let attempt = 1; attempt <= MAX_CONNECT_ATTEMPTS; attempt++) {
+    try {
+      return await sql.connect(config);
+    } catch (err) {
+      lastErr = err;
+      if (attempt < MAX_CONNECT_ATTEMPTS && isRetryableConnectionError(err)) {
+        const delayMs = CONNECT_RETRY_DELAYS_MS[attempt - 1];
+        console.warn(`SQL connection attempt ${attempt}/${MAX_CONNECT_ATTEMPTS} failed (${err.message}), retrying in ${delayMs / 1000}s...`);
+        await new Promise((r) => setTimeout(r, delayMs));
+      } else {
+        throw err;
+      }
+    }
+  }
+  throw lastErr;
+}
+
 async function getPool() {
   if (pool) return pool;
 
@@ -94,7 +133,7 @@ async function getPool() {
       console.log(`Connecting to SQL Server: ${config.server} (username/password)`);
     }
 
-    pool = await sql.connect(config);
+    pool = await connectWithRetry(config);
     console.log('Connected to SQL Server successfully');
 
     // On pool error, clear it so the next getPool() call reconnects with a fresh token

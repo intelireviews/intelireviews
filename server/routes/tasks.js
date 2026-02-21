@@ -6,6 +6,17 @@ function getUsername(req) {
   return (req.user && req.user.username) || 'system';
 }
 
+// Replanned (current) dates must be weekdays (Sat -> Fri, Sun -> Mon)
+function toWeekdayDate(val) {
+  if (val == null) return null;
+  const d = val instanceof Date ? val : new Date(val);
+  if (isNaN(d.getTime())) return null;
+  const day = d.getDay();
+  if (day === 0) { const m = new Date(d); m.setDate(m.getDate() + 1); return m; }
+  if (day === 6) { const m = new Date(d); m.setDate(m.getDate() - 1); return m; }
+  return d;
+}
+
 // Auto-create table on first use
 async function ensureTable(pool) {
   const check = await pool.request().query(`
@@ -28,6 +39,7 @@ async function ensureTable(pool) {
         ReplannedHours DECIMAL(10,2) NULL,
         CurrentHours DECIMAL(10,2) NULL DEFAULT 0,
         KPIRelevance NVARCHAR(10) NOT NULL DEFAULT 'Yes',
+        ScheduleRelevance NVARCHAR(10) NOT NULL DEFAULT 'Yes',
         IsActive BIT NOT NULL DEFAULT 1,
         CreatedBy NVARCHAR(100) NULL,
         ModifiedBy NVARCHAR(100) NULL,
@@ -62,6 +74,26 @@ async function ensureTable(pool) {
     if (rpCheck.recordset.length === 0) {
       await pool.request().query(`
         ALTER TABLE dbo.ProjectTasks ADD ReplannedHours DECIMAL(10,2) NULL
+      `);
+    }
+    // Migration: add FunctionId column if missing (tasks assigned to functions, later to users)
+    const fnCheck = await pool.request().query(`
+      SELECT 1 AS found FROM sys.columns
+      WHERE object_id = OBJECT_ID('dbo.ProjectTasks') AND name = 'FunctionId'
+    `);
+    if (fnCheck.recordset.length === 0) {
+      await pool.request().query(`
+        ALTER TABLE dbo.ProjectTasks ADD FunctionId INT NULL
+      `);
+    }
+    // Migration: add ScheduleRelevance column if missing
+    const schedCheck = await pool.request().query(`
+      SELECT 1 AS found FROM sys.columns
+      WHERE object_id = OBJECT_ID('dbo.ProjectTasks') AND name = 'ScheduleRelevance'
+    `);
+    if (schedCheck.recordset.length === 0) {
+      await pool.request().query(`
+        ALTER TABLE dbo.ProjectTasks ADD ScheduleRelevance NVARCHAR(10) NOT NULL DEFAULT 'Yes'
       `);
     }
   }
@@ -105,12 +137,12 @@ router.get('/', async (req, res) => {
     const { projectId, documentLinkable } = req.query;
 
     let query = `
-      SELECT t.Id, t.ProjectId, t.WBSId, t.TaskTypeId, t.ProductTypeId, t.Description,
+      SELECT t.Id, t.ProjectId, t.WBSId, t.TaskTypeId, t.ProductTypeId, t.FunctionId, t.Description,
              t.BaselineStartDate, t.BaselineFinishDate,
              t.CurrentStartDate, t.CurrentFinishDate,
-             t.BaselineHours, t.ReplannedHours, t.CurrentHours, t.KPIRelevance, t.IsActive,
+             t.BaselineHours, t.ReplannedHours, t.CurrentHours, t.KPIRelevance, t.ScheduleRelevance, t.IsActive,
              t.CreatedBy, t.ModifiedBy, t.CreatedDate, t.ModifiedDate,
-             w.WBSNumber, tt.Name AS TaskType, pt.Name AS ProductType,
+             w.WBSNumber, tt.Name AS TaskType, pt.Name AS ProductType, fn.FunctionName,
              (SELECT COUNT(*) FROM dbo.Documents d WHERE d.TaskId = t.Id) AS LinkedDocCount,
              CASE WHEN EXISTS (
                SELECT 1
@@ -149,6 +181,7 @@ router.get('/', async (req, res) => {
       LEFT JOIN dbo.WBSItems w ON t.WBSId = w.WBSId
       LEFT JOIN dbo.TaskTypes tt ON t.TaskTypeId = tt.Id
       LEFT JOIN dbo.ProductTypes pt ON t.ProductTypeId = pt.Id
+      LEFT JOIN dbo.Functions fn ON t.FunctionId = fn.Id
     `;
 
     const request = pool.request();
@@ -160,6 +193,9 @@ router.get('/', async (req, res) => {
     if (documentLinkable === '1') {
       conditions.push('tt.DocumentLinkable = 1');
       conditions.push("tt.KPIRelevance = 'Yes'");
+    }
+    if (req.query.scheduleRelevant === '1') {
+      conditions.push("t.ScheduleRelevance = 'Yes'");
     }
     if (conditions.length > 0) {
       query += ' WHERE ' + conditions.join(' AND ');
@@ -182,11 +218,12 @@ router.get('/:id', async (req, res) => {
     const result = await pool.request()
       .input('id', sql.Int, req.params.id)
       .query(`
-        SELECT t.*, w.WBSNumber, tt.Name AS TaskType, pt.Name AS ProductType
+        SELECT t.*, w.WBSNumber, tt.Name AS TaskType, pt.Name AS ProductType, fn.FunctionName
         FROM dbo.ProjectTasks t
         LEFT JOIN dbo.WBSItems w ON t.WBSId = w.WBSId
         LEFT JOIN dbo.TaskTypes tt ON t.TaskTypeId = tt.Id
         LEFT JOIN dbo.ProductTypes pt ON t.ProductTypeId = pt.Id
+        LEFT JOIN dbo.Functions fn ON t.FunctionId = fn.Id
         WHERE t.Id = @id
       `);
     if (result.recordset.length === 0) {
@@ -203,9 +240,9 @@ router.get('/:id', async (req, res) => {
 router.post('/', async (req, res) => {
   try {
     const {
-      ProjectId, WBSId, TaskTypeId, ProductTypeId, Description,
+      ProjectId, WBSId, TaskTypeId, ProductTypeId, FunctionId, Description,
       BaselineStartDate, BaselineFinishDate, CurrentStartDate, CurrentFinishDate,
-      BaselineHours, ReplannedHours, CurrentHours, KPIRelevance
+      BaselineHours, ReplannedHours, CurrentHours, KPIRelevance, ScheduleRelevance
     } = req.body;
     const username = getUsername(req);
 
@@ -214,31 +251,36 @@ router.post('/', async (req, res) => {
     const pool = await getPool();
     await init(pool);
 
+    const normCurrentStart = toWeekdayDate(CurrentStartDate);
+    const normCurrentFinish = toWeekdayDate(CurrentFinishDate);
+
     const result = await pool.request()
       .input('ProjectId', sql.Int, ProjectId)
       .input('WBSId', sql.Int, WBSId || null)
       .input('TaskTypeId', sql.Int, TaskTypeId || null)
       .input('ProductTypeId', sql.Int, ProductTypeId || null)
+      .input('FunctionId', sql.Int, FunctionId || null)
       .input('Description', sql.NVarChar(sql.MAX), Description || '')
       .input('BaselineStartDate', sql.Date, BaselineStartDate || null)
       .input('BaselineFinishDate', sql.Date, BaselineFinishDate || null)
-      .input('CurrentStartDate', sql.Date, CurrentStartDate || null)
-      .input('CurrentFinishDate', sql.Date, CurrentFinishDate || null)
+      .input('CurrentStartDate', sql.Date, normCurrentStart != null ? normCurrentStart : (CurrentStartDate || null))
+      .input('CurrentFinishDate', sql.Date, normCurrentFinish != null ? normCurrentFinish : (CurrentFinishDate || null))
       .input('BaselineHours', sql.Decimal(10, 2), BaselineHours || 0)
       .input('ReplannedHours', sql.Decimal(10, 2), ReplannedHours != null ? ReplannedHours : null)
       .input('CurrentHours', sql.Decimal(10, 2), CurrentHours || 0)
       .input('KPIRelevance', sql.NVarChar(10), KPIRelevance || 'Yes')
+      .input('ScheduleRelevance', sql.NVarChar(10), ScheduleRelevance || 'Yes')
       .input('CreatedBy', sql.NVarChar(100), username)
       .query(`
         INSERT INTO dbo.ProjectTasks
-        (ProjectId, WBSId, TaskTypeId, ProductTypeId, Description,
+        (ProjectId, WBSId, TaskTypeId, ProductTypeId, FunctionId, Description,
          BaselineStartDate, BaselineFinishDate, CurrentStartDate, CurrentFinishDate,
-         BaselineHours, ReplannedHours, CurrentHours, KPIRelevance, IsActive, CreatedBy, ModifiedBy)
+         BaselineHours, ReplannedHours, CurrentHours, KPIRelevance, ScheduleRelevance, IsActive, CreatedBy, ModifiedBy)
         OUTPUT INSERTED.*
         VALUES
-        (@ProjectId, @WBSId, @TaskTypeId, @ProductTypeId, @Description,
+        (@ProjectId, @WBSId, @TaskTypeId, @ProductTypeId, @FunctionId, @Description,
          @BaselineStartDate, @BaselineFinishDate, @CurrentStartDate, @CurrentFinishDate,
-         @BaselineHours, @ReplannedHours, @CurrentHours, @KPIRelevance, 1, @CreatedBy, @CreatedBy)
+         @BaselineHours, @ReplannedHours, @CurrentHours, @KPIRelevance, @ScheduleRelevance, 1, @CreatedBy, @CreatedBy)
       `);
 
     // Return with joined fields
@@ -246,11 +288,12 @@ router.post('/', async (req, res) => {
     const full = await pool.request()
       .input('id', sql.Int, created.Id)
       .query(`
-        SELECT t.*, w.WBSNumber, tt.Name AS TaskType, pt.Name AS ProductType
+        SELECT t.*, w.WBSNumber, tt.Name AS TaskType, pt.Name AS ProductType, fn.FunctionName
         FROM dbo.ProjectTasks t
         LEFT JOIN dbo.WBSItems w ON t.WBSId = w.WBSId
         LEFT JOIN dbo.TaskTypes tt ON t.TaskTypeId = tt.Id
         LEFT JOIN dbo.ProductTypes pt ON t.ProductTypeId = pt.Id
+        LEFT JOIN dbo.Functions fn ON t.FunctionId = fn.Id
         WHERE t.Id = @id
       `);
     res.status(201).json(full.recordset[0]);
@@ -264,38 +307,43 @@ router.post('/', async (req, res) => {
 router.put('/:id', async (req, res) => {
   try {
     const {
-      WBSId, TaskTypeId, ProductTypeId, Description,
+      WBSId, TaskTypeId, ProductTypeId, FunctionId, Description,
       BaselineStartDate, BaselineFinishDate, CurrentStartDate, CurrentFinishDate,
-      BaselineHours, ReplannedHours, CurrentHours, KPIRelevance
+      BaselineHours, ReplannedHours, CurrentHours, KPIRelevance, ScheduleRelevance
     } = req.body;
     const username = getUsername(req);
 
     const pool = await getPool();
     await init(pool);
 
+    const normCurrentStart = toWeekdayDate(CurrentStartDate);
+    const normCurrentFinish = toWeekdayDate(CurrentFinishDate);
+
     const result = await pool.request()
       .input('id', sql.Int, req.params.id)
       .input('WBSId', sql.Int, WBSId || null)
       .input('TaskTypeId', sql.Int, TaskTypeId || null)
       .input('ProductTypeId', sql.Int, ProductTypeId || null)
+      .input('FunctionId', sql.Int, FunctionId || null)
       .input('Description', sql.NVarChar(sql.MAX), Description || '')
       .input('BaselineStartDate', sql.Date, BaselineStartDate || null)
       .input('BaselineFinishDate', sql.Date, BaselineFinishDate || null)
-      .input('CurrentStartDate', sql.Date, CurrentStartDate || null)
-      .input('CurrentFinishDate', sql.Date, CurrentFinishDate || null)
+      .input('CurrentStartDate', sql.Date, normCurrentStart != null ? normCurrentStart : (CurrentStartDate || null))
+      .input('CurrentFinishDate', sql.Date, normCurrentFinish != null ? normCurrentFinish : (CurrentFinishDate || null))
       .input('BaselineHours', sql.Decimal(10, 2), BaselineHours || 0)
       .input('ReplannedHours', sql.Decimal(10, 2), ReplannedHours != null ? ReplannedHours : null)
       .input('CurrentHours', sql.Decimal(10, 2), CurrentHours || 0)
       .input('KPIRelevance', sql.NVarChar(10), KPIRelevance || 'Yes')
+      .input('ScheduleRelevance', sql.NVarChar(10), ScheduleRelevance || 'Yes')
       .input('ModifiedBy', sql.NVarChar(100), username)
       .query(`
         UPDATE dbo.ProjectTasks
-        SET WBSId = @WBSId, TaskTypeId = @TaskTypeId, ProductTypeId = @ProductTypeId,
+        SET WBSId = @WBSId, TaskTypeId = @TaskTypeId, ProductTypeId = @ProductTypeId, FunctionId = @FunctionId,
             Description = @Description,
             BaselineStartDate = @BaselineStartDate, BaselineFinishDate = @BaselineFinishDate,
             CurrentStartDate = @CurrentStartDate, CurrentFinishDate = @CurrentFinishDate,
             BaselineHours = @BaselineHours, ReplannedHours = @ReplannedHours, CurrentHours = @CurrentHours,
-            KPIRelevance = @KPIRelevance,
+            KPIRelevance = @KPIRelevance, ScheduleRelevance = @ScheduleRelevance,
             ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE()
         WHERE Id = @id
       `);
@@ -315,11 +363,12 @@ router.put('/:id', async (req, res) => {
     const full = await pool.request()
       .input('id', sql.Int, req.params.id)
       .query(`
-        SELECT t.*, w.WBSNumber, tt.Name AS TaskType, pt.Name AS ProductType
+        SELECT t.*, w.WBSNumber, tt.Name AS TaskType, pt.Name AS ProductType, fn.FunctionName
         FROM dbo.ProjectTasks t
         LEFT JOIN dbo.WBSItems w ON t.WBSId = w.WBSId
         LEFT JOIN dbo.TaskTypes tt ON t.TaskTypeId = tt.Id
         LEFT JOIN dbo.ProductTypes pt ON t.ProductTypeId = pt.Id
+        LEFT JOIN dbo.Functions fn ON t.FunctionId = fn.Id
         WHERE t.Id = @id
       `);
     res.json(full.recordset[0]);

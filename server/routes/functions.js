@@ -257,14 +257,21 @@ router.delete('/:id', async (req, res) => {
     const username = getUsername(req);
     const pool = await getPool();
 
-    // Refuse deletion if referenced by any submittal
-    const usageCheck = await pool.request()
+    // Refuse deletion if referenced by any submittal or task
+    const submittalCheck = await pool.request()
       .input('id', sql.Int, req.params.id)
       .query('SELECT COUNT(*) AS cnt FROM dbo.SubmittalItems WHERE FunctionId = @id');
-    const usageCount = usageCheck.recordset[0].cnt;
-    if (usageCount > 0) {
+    const taskCheck = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('SELECT COUNT(*) AS cnt FROM dbo.ProjectTasks WHERE FunctionId = @id');
+    const submittalCount = submittalCheck.recordset[0].cnt;
+    const taskCount = taskCheck.recordset[0].cnt;
+    if (submittalCount > 0 || taskCount > 0) {
+      const parts = [];
+      if (submittalCount > 0) parts.push(`${submittalCount} submittal(s)`);
+      if (taskCount > 0) parts.push(`${taskCount} task(s)`);
       return res.status(409).json({
-        error: `Cannot delete function — it is assigned to ${usageCount} submittal(s). Set its Status to 'Inactive' instead.`
+        error: `Cannot delete function — it is assigned to ${parts.join(' and ')}. Set its Status to 'Inactive' instead.`
       });
     }
 

@@ -37,7 +37,7 @@ function Projects() {
         throw new Error(`HTTP ${response.status}: ${response.statusText}`);
       }
       const data = await response.json();
-      // Keep only grid-relevant fields to prevent Syncfusion auto-generating extra columns
+      // Keep only grid-relevant fields to prevent Syncfusion auto-generating extra columns (include ModifiedBy/ModifiedDate for optimistic locking)
       const cleaned = data.map(p => ({
         Id: p.Id,
         ProjectNumber: p.ProjectNumber,
@@ -54,6 +54,10 @@ function Projects() {
         ProjectType: p.ProjectType,
         CompanyId: p.CompanyId,
         Company: p.Company,
+        ScheduleReplannedColor: p.ScheduleReplannedColor ?? '',
+        ScheduleBaselineColor: p.ScheduleBaselineColor ?? '',
+        ModifiedBy: p.ModifiedBy,
+        ModifiedDate: p.ModifiedDate,
         Outage: (p.Outage || []).map(o => ({
           Id: o.Id,
           OutageNumber: o.OutageNumber,
@@ -63,6 +67,8 @@ function Projects() {
           CurrentStartDate: o.CurrentStartDate,
           CurrentFinishDate: o.CurrentFinishDate,
           Description: o.Description,
+          ModifiedBy: o.ModifiedBy,
+          ModifiedDate: o.ModifiedDate,
         })),
       }));
       setProjects(cleaned);
@@ -265,6 +271,8 @@ function Projects() {
               DocumentNumberPrefix: args.data.DocumentNumberPrefix,
               ProjectTypeId: projectTypeId,
               CompanyId: companyId,
+              ScheduleReplannedColor: args.data.ScheduleReplannedColor || null,
+              ScheduleBaselineColor: args.data.ScheduleBaselineColor || null,
             }),
           });
           if (!response.ok) {
@@ -288,6 +296,8 @@ function Projects() {
               DocumentNumberPrefix: args.data.DocumentNumberPrefix,
               ProjectTypeId: projectTypeId,
               CompanyId: companyId,
+              ScheduleReplannedColor: args.data.ScheduleReplannedColor || null,
+              ScheduleBaselineColor: args.data.ScheduleBaselineColor || null,
             }),
           });
           if (!response.ok) {
@@ -343,6 +353,8 @@ function Projects() {
               DocumentNumberPrefix: selected.DocumentNumberPrefix,
               ProjectTypeId: selected.ProjectTypeId,
               CompanyId: selected.CompanyId,
+              ScheduleReplannedColor: selected.ScheduleReplannedColor || null,
+              ScheduleBaselineColor: selected.ScheduleBaselineColor || null,
             }),
           });
           if (!response.ok) {
@@ -644,6 +656,20 @@ function Projects() {
               textAlign='Right'
               editType='numericedit'
               validationRules={requiredRule}
+            />
+            <ColumnDirective
+              field='ScheduleReplannedColor'
+              headerText='Schedule Replanned Color'
+              width='180'
+              editType='textboxedit'
+              placeholder='e.g. #4a90d9 or rgba(74,144,217,1)'
+            />
+            <ColumnDirective
+              field='ScheduleBaselineColor'
+              headerText='Schedule Baseline Color'
+              width='180'
+              editType='textboxedit'
+              placeholder='e.g. rgba(255,107,107,0.8)'
             />
           </ColumnsDirective>
           <Inject services={[Sort, Toolbar, Filter, Edit, Resize, DetailRow, Selection]} />

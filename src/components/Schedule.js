@@ -332,8 +332,45 @@ function Schedule({ projectId }) {
 
   const cellEdit = (args) => {
     // Make work field read-only since it's calculated from submittal documents
-    if (args.column.field === 'work') {
+    if (args?.column?.field === 'work') {
       args.cancel = true;
+    }
+  };
+
+  // Audit fields (read-only in edit dialog): Last Modified, Modified By
+  const AUDIT_FIELDS = ['LastModified', 'ModifiedBy'];
+  // Omit Dependency tab to avoid Syncfusion bug: renderPredecessorTab sets .edit on undefined
+  const editDialogFields = [
+    { type: 'General', headerText: 'General', fields: ['TaskID', 'TaskName', 'StartDate', 'EndDate', 'Duration', 'Progress'] },
+    { type: 'Resources', headerText: 'Resources', fields: ['resources'] },
+    {
+      type: 'Custom',
+      headerText: 'Custom Columns',
+      fields: ['ProjectId', 'ContractSection', 'SubmittalNumber', 'Status', 'LastModified', 'ModifiedBy', 'ChangeReason']
+    }
+  ];
+  const actionComplete = (args) => {
+    if (args.requestType === 'openEditDialog') {
+      setTimeout(() => {
+        const dialog = document.querySelector('.e-gantt-dialog, [id*="gantt"][id*="dialog"]');
+        AUDIT_FIELDS.forEach((field) => {
+          const el =
+            document.getElementById(`SubmittalScheduleGantt_${field}`) ||
+            document.getElementById(`Editing${field}`) ||
+            (dialog?.querySelector(`[id$="_${field}"], [id$="-${field}"]`) ?? null);
+          if (el) {
+            const inst = el.ej2_instances?.[0];
+            if (inst) inst.enabled = false;
+            else {
+              const input = el.querySelector?.('input') || (el.tagName === 'INPUT' ? el : null);
+              if (input) {
+                input.readOnly = true;
+                input.disabled = true;
+              }
+            }
+          }
+        });
+      }, 0);
     }
   };
 
@@ -356,6 +393,8 @@ function Schedule({ projectId }) {
               height='100%' 
               taskbarHeight={25} 
               rowHeight={46}
+              renderBaseline={true}
+              baselineColor='rgba(255, 107, 107, 0.6)'
               projectStartDate={projectStartDate} 
               projectEndDate={projectEndDate}
               allowSorting={true}
@@ -367,6 +406,8 @@ function Schedule({ projectId }) {
               treeColumnIndex={1}
               workUnit="Hour"
               cellEdit={cellEdit}
+              editDialogFields={editDialogFields}
+              actionComplete={actionComplete}
             >
           <ColumnsDirective>
             <ColumnDirective field='TaskID' width='80' />

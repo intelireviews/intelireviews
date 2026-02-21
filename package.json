@@ -9,8 +9,6 @@
     "@azure/msal-react": "^3.0.20",
     "@azure/storage-blob": "^12.30.0",
     "@syncfusion/ej2-base": "^32.2.6",
-    "@syncfusion/ej2-grids": "^32.2.6",
-    "@syncfusion/ej2-lists": "^32.2.6",
     "@syncfusion/ej2-pdf-export": "^32.2.3",
     "@syncfusion/ej2-react-base": "^32.2.3",
     "@syncfusion/ej2-react-buttons": "^32.2.3",

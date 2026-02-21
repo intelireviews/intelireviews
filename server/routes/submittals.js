@@ -6,6 +6,17 @@ function getUsername(req) {
   return (req.user && req.user.username) || 'system';
 }
 
+// Submittal required dates must be weekdays (Sat -> Fri, Sun -> Mon)
+function toWeekdayDate(val) {
+  if (val == null) return null;
+  const d = val instanceof Date ? val : new Date(val);
+  if (isNaN(d.getTime())) return null;
+  const day = d.getDay();
+  if (day === 0) { const m = new Date(d); m.setDate(m.getDate() + 1); return m; }
+  if (day === 6) { const m = new Date(d); m.setDate(m.getDate() - 1); return m; }
+  return d;
+}
+
 // Seed data per project
 const SEED_DATA = [
   {
@@ -573,6 +584,9 @@ router.post('/', async (req, res) => {
       .query(`SELECT Id FROM dbo.SubmittalReturnStatus WHERE StatusName = 'Pending' AND ProjectId = @ProjectId`);
     const pendingReturnStatusId = pendingReturnStatusLookup.recordset.length > 0 ? pendingReturnStatusLookup.recordset[0].Id : null;
 
+    const normBaselineReq = toWeekdayDate(BaselineRequiredDate);
+    const normActualReq = toWeekdayDate(ActualRequiredDate);
+
     const result = await pool.request()
       .input('ProjectId', sql.Int, ProjectId)
       .input('SubmittalNumber', sql.NVarChar(50), generatedSubmittalNumber)
@@ -585,8 +599,8 @@ router.post('/', async (req, res) => {
       .input('ParagraphName', sql.NVarChar(100), ParagraphName || '')
       .input('ParagraphDescription', sql.NVarChar(sql.MAX), ParagraphDescription || '')
       .input('Priority', sql.NVarChar(50), Priority || '')
-      .input('BaselineRequiredDate', sql.Date, BaselineRequiredDate || null)
-      .input('ActualRequiredDate', sql.Date, ActualRequiredDate || null)
+      .input('BaselineRequiredDate', sql.Date, normBaselineReq != null ? normBaselineReq : (BaselineRequiredDate || null))
+      .input('ActualRequiredDate', sql.Date, normActualReq != null ? normActualReq : (ActualRequiredDate || null))
       .input('SubmittedDate', sql.Date, SubmittedDate || null)
       .input('ReviewDueDate', sql.Date, ReviewDueDate || null)
       .input('Predecessor', sql.NVarChar(100), Predecessor || '')
@@ -659,6 +673,11 @@ router.put('/:id', async (req, res) => {
     if (currentRow.recordset.length === 0) return res.status(404).json({ error: 'Submittal not found' });
     const current = currentRow.recordset[0];
     const isSectionILocked = current.SubmittalStatus && current.SubmittalStatus !== 'Pending';
+
+    const normBaselineReq = toWeekdayDate(BaselineRequiredDate);
+    const normActualReq = toWeekdayDate(ActualRequiredDate);
+    if (normBaselineReq != null) BaselineRequiredDate = normBaselineReq;
+    if (normActualReq != null) ActualRequiredDate = normActualReq;
 
     if (isSectionILocked) {
       // When Released/Transmitted/Obsolete: only Remarks, HasVariance, VarianceRemarks (and return fields) may change

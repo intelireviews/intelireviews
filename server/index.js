@@ -44,8 +44,11 @@ const companiesRouter = require('./routes/companies');
 const usersRouter = require('./routes/users');
 const taskTypesRouter = require('./routes/taskTypes');
 const tasksRouter = require('./routes/tasks');
+const scheduleRouter = require('./routes/schedule');
 const lettersRouter = require('./routes/letters');
 const letterStatusesRouter = require('./routes/letterStatuses');
+const ecrsRouter = require('./routes/ecrs');
+const ecrStatusRouter = require('./routes/ecrStatus');
 const webhooksRouter = require('./routes/webhooks');
 // Optional: guest users route (depends on server/graph.js); skip if not in repo so deploy can start
 let guestUsersRouter;
@@ -259,8 +262,11 @@ app.use('/api/users', usersRouter);
 if (guestUsersRouter) app.use('/api/guest-users', guestUsersRouter);
 app.use('/api/task-types', taskTypesRouter);
 app.use('/api/tasks', tasksRouter);
+app.use('/api/schedule', scheduleRouter);
 app.use('/api/letters', lettersRouter);
 app.use('/api/letter-statuses', letterStatusesRouter);
+app.use('/api/ecrs', ecrsRouter);
+app.use('/api/ecr-status', ecrStatusRouter);
 
 // Serve React static files in production
 if (process.env.NODE_ENV === 'production') {

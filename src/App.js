@@ -1,10 +1,11 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import API_BASE_URL from './config/api';
 import { getAuthHeaders } from './utils/auth';
 import './App.css';
-import DataGrid from './components/DataGrid';
+import Documents from './components/Documents';
 import Submittals from './components/Submittals';
 import Schedule from './components/Schedule';
+import ScheduleUnified from './components/ScheduleUnified';
 import Capacity from './components/Capacity';
 import KPIs from './components/KPIs';
 import Tasks from './components/Tasks';
@@ -23,12 +24,14 @@ import SubmittalStatuses from './components/SubmittalStatuses';
 import SubmittalType from './components/SubmittalType';
 import SubmittalStatusMgmt from './components/SubmittalStatusMgmt';
 import DocumentStatusMgmt from './components/DocumentStatusMgmt';
+import EcrStatusMgmt from './components/EcrStatusMgmt';
 import TaskTypeMgmt from './components/TaskTypeMgmt';
 import Companies from './components/Companies';
 import Users from './components/Users';
 import UserControl from './components/UserControl';
 import SubscriptionManagement from './components/SubscriptionManagement';
 import Letters from './components/Letters';
+import EngineeringChangeRequest from './components/EngineeringChangeRequest';
 import LetterStatusMgmt from './components/LetterStatusMgmt';
 import LetterKPIs from './components/LetterKPIs';
 import SubscriptionGate from './components/SubscriptionGate';
@@ -113,6 +116,24 @@ function App({ instance }) {
   const [expandedLetter, setExpandedLetter] = useState(null);
   const [initialRfiId, setInitialRfiId] = useState(null);
   const [initialSubmittalId, setInitialSubmittalId] = useState(null);
+  const [ecrFilterDocId, setEcrFilterDocId] = useState(null);
+  const [ecrAutoEditId, setEcrAutoEditId] = useState(null);
+
+  const handleNavigateToEcr = useCallback((docId, autoEditId) => {
+    setEcrFilterDocId(docId || null);
+    setEcrAutoEditId(autoEditId || null);
+    setActiveTab('ecr');
+  }, []);
+
+  const handleClearEcrFilter = useCallback(() => {
+    setEcrFilterDocId(null);
+    setEcrAutoEditId(null);
+  }, []);
+
+  const handleEcrAutoEditConsumed = useCallback(() => {
+    setEcrAutoEditId(null);
+  }, []);
+
   const [expandedSections, setExpandedSections] = useState({
     workContent: true,
     submittals: true,
@@ -341,6 +362,13 @@ function App({ instance }) {
                             <span className="e-icons e-check nav-sf-icon"></span>
                             <span className="nav-label">Tasks</span>
                           </button>
+                          <button
+                            className={`nav-item ${activeTab === 'ecr' ? 'active' : ''}`}
+                            onClick={() => setActiveTab('ecr')}
+                          >
+                            <span className="e-icons e-edit nav-sf-icon"></span>
+                            <span className="nav-label">Eng. Change Requests</span>
+                          </button>
                         </div>
                       )}
                     </div>
@@ -427,6 +455,13 @@ function App({ instance }) {
                           >
                             <BarChart2 size={14} className="nav-icon-svg" />
                             <span className="nav-label">Engineering Capacity</span>
+                          </button>
+                          <button 
+                            className={`nav-item ${activeTab === 'scheduleUnified' ? 'active' : ''}`}
+                            onClick={() => setActiveTab('scheduleUnified')}
+                          >
+                            <Calendar size={14} className="nav-icon-svg" />
+                            <span className="nav-label">Unified Schedule</span>
                           </button>
                         </div>
                       )}
@@ -595,6 +630,13 @@ function App({ instance }) {
                             <span className="e-icons e-circle-check nav-sf-icon"></span>
                             <span className="nav-label">Document Status</span>
                           </button>
+                          <button 
+                            className={`nav-item ${activeTab === 'ecrstatusmgmt' ? 'active' : ''}`}
+                            onClick={() => setActiveTab('ecrstatusmgmt')}
+                          >
+                            <span className="e-icons e-circle-check nav-sf-icon"></span>
+                            <span className="nav-label">ECR Status</span>
+                          </button>
                         </div>
                       )}
                     </div>
@@ -657,12 +699,14 @@ function App({ instance }) {
                   {activeTab === 'submittals' && 'Submittals'}
                   {activeTab === 'schedule' && 'Engineering Schedule'}
                   {activeTab === 'capacity' && 'Engineering Capacity'}
+                  {activeTab === 'scheduleUnified' && 'Unified Schedule'}
                   {activeTab === 'kpis' && 'Project KPIs'}
                   {activeTab === 'rfikpis' && 'RFI KPIs'}
                   {activeTab === 'submittalkpis' && 'Submittal KPIs'}
                   {activeTab === 'letterkpis' && 'Letter KPIs'}
                   {activeTab === 'submittalstatuses' && 'Submittal Return Status'}
                   {activeTab === 'tasks' && 'Project Tasks'}
+                  {activeTab === 'ecr' && 'Engineering Change Requests'}
                   {activeTab === 'projects' && 'Projects'}
                   {activeTab === 'documenttype' && 'Document Type'}
                   {activeTab === 'tasktypemgmt' && 'Task Type'}
@@ -674,6 +718,7 @@ function App({ instance }) {
                   {activeTab === 'submittaltype' && 'Submittal Type'}
                   {activeTab === 'submittalstatusmgmt' && 'Submittal Status'}
                   {activeTab === 'documentstatusmgmt' && 'Document Status'}
+                  {activeTab === 'ecrstatusmgmt' && 'ECR Status'}
                   {activeTab === 'companies' && 'Companies'}
                   {activeTab === 'users' && 'Users'}
                   {activeTab === 'usercontrol' && 'User Control'}
@@ -681,7 +726,7 @@ function App({ instance }) {
                 </h1>
           </div>
           <div className="content-body">
-            {activeTab === 'documents' && <DataGrid projectId={selectedProject} />}
+            {activeTab === 'documents' && <Documents projectId={selectedProject} documentNumberPrefix={selectedProjectData?.DocumentNumberPrefix} onNavigateToEcr={handleNavigateToEcr} />}
             {activeTab === 'rfis' && <RFI key={selectedProject} projectId={selectedProject} initialRfiId={initialRfiId} onRfiOpened={() => setInitialRfiId(null)} />}
             {activeTab === 'rfistatusmgmt' && <RFIStatusMgmt key={selectedProject} projectId={selectedProject} />}
             {activeTab === 'letters' && <Letters key={selectedProject} selectedProject={selectedProjectData} />}
@@ -689,12 +734,14 @@ function App({ instance }) {
             {activeTab === 'submittals' && <Submittals projectId={selectedProject} initialSubmittalId={initialSubmittalId} onSubmittalOpened={() => setInitialSubmittalId(null)} />}
             {activeTab === 'schedule' && <Schedule projectId={selectedProject} />}
             {activeTab === 'capacity' && <Capacity />}
+            {activeTab === 'scheduleUnified' && <ScheduleUnified projectId={selectedProject} project={selectedProjectData} />}
             {activeTab === 'kpis' && <KPIs />}
             {activeTab === 'rfikpis' && <RFIKPIs projectId={selectedProject} />}
             {activeTab === 'submittalkpis' && <SubmittalKPIs projectId={selectedProject} />}
             {activeTab === 'letterkpis' && <LetterKPIs projectId={selectedProject} />}
             {activeTab === 'submittalstatuses' && <SubmittalStatuses key={selectedProject} projectId={selectedProject} />}
             {activeTab === 'tasks' && <Tasks projectId={selectedProject} />}
+            {activeTab === 'ecr' && <EngineeringChangeRequest projectId={selectedProject} filterDocId={ecrFilterDocId} autoEditEcrId={ecrAutoEditId} onClearFilter={handleClearEcrFilter} onAutoEditConsumed={handleEcrAutoEditConsumed} />}
             {activeTab === 'projects' && <Projects />}
             {activeTab === 'documenttype' && <DocumentType />}
             {activeTab === 'tasktypemgmt' && <TaskTypeMgmt projectId={selectedProject} />}
@@ -706,6 +753,7 @@ function App({ instance }) {
             {activeTab === 'submittaltype' && <SubmittalType key={selectedProject} projectId={selectedProject} />}
             {activeTab === 'submittalstatusmgmt' && <SubmittalStatusMgmt />}
             {activeTab === 'documentstatusmgmt' && <DocumentStatusMgmt />}
+            {activeTab === 'ecrstatusmgmt' && <EcrStatusMgmt />}
             {activeTab === 'companies' && <Companies />}
             {activeTab === 'users' && <Users />}
             {activeTab === 'usercontrol' && <UserControl />}

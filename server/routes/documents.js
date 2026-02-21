@@ -235,6 +235,74 @@ async function ensureTableExists() {
         `);
       }
 
+      // Migration: DocumentRevisionMetadata table (separate table for audit/history)
+      const metaTableCheck = await pool.request().query(`SELECT OBJECT_ID('dbo.DocumentRevisionMetadata') AS tid`);
+      if (!metaTableCheck.recordset[0].tid) {
+        await pool.request().query(`
+          CREATE TABLE dbo.DocumentRevisionMetadata (
+            Id INT IDENTITY(1,1) PRIMARY KEY,
+            DocumentId INT NOT NULL,
+            RevisionType NVARCHAR(50) NULL,
+            RevisionCause NVARCHAR(100) NULL,
+            RevisionDocType NVARCHAR(100) NULL,
+            RevisionDocNumber NVARCHAR(100) NULL,
+            RevisionHours FLOAT NULL,
+            RevisionDescription NVARCHAR(MAX) NULL,
+            ItemsUnderConstruction NVARCHAR(50) NULL,
+            ItemsManufactured NVARCHAR(50) NULL,
+            ItemsDelivered NVARCHAR(50) NULL,
+            ProjectPhase NVARCHAR(100) NULL,
+            PriceChange NVARCHAR(50) NULL,
+            ScheduleChange NVARCHAR(50) NULL,
+            RevisionPriority NVARCHAR(50) NULL,
+            CreatedBy NVARCHAR(100) NULL,
+            ModifiedBy NVARCHAR(100) NULL,
+            CreatedDate DATETIME2(7) NOT NULL DEFAULT GETDATE(),
+            ModifiedDate DATETIME2(7) NOT NULL DEFAULT GETDATE(),
+            CONSTRAINT FK_DocumentRevisionMetadata_Documents FOREIGN KEY (DocumentId) REFERENCES dbo.Documents(Id) ON DELETE CASCADE
+          )
+        `);
+        console.log('DocumentRevisionMetadata: created table');
+      }
+
+      // Migrate existing revision data from Documents into DocumentRevisionMetadata, then drop columns
+      const hasRevCol = await pool.request().query(`
+        SELECT COUNT(*) AS cnt FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Documents') AND name = 'RevisionType'
+      `);
+      if (hasRevCol.recordset[0].cnt > 0) {
+        await pool.request().query(`
+          INSERT INTO dbo.DocumentRevisionMetadata (DocumentId, RevisionType, RevisionCause, RevisionDocType, RevisionDocNumber,
+            RevisionHours, RevisionDescription, ItemsUnderConstruction, ItemsManufactured, ItemsDelivered,
+            ProjectPhase, PriceChange, ScheduleChange, RevisionPriority, CreatedBy, ModifiedBy)
+          SELECT Id, RevisionType, RevisionCause, RevisionDocType, RevisionDocNumber,
+            RevisionHours, RevisionDescription, ItemsUnderConstruction, ItemsManufactured, ItemsDelivered,
+            ProjectPhase, PriceChange, ScheduleChange, RevisionPriority, ModifiedBy, ModifiedBy
+          FROM dbo.Documents
+          WHERE RevisionType IS NOT NULL OR RevisionCause IS NOT NULL OR ItemsUnderConstruction IS NOT NULL
+            OR ItemsManufactured IS NOT NULL OR ItemsDelivered IS NOT NULL
+        `);
+        const dropCols = ['RevisionType', 'RevisionCause', 'RevisionDocType', 'RevisionDocNumber', 'RevisionHours',
+          'RevisionDescription', 'ItemsUnderConstruction', 'ItemsManufactured', 'ItemsDelivered',
+          'ProjectPhase', 'PriceChange', 'ScheduleChange', 'RevisionPriority'];
+        for (const colName of dropCols) {
+          const exists = await pool.request().query(`
+            SELECT COUNT(*) AS cnt FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Documents') AND name = '${colName}'
+          `);
+          if (exists.recordset[0].cnt > 0) {
+            const constraints = await pool.request().query(`
+              SELECT dc.name AS constraint_name FROM sys.default_constraints dc
+              JOIN sys.columns c ON dc.parent_object_id = c.object_id AND dc.parent_column_id = c.column_id
+              WHERE c.object_id = OBJECT_ID('dbo.Documents') AND c.name = '${colName}'
+            `);
+            for (const row of constraints.recordset) {
+              await pool.request().query(`ALTER TABLE dbo.Documents DROP CONSTRAINT [${row.constraint_name}]`);
+            }
+            await pool.request().query(`ALTER TABLE dbo.Documents DROP COLUMN [${colName}]`);
+          }
+        }
+        console.log('Documents: migrated revision metadata to DocumentRevisionMetadata, dropped columns');
+      }
+
       // Migration: update unique index/constraint to use GroupId instead of [Group]
       try {
         const idxCheck = await pool.request().query(`
@@ -267,6 +335,36 @@ async function ensureTableExists() {
         console.error('Documents: index migration error:', idxErr.message);
       }
     }
+
+    // Ensure DocumentRevisionMetadata exists (for both new and existing DBs)
+    const metaTableCheck2 = await pool.request().query(`SELECT OBJECT_ID('dbo.DocumentRevisionMetadata') AS tid`);
+    if (!metaTableCheck2.recordset[0].tid) {
+      await pool.request().query(`
+        CREATE TABLE dbo.DocumentRevisionMetadata (
+          Id INT IDENTITY(1,1) PRIMARY KEY,
+          DocumentId INT NOT NULL,
+          RevisionType NVARCHAR(50) NULL,
+          RevisionCause NVARCHAR(100) NULL,
+          RevisionDocType NVARCHAR(100) NULL,
+          RevisionDocNumber NVARCHAR(100) NULL,
+          RevisionHours FLOAT NULL,
+          RevisionDescription NVARCHAR(MAX) NULL,
+          ItemsUnderConstruction NVARCHAR(50) NULL,
+          ItemsManufactured NVARCHAR(50) NULL,
+          ItemsDelivered NVARCHAR(50) NULL,
+          ProjectPhase NVARCHAR(100) NULL,
+          PriceChange NVARCHAR(50) NULL,
+          ScheduleChange NVARCHAR(50) NULL,
+          RevisionPriority NVARCHAR(50) NULL,
+          CreatedBy NVARCHAR(100) NULL,
+          ModifiedBy NVARCHAR(100) NULL,
+          CreatedDate DATETIME2(7) NOT NULL DEFAULT GETDATE(),
+          ModifiedDate DATETIME2(7) NOT NULL DEFAULT GETDATE(),
+          CONSTRAINT FK_DocumentRevisionMetadata_Documents FOREIGN KEY (DocumentId) REFERENCES dbo.Documents(Id) ON DELETE CASCADE
+        )
+      `);
+      console.log('DocumentRevisionMetadata: created table');
+    }
   } catch (err) {
     console.error('Failed to ensure Documents table exists:', err);
   }
@@ -291,9 +389,14 @@ router.get('/', async (req, res) => {
              d.TaskId, d.HoursOverridden,
              d.GroupId,
              g.GroupNumber,
+             p.DocumentNumberPrefix,
              d.DateReleased, d.DateRevised, d.ReleasedBy, d.RevisedBy,
              d.ReleaseDocLink,
              d.PlannedHours,
+             drm.RevisionType, drm.RevisionCause, drm.RevisionDocType, drm.RevisionDocNumber,
+             drm.RevisionHours, drm.RevisionDescription,
+             drm.ItemsUnderConstruction, drm.ItemsManufactured, drm.ItemsDelivered,
+             drm.ProjectPhase, drm.PriceChange, drm.ScheduleChange, drm.RevisionPriority,
              d.CreatedBy, d.ModifiedBy, d.CreatedDate, d.ModifiedDate,
              pt.Description AS TaskDescription,
              sd.SubmittalItemId,
@@ -305,6 +408,8 @@ router.get('/', async (req, res) => {
              srs.Color AS SubmittalReturnStatusColor,
              srs.Icon AS SubmittalReturnStatusIcon
       FROM dbo.Documents d
+      OUTER APPLY (SELECT TOP 1 * FROM dbo.DocumentRevisionMetadata m WHERE m.DocumentId = d.Id ORDER BY m.Id DESC) drm
+      LEFT JOIN dbo.Projects p ON d.ProjectId = p.Id
       LEFT JOIN dbo.DocumentTypes dt ON d.DocTypeId = dt.Type
       LEFT JOIN dbo.DocumentStatus ds ON d.DocumentStatusId = ds.Id
       LEFT JOIN dbo.Groups g ON d.GroupId = g.Id
@@ -337,9 +442,14 @@ router.get('/:id', async (req, res) => {
     const result = await pool.request()
       .input('id', sql.Int, req.params.id)
       .query(`
-        SELECT d.*, ds.StatusName AS DocumentStatus, ds.Color AS DocumentStatusColor, ds.Icon AS DocumentStatusIcon
+        SELECT d.*, ds.StatusName AS DocumentStatus, ds.Color AS DocumentStatusColor, ds.Icon AS DocumentStatusIcon,
+               drm.RevisionType, drm.RevisionCause, drm.RevisionDocType, drm.RevisionDocNumber,
+               drm.RevisionHours, drm.RevisionDescription,
+               drm.ItemsUnderConstruction, drm.ItemsManufactured, drm.ItemsDelivered,
+               drm.ProjectPhase, drm.PriceChange, drm.ScheduleChange, drm.RevisionPriority
         FROM dbo.Documents d
         LEFT JOIN dbo.DocumentStatus ds ON d.DocumentStatusId = ds.Id
+        OUTER APPLY (SELECT TOP 1 * FROM dbo.DocumentRevisionMetadata m WHERE m.DocumentId = d.Id ORDER BY m.Id DESC) drm
         WHERE d.Id = @id
       `);
     if (result.recordset.length === 0) {
@@ -621,11 +731,76 @@ router.patch('/:id', async (req, res) => {
   }
 });
 
+// PATCH /:id/revision-metadata - Add new revision metadata row (audit/history); current = latest row per document
+router.patch('/:id/revision-metadata', async (req, res) => {
+  try {
+    const username = getUsername(req);
+    const pool = await getPool();
+    const meta = req.body || {};
+    const docId = parseInt(req.params.id, 10);
+
+    const currentDoc = await pool.request()
+      .input('id', sql.Int, docId)
+      .query(`
+        SELECT d.Id, ds.StatusName AS DocumentStatus
+        FROM dbo.Documents d
+        LEFT JOIN dbo.DocumentStatus ds ON d.DocumentStatusId = ds.Id
+        WHERE d.Id = @id
+      `);
+    if (currentDoc.recordset.length === 0) return res.status(404).json({ error: 'Document not found' });
+    const status = currentDoc.recordset[0].DocumentStatus;
+    if (status !== 'In Revision' && status !== 'In Progress') {
+      return res.status(400).json({ error: `Cannot update revision metadata for a ${status} document. Only In Revision or In Progress documents can be edited.` });
+    }
+
+    if (!meta.ItemsUnderConstruction || !meta.ItemsManufactured || !meta.ItemsDelivered) {
+      return res.status(400).json({ error: 'Impact analysis is mandatory: Items Under Construction, Items Manufactured, and Items Delivered are all required.' });
+    }
+
+    // INSERT new row (keeps full history; no UPDATE)
+    const result = await pool.request()
+      .input('DocumentId', sql.Int, docId)
+      .input('RevisionType', sql.NVarChar(50), meta.RevisionType || null)
+      .input('RevisionCause', sql.NVarChar(100), meta.RevisionCause || null)
+      .input('RevisionDocType', sql.NVarChar(100), meta.RevisionDocType || null)
+      .input('RevisionDocNumber', sql.NVarChar(100), meta.RevisionDocNumber || null)
+      .input('RevisionHours', sql.Float, meta.RevisionHours != null ? parseFloat(meta.RevisionHours) || 0 : null)
+      .input('RevisionDescription', sql.NVarChar(sql.MAX), meta.RevisionDescription || null)
+      .input('ItemsUnderConstruction', sql.NVarChar(50), meta.ItemsUnderConstruction || null)
+      .input('ItemsManufactured', sql.NVarChar(50), meta.ItemsManufactured || null)
+      .input('ItemsDelivered', sql.NVarChar(50), meta.ItemsDelivered || null)
+      .input('ProjectPhase', sql.NVarChar(100), meta.ProjectPhase || null)
+      .input('PriceChange', sql.NVarChar(50), meta.PriceChange || null)
+      .input('ScheduleChange', sql.NVarChar(50), meta.ScheduleChange || null)
+      .input('RevisionPriority', sql.NVarChar(50), meta.RevisionPriority || null)
+      .input('CreatedBy', sql.NVarChar(100), username)
+      .query(`
+        INSERT INTO dbo.DocumentRevisionMetadata (DocumentId, RevisionType, RevisionCause, RevisionDocType, RevisionDocNumber,
+          RevisionHours, RevisionDescription, ItemsUnderConstruction, ItemsManufactured, ItemsDelivered,
+          ProjectPhase, PriceChange, ScheduleChange, RevisionPriority, CreatedBy, ModifiedBy)
+        OUTPUT INSERTED.*
+        VALUES (@DocumentId, @RevisionType, @RevisionCause, @RevisionDocType, @RevisionDocNumber,
+          @RevisionHours, @RevisionDescription, @ItemsUnderConstruction, @ItemsManufactured, @ItemsDelivered,
+          @ProjectPhase, @PriceChange, @ScheduleChange, @RevisionPriority, @CreatedBy, @CreatedBy)
+      `);
+    res.json(result.recordset[0]);
+  } catch (err) {
+    console.error('PATCH /api/documents/:id/revision-metadata error:', err);
+    res.status(500).json({ error: 'Failed to update revision metadata' });
+  }
+});
+
 // POST /:id/revise - Create a new revision of a document
 router.post('/:id/revise', async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();
+    const meta = req.body || {};
+
+    // Validate mandatory impact analysis fields
+    if (!meta.ItemsUnderConstruction || !meta.ItemsManufactured || !meta.ItemsDelivered) {
+      return res.status(400).json({ error: 'Impact analysis is mandatory: Items Under Construction, Items Manufactured, and Items Delivered are all required.' });
+    }
 
     // 1. Get current document
     const currentDoc = await pool.request()
@@ -657,7 +832,7 @@ router.post('/:id/revise', async (req, res) => {
       .input('ModifiedBy', sql.NVarChar(100), username)
       .query(`UPDATE dbo.Documents SET DocumentStatusId = @ObsoleteStatusId, DateRevised = GETDATE(), RevisedBy = @ModifiedBy, ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE() WHERE Id = @id`);
 
-    // 5. Create new revision (carry over TaskId, GroupId and HoursOverridden)
+    // 5. Create new revision (no metadata on Documents)
     const newDoc = await pool.request()
       .input('ProjectId', sql.Int, doc.ProjectId)
       .input('DocNumber', sql.NVarChar(100), doc.DocNumber)
@@ -681,6 +856,32 @@ router.post('/:id/revise', async (req, res) => {
           GETDATE(), @CreatedBy, @CreatedBy, @CreatedBy)
       `);
     const newDocRecord = newDoc.recordset[0];
+
+    // 5b. Insert revision metadata (separate table for audit/history)
+    await pool.request()
+      .input('DocumentId', sql.Int, newDocRecord.Id)
+      .input('RevisionType', sql.NVarChar(50), meta.RevisionType || null)
+      .input('RevisionCause', sql.NVarChar(100), meta.RevisionCause || null)
+      .input('RevisionDocType', sql.NVarChar(100), meta.RevisionDocType || null)
+      .input('RevisionDocNumber', sql.NVarChar(100), meta.RevisionDocNumber || null)
+      .input('RevisionHours', sql.Float, meta.RevisionHours != null ? parseFloat(meta.RevisionHours) || 0 : null)
+      .input('RevisionDescription', sql.NVarChar(sql.MAX), meta.RevisionDescription || null)
+      .input('ItemsUnderConstruction', sql.NVarChar(50), meta.ItemsUnderConstruction || null)
+      .input('ItemsManufactured', sql.NVarChar(50), meta.ItemsManufactured || null)
+      .input('ItemsDelivered', sql.NVarChar(50), meta.ItemsDelivered || null)
+      .input('ProjectPhase', sql.NVarChar(100), meta.ProjectPhase || null)
+      .input('PriceChange', sql.NVarChar(50), meta.PriceChange || null)
+      .input('ScheduleChange', sql.NVarChar(50), meta.ScheduleChange || null)
+      .input('RevisionPriority', sql.NVarChar(50), meta.RevisionPriority || null)
+      .input('CreatedBy', sql.NVarChar(100), username)
+      .query(`
+        INSERT INTO dbo.DocumentRevisionMetadata (DocumentId, RevisionType, RevisionCause, RevisionDocType, RevisionDocNumber,
+          RevisionHours, RevisionDescription, ItemsUnderConstruction, ItemsManufactured, ItemsDelivered,
+          ProjectPhase, PriceChange, ScheduleChange, RevisionPriority, CreatedBy, ModifiedBy)
+        VALUES (@DocumentId, @RevisionType, @RevisionCause, @RevisionDocType, @RevisionDocNumber,
+          @RevisionHours, @RevisionDescription, @ItemsUnderConstruction, @ItemsManufactured, @ItemsDelivered,
+          @ProjectPhase, @PriceChange, @ScheduleChange, @RevisionPriority, @CreatedBy, @CreatedBy)
+      `);
 
     // 6. Handle submittal linkage (only consider active submittals)
     const submittalLink = await pool.request()
@@ -811,6 +1012,12 @@ router.post('/:id/revise', async (req, res) => {
       }
     }
 
+    // ECR carry-over: relink ECRs from old doc to new revision
+    await pool.request()
+      .input('newDocId', sql.Int, newDocRecord.Id)
+      .input('oldDocId', sql.Int, doc.Id)
+      .query('UPDATE dbo.ECRDocuments SET DocumentId = @newDocId WHERE DocumentId = @oldDocId');
+
     res.json({ newDocument: newDocRecord, oldDocumentId: doc.Id, submittalAction });
   } catch (err) {
     console.error('POST /api/documents/:id/revise error:', err);
@@ -849,6 +1056,7 @@ router.post('/:id/cancel-revision', async (req, res) => {
               WHERE sd.DocumentId = @docId AND (sst.StatusName IS NULL OR sst.StatusName != 'Obsolete')`);
 
     let rollbackAction = null;
+    let restoredDocId = null;
 
     if (submittalLink.recordset.length > 0) {
       const link = submittalLink.recordset[0];
@@ -856,6 +1064,7 @@ router.post('/:id/cancel-revision', async (req, res) => {
       const previousSubmittalStatus = link.PreviousSubmittalStatus;
 
       if (replacedDocId) {
+        restoredDocId = replacedDocId;
         // Restore previous revision from Obsolete
         const releasedStatusId = await getStatusId(pool, 'Released');
         await pool.request()
@@ -967,6 +1176,7 @@ router.post('/:id/cancel-revision', async (req, res) => {
           ORDER BY d.Id DESC
         `);
       if (prevRev.recordset.length > 0) {
+        restoredDocId = prevRev.recordset[0].Id;
         const releasedStatusId = await getStatusId(pool, 'Released');
         await pool.request()
           .input('id', sql.Int, prevRev.recordset[0].Id)
@@ -975,6 +1185,18 @@ router.post('/:id/cancel-revision', async (req, res) => {
           .query(`UPDATE dbo.Documents SET DocumentStatusId = @ReleasedStatusId, ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE() WHERE Id = @id`);
         rollbackAction = { type: 'previous_restored', restoredDocId: prevRev.recordset[0].Id };
       }
+    }
+
+    // 3b. ECR carry-over: relink to restored doc or remove link so document delete can succeed
+    if (restoredDocId != null) {
+      await pool.request()
+        .input('restoredDocId', sql.Int, restoredDocId)
+        .input('docId', sql.Int, doc.Id)
+        .query('UPDATE dbo.ECRDocuments SET DocumentId = @restoredDocId WHERE DocumentId = @docId');
+    } else {
+      await pool.request()
+        .input('docId', sql.Int, doc.Id)
+        .query('DELETE FROM dbo.ECRDocuments WHERE DocumentId = @docId');
     }
 
     // 4. Delete any remaining submittal links to this document

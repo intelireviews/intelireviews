@@ -8,6 +8,7 @@ import './Submittals.css';
 import API_BASE_URL from '../config/api';
 import { getAuthHeaders, getAuthHeadersMultipart } from '../utils/auth';
 import { sanitizeHtml } from '../utils/sanitize';
+import { toWeekdayISO } from '../utils/dateUtils';
 
 const SUBMITTALS_API = `${API_BASE_URL}/api/submittals`;
 const SUBMITTAL_TYPES_API = `${API_BASE_URL}/api/submittal-types`;
@@ -998,8 +999,8 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
               ParagraphName: args.data.ParagraphName,
               ParagraphDescription: args.data.ParagraphDescription,
               Priority: args.data.Priority,
-              BaselineRequiredDate: args.data.BaselineRequiredDate,
-              ActualRequiredDate: args.data.ActualRequiredDate,
+              BaselineRequiredDate: toWeekdayISO(args.data.BaselineRequiredDate) ?? args.data.BaselineRequiredDate,
+              ActualRequiredDate: toWeekdayISO(args.data.ActualRequiredDate) ?? args.data.ActualRequiredDate,
               SubmittedDate: args.data.SubmittedDate,
               ReviewDueDate: args.data.ReviewDueDate,
               Predecessor: args.data.Predecessor,
@@ -1028,8 +1029,8 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
               ParagraphName: args.data.ParagraphName,
               ParagraphDescription: args.data.ParagraphDescription,
               Priority: args.data.Priority,
-              BaselineRequiredDate: args.data.BaselineRequiredDate,
-              ActualRequiredDate: args.data.ActualRequiredDate,
+              BaselineRequiredDate: toWeekdayISO(args.data.BaselineRequiredDate) ?? args.data.BaselineRequiredDate,
+              ActualRequiredDate: toWeekdayISO(args.data.ActualRequiredDate) ?? args.data.ActualRequiredDate,
               SubmittedDate: args.data.SubmittedDate,
               ReviewDueDate: args.data.ReviewDueDate,
               Predecessor: args.data.Predecessor,
@@ -1576,8 +1577,11 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
     }
   };
 
-  // Handle input change in modal
+  // Handle input change in modal (required dates normalized to weekdays)
   const handleModalInputChange = (field, value) => {
+    if ((field === 'BaselineRequiredDate' || field === 'ActualRequiredDate') && value) {
+      value = toWeekdayISO(value) || value;
+    }
     setEditedSubmittal(prev => ({ ...prev, [field]: value }));
   };
 
@@ -2530,6 +2534,8 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
       const method = isNew ? 'POST' : 'PUT';
 
       let payload = { ...editedSubmittal };
+      if (payload.BaselineRequiredDate != null) payload.BaselineRequiredDate = toWeekdayISO(payload.BaselineRequiredDate) ?? payload.BaselineRequiredDate;
+      if (payload.ActualRequiredDate != null) payload.ActualRequiredDate = toWeekdayISO(payload.ActualRequiredDate) ?? payload.ActualRequiredDate;
       if (!isNew && selectedSubmittal) {
         const transmittedStatus = submittalStatusesRef.current.find(s => s.StatusName === 'Transmitted');
         const transmittedStatusId = transmittedStatus?.Id ?? null;

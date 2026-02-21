@@ -1,0 +1,15 @@
+/* Documents page layout: single column, toolbar on top of grid */
+.documents-page {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.documents-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}

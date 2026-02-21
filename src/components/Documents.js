@@ -2,6 +2,10 @@ import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react'
 import { GridComponent, ColumnsDirective, ColumnDirective, Sort, Inject, Toolbar, Filter, Edit, Resize, Selection, Group } from '@syncfusion/ej2-react-grids';
 import { TreeGridComponent, ColumnsDirective as TreeColumnsDirective, ColumnDirective as TreeColumnDirective, Inject as TreeInject, Sort as TreeSort, Filter as TreeFilter, Resize as TreeResize, Selection as TreeSelection } from '@syncfusion/ej2-react-treegrid';
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
+import { RichTextEditorComponent, Inject as RTEInject, HtmlEditor, Toolbar as RTEToolbar, Link as RTELink, QuickToolbar as RTEQuickToolbar } from '@syncfusion/ej2-react-richtexteditor';
+import { sanitizeHtml } from '../utils/sanitize';
+import './RFI.css';
+import './Documents.css';
 import API_BASE_URL from '../config/api';
 import { getAuthHeaders, getAuthHeadersMultipart } from '../utils/auth';
 
@@ -14,6 +18,7 @@ const SUBMITTAL_STATUSES_API = `${API_BASE_URL}/api/submittal-workflow-status`;
 const RETURN_STATUSES_API = `${API_BASE_URL}/api/submittal-statuses`;
 const TASKS_API = `${API_BASE_URL}/api/tasks`;
 const DOC_STATUS_API = `${API_BASE_URL}/api/document-status`;
+const ECRS_API = `${API_BASE_URL}/api/ecrs`;
 
 const DOC_ICON_OPTIONS = [
   { value: 'draft', label: 'Draft', iconClass: 'e-edit' },
@@ -29,7 +34,163 @@ const SUBMITTAL_ICON_OPTIONS = [
   { value: 'clock', label: 'Clock', iconClass: 'e-clock' },
 ];
 
-function DataGrid({ projectId }) {
+function RichTextPreview({ value, label, onExpand }) {
+  const isEmpty = !value || value.replace(/<[^>]*>/g, '').trim() === '';
+  return (
+    <div className="rte-preview-wrapper">
+      <div className="rte-preview-box">
+        {isEmpty ? (
+          <span className="rte-preview-empty">No content. Click Expand to edit.</span>
+        ) : (
+          <div dangerouslySetInnerHTML={{ __html: sanitizeHtml(value) }} />
+        )}
+      </div>
+      <button onClick={onExpand} className="rte-preview-expand-btn" title={`Open full editor for ${label}`}>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/>
+        </svg>
+        Expand Editor
+      </button>
+    </div>
+  );
+}
+
+function RichTextEditorModal({ isOpen, label, value, onChange, onClose }) {
+  const rteRef = useRef(null);
+  const [maximized, setMaximized] = useState(false);
+
+  const toolbarSettings = {
+    items: [
+      'Bold', 'Italic', 'Underline', 'StrikeThrough', '|',
+      'FontName', 'FontSize', 'FontColor', 'BackgroundColor', '|',
+      'Formats', 'Alignments', '|',
+      'OrderedList', 'UnorderedList', '|',
+      'Outdent', 'Indent', '|',
+      'CreateLink', '|',
+      'ClearFormat', '|',
+      'Undo', 'Redo'
+    ]
+  };
+
+  const handleDone = () => {
+    if (rteRef.current) {
+      const html = rteRef.current.value || '';
+      onChange(html);
+    }
+    setMaximized(false);
+    onClose();
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div className="rte-modal-overlay" onClick={handleDone}>
+      <div className={`rte-modal${maximized ? ' rte-modal-maximized' : ''}`} onClick={(e) => e.stopPropagation()}>
+        <div className="rte-modal-header">
+          <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: '#333' }}>{label}</h3>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+            <button onClick={() => setMaximized(prev => !prev)} className="rte-modal-header-btn" title={maximized ? 'Restore' : 'Maximize'}>
+              {maximized ? (
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor">
+                  <rect x="3" y="0" width="11" height="11" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5"/>
+                  <rect x="0" y="3" width="11" height="11" rx="1.5" fill="white" stroke="currentColor" strokeWidth="1.5"/>
+                </svg>
+              ) : (
+                <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor">
+                  <rect x="1" y="1" width="12" height="12" rx="1.5" fill="none" stroke="currentColor" strokeWidth="1.5"/>
+                </svg>
+              )}
+            </button>
+            <button onClick={handleDone} className="rte-modal-header-btn rte-modal-close-btn">&times;</button>
+          </div>
+        </div>
+        <div className="rte-modal-body">
+          <RichTextEditorComponent
+            ref={rteRef}
+            value={value || ''}
+            toolbarSettings={toolbarSettings}
+            height="100%"
+            placeholder={`Enter ${label.toLowerCase()}...`}
+            saveInterval={0}
+          >
+            <RTEInject services={[HtmlEditor, RTEToolbar, RTELink, RTEQuickToolbar]} />
+          </RichTextEditorComponent>
+        </div>
+        <div className="rte-modal-footer">
+          <button className="save-btn" onClick={handleDone} style={{ padding: '8px 24px' }}>Done</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const REVISION_CAUSE_OPTIONS = ['Internal', 'Customer', 'Vendor'];
+const REVISION_DOC_TYPE_OPTIONS = ['Change Order', 'RFI', 'Customer Letter', 'NCR'];
+const EFFECT_ANALYSIS_OPTIONS = ['Scrap and Replace', 'Modify', 'Use As-Is'];
+const PROJECT_PHASE_OPTIONS = ['In Design', 'In Construction', 'In Installation', 'Installed'];
+const YES_NO_OPTIONS = ['Yes', 'No'];
+const PRIORITY_OPTIONS = ['Low', 'Normal', 'High', 'Urgent'];
+
+/** Returns { PriceChange, ScheduleChange } to pre-fill per approved matrix, or null when effect is incomplete. */
+function getCommercialFromEffect(phase, itemsUnderConstruction, itemsManufactured, itemsDelivered) {
+  if (phase === 'In Design') {
+    return { PriceChange: 'No', ScheduleChange: 'No' };
+  }
+  const a = itemsUnderConstruction || '';
+  const b = itemsManufactured || '';
+  const c = itemsDelivered || '';
+  const hasScrap = [a, b, c].some(v => v === 'Scrap and Replace');
+  const hasModify = [a, b, c].some(v => v === 'Modify');
+  const allUseAsIs = [a, b, c].every(v => v === 'Use As-Is');
+  // In Construction: Scrap → Yes/Yes; Use As-Is or Modify → No/No; else incomplete
+  if (phase === 'In Construction') {
+    if (hasScrap) return { PriceChange: 'Yes', ScheduleChange: 'Yes' };
+    if (allUseAsIs || hasModify) return { PriceChange: 'No', ScheduleChange: 'No' };
+    return null;
+  }
+  // In Installation and Installed (same logic): Use As-Is → No/No; Scrap or Modify → Yes/Yes
+  if (phase === 'In Installation' || phase === 'Installed') {
+    if (allUseAsIs) return { PriceChange: 'No', ScheduleChange: 'No' };
+    if (hasScrap || hasModify) return { PriceChange: 'Yes', ScheduleChange: 'Yes' };
+    return null;
+  }
+  return null;
+}
+
+/** No longer used for mandatory commercial; all scenarios auto-fill per matrix. Kept for any legacy callers. */
+function isModifyNoScrap() {
+  return false;
+}
+
+const DEFAULT_REVISION_FORM = {
+  RevisionType: 'drawingCorrection',
+  RevisionCause: '',
+  RevisionDocType: '',
+  RevisionDocNumber: '',
+  RevisionHours: 0,
+  RevisionDescription: '',
+  ItemsUnderConstruction: '',
+  ItemsManufactured: '',
+  ItemsDelivered: '',
+  ProjectPhase: '',
+  PriceChange: '',
+  ScheduleChange: '',
+  RevisionPriority: 'Normal'
+};
+
+/** Defaults for create mode (Released doc): all fields locked, valid so Create Revision passes validation */
+const DEFAULT_CREATE_REVISION_FORM = {
+  ...DEFAULT_REVISION_FORM,
+  ProjectPhase: 'In Design',
+  ItemsUnderConstruction: 'Use As-Is',
+  ItemsManufactured: 'Use As-Is',
+  ItemsDelivered: 'Use As-Is',
+  PriceChange: 'No',
+  ScheduleChange: 'No',
+  RevisionPriority: 'Normal'
+};
+
+function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefix, onNavigateToEcr }) {
   const [showSubmittalModal, setShowSubmittalModal] = useState(false);
   const [selectedDocuments, setSelectedDocuments] = useState([]);
   const [selectedSubmittalItem, setSelectedSubmittalItem] = useState(null);
@@ -50,10 +211,14 @@ function DataGrid({ projectId }) {
   const [showTaskModal, setShowTaskModal] = useState(false);
   const [selectedTaskForAssign, setSelectedTaskForAssign] = useState(null);
   const [taskDocsToAssign, setTaskDocsToAssign] = useState([]);
-  const [showReviseModal, setShowReviseModal] = useState(false);
-  const [reviseRecord, setReviseRecord] = useState(null);
-  const [showCancelRevModal, setShowCancelRevModal] = useState(false);
-  const [cancelRevRecord, setCancelRevRecord] = useState(null);
+  const [showRevisionModal, setShowRevisionModal] = useState(false);
+  const [revisionModalMode, setRevisionModalMode] = useState(null);
+  const [revisionRecord, setRevisionRecord] = useState(null);
+  const [revisionFormData, setRevisionFormData] = useState({ ...DEFAULT_REVISION_FORM });
+  const [revisionEditorOpen, setRevisionEditorOpen] = useState(false);
+  const [showEcrChooser, setShowEcrChooser] = useState(false);
+  const [ecrChooserDoc, setEcrChooserDoc] = useState(null);
+  const [gridSelectionSummary, setGridSelectionSummary] = useState({ count: 0, singleStatus: null, hasInProgress: false });
   const gridRef = useRef(null);
   const groupsRef = useRef([]);
   const documentTypesRef = useRef([]);
@@ -67,6 +232,21 @@ function DataGrid({ projectId }) {
     setNotification({ message, type });
     setTimeout(() => setNotification(null), 6000);
   };
+
+  // Normalize document status for comparison (trim, collapse spaces)
+  const normalizeDocStatus = (s) => (s || '').trim().replace(/\s+/g, ' ');
+
+  // Update toolbar-driving selection summary from grid selection (rowSelected, rowDeselected, dataBound)
+  const updateGridSelectionSummary = useCallback(() => {
+    if (!gridRef.current) return;
+    const selected = gridRef.current.getSelectedRecords() || [];
+    const count = selected.length;
+    const singleStatus = count === 1 && selected[0]
+      ? normalizeDocStatus(selected[0].DocumentStatus)
+      : null;
+    const hasInProgress = selected.some(r => normalizeDocStatus(r.DocumentStatus) === 'In Progress');
+    setGridSelectionSummary({ count, singleStatus, hasInProgress });
+  }, []);
 
   // Save current grid visual state (scroll position + collapsed groups)
   const saveGridState = useCallback(() => {
@@ -190,6 +370,22 @@ function DataGrid({ projectId }) {
     if (showObsolete) return documentData;
     return documentData.filter(d => d.DocumentStatus !== 'Obsolete' && d.DocumentStatus !== 'Cancelled');
   }, [documentData, showObsolete]);
+
+  // Resolve document Id from a grid row (handles Id/id and lookup by DocNumber+RevInternal when grid omits Id)
+  const resolveDocumentId = useCallback((row, dataSource) => {
+    const id = row?.Id ?? row?.id;
+    const num = id != null ? Number(id) : NaN;
+    if (Number.isInteger(num) && num > 0) return num;
+    if (!dataSource || !Array.isArray(dataSource)) return null;
+    const match = dataSource.find(
+      d => String(d?.DocNumber) === String(row?.DocNumber)
+        && String(d?.RevInternal || '') === String(row?.RevInternal || '')
+        && (row?.GroupNumber == null || row?.GroupId == null || String(d?.GroupNumber) === String(row?.GroupNumber) || d?.GroupId === row?.GroupId)
+    );
+    const resolved = match?.Id ?? match?.id;
+    const n = resolved != null ? Number(resolved) : NaN;
+    return Number.isInteger(n) && n > 0 ? n : null;
+  }, []);
 
   const iconStyle = (color) => ({
     fontSize: '18px',
@@ -353,9 +549,18 @@ function DataGrid({ projectId }) {
     }
   };
 
-  // Revise document handler - opens confirmation modal
+  const closeRevisionModal = () => {
+    setShowRevisionModal(false);
+    setRevisionModalMode(null);
+    setRevisionRecord(null);
+    setRevisionFormData({ ...DEFAULT_REVISION_FORM });
+    setRevisionEditorOpen(false);
+  };
+
+  // "Revise" toolbar button -- Released → create new revision; In Revision → edit revision metadata
   const handleReviseDocument = () => {
-    const selectedRecords = gridRef.current.getSelectedRecords();
+    if (!gridRef.current) return;
+    const selectedRecords = gridRef.current.getSelectedRecords() || [];
     if (selectedRecords.length === 0) {
       showNotification('Please select a document to revise.', 'error');
       return;
@@ -365,23 +570,78 @@ function DataGrid({ projectId }) {
       return;
     }
     const doc = selectedRecords[0];
-    if (doc.DocumentStatus !== 'Released') {
-      showNotification('Only Released documents can be revised. Current status: ' + (doc.DocumentStatus || 'Unknown'), 'error');
+    if (!doc || doc.Id == null) {
+      showNotification('Please select a valid document row.', 'error');
       return;
     }
-    setReviseRecord(doc);
-    setShowReviseModal(true);
+    const status = (doc.DocumentStatus || '').trim().replace(/\s+/g, ' ');
+    const isReleased = status === 'Released';
+    const isInRevision = status === 'In Revision' || status === 'InRevision' || status.toLowerCase() === 'in revision';
+    if (!isReleased && !isInRevision) {
+      showNotification('Revise is only available for Released or In Revision documents. Current status: ' + (status || 'Unknown'), 'error');
+      return;
+    }
+    setRevisionRecord(doc);
+    if (isReleased) {
+      setRevisionFormData({ ...DEFAULT_CREATE_REVISION_FORM });
+      setRevisionModalMode('create');
+    } else {
+      setRevisionFormData({
+        RevisionType: doc.RevisionType || 'drawingCorrection',
+        RevisionCause: doc.RevisionCause || '',
+        RevisionDocType: doc.RevisionDocType || '',
+        RevisionDocNumber: doc.RevisionDocNumber || '',
+        RevisionHours: doc.RevisionHours ?? 0,
+        RevisionDescription: doc.RevisionDescription || '',
+        ItemsUnderConstruction: doc.ItemsUnderConstruction || '',
+        ItemsManufactured: doc.ItemsManufactured || '',
+        ItemsDelivered: doc.ItemsDelivered || '',
+        ProjectPhase: doc.ProjectPhase || '',
+        PriceChange: doc.PriceChange || '',
+        ScheduleChange: doc.ScheduleChange || '',
+        RevisionPriority: doc.RevisionPriority || 'Normal'
+      });
+      setRevisionModalMode('edit');
+    }
+    setShowRevisionModal(true);
   };
 
-  const confirmReviseDocument = async () => {
-    if (!reviseRecord) return;
-    const doc = reviseRecord;
-    setShowReviseModal(false);
-    setReviseRecord(null);
+  const validateRevisionForm = () => {
+    const missing = [];
+    if (!revisionFormData.ProjectPhase) missing.push('Project Phase');
+    if (!revisionFormData.ItemsUnderConstruction) missing.push('Items Under Construction');
+    if (!revisionFormData.ItemsManufactured) missing.push('Items Manufactured');
+    if (!revisionFormData.ItemsDelivered) missing.push('Items Delivered');
+    if (missing.length > 0) {
+      showNotification(`Required fields missing: ${missing.join(', ')}.`, 'error');
+      return false;
+    }
+    return true;
+  };
+
+  // Build revision payload with derived Price/Schedule and default Priority (commercial UI removed)
+  const getRevisionPayload = () => {
+    const payload = { ...revisionFormData, RevisionPriority: revisionFormData.RevisionPriority || 'Normal' };
+    const commercial = getCommercialFromEffect(
+      revisionFormData.ProjectPhase,
+      revisionFormData.ItemsUnderConstruction,
+      revisionFormData.ItemsManufactured,
+      revisionFormData.ItemsDelivered
+    );
+    if (commercial) Object.assign(payload, commercial);
+    return payload;
+  };
+
+  // "Create Revision" -- POST /revise with metadata body (create mode only)
+  const handleCreateRevision = async () => {
+    if (!revisionRecord) return;
+    if (!validateRevisionForm()) return;
+    const doc = revisionRecord;
     try {
       const headers = await getAuthHeaders();
       const response = await fetch(`${DOCUMENTS_API}/${doc.Id}/revise`, {
-        method: 'POST', headers
+        method: 'POST', headers,
+        body: JSON.stringify(getRevisionPayload())
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Failed to revise document');
@@ -395,36 +655,37 @@ function DataGrid({ projectId }) {
       }
       showNotification(msg, 'success');
       await fetchDocuments();
+      closeRevisionModal();
     } catch (err) {
       showNotification(err.message, 'error');
     }
   };
 
-  // Cancel revision handler - opens confirmation modal
-  const handleCancelRevision = () => {
-    const selectedRecords = gridRef.current.getSelectedRecords();
-    if (selectedRecords.length === 0) {
-      showNotification('Please select a document revision to cancel.', 'error');
-      return;
+  // "Save" / "Save & Close" -- PATCH /revision-metadata (edit mode only)
+  const handleRevisionSave = async (closeAfterSave = false) => {
+    if (!revisionRecord) return;
+    if (!validateRevisionForm()) return;
+    const doc = revisionRecord;
+    try {
+      const headers = await getAuthHeaders();
+      const response = await fetch(`${DOCUMENTS_API}/${doc.Id}/revision-metadata`, {
+        method: 'PATCH', headers,
+        body: JSON.stringify(getRevisionPayload())
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Failed to save revision metadata');
+      showNotification('Revision metadata saved.', 'success');
+      await fetchDocuments();
+      if (closeAfterSave) closeRevisionModal();
+    } catch (err) {
+      showNotification(err.message, 'error');
     }
-    if (selectedRecords.length > 1) {
-      showNotification('Please select only one document to cancel revision.', 'error');
-      return;
-    }
-    const doc = selectedRecords[0];
-    if (!doc.OriginalDocumentId) {
-      showNotification('This is an original document, not a revision. Cannot cancel revision.', 'error');
-      return;
-    }
-    setCancelRevRecord(doc);
-    setShowCancelRevModal(true);
   };
 
-  const confirmCancelRevision = async () => {
-    if (!cancelRevRecord) return;
-    const doc = cancelRevRecord;
-    setShowCancelRevModal(false);
-    setCancelRevRecord(null);
+  // "Cancel Revision" -- POST /cancel-revision (edit mode only, inside modal)
+  const handleRevisionCancelRevision = async () => {
+    if (!revisionRecord) return;
+    const doc = revisionRecord;
     try {
       const headers = await getAuthHeaders();
       const response = await fetch(`${DOCUMENTS_API}/${doc.Id}/cancel-revision`, {
@@ -443,28 +704,121 @@ function DataGrid({ projectId }) {
         }
       }
       showNotification(msg, 'success');
-      // Clear cache to force refresh after deletion
       prevDataJsonRef.current = null;
       await fetchDocuments();
+      closeRevisionModal();
     } catch (err) {
       showNotification(err.message, 'error');
     }
   };
 
+  const handleEngChangeRequest = () => {
+    const pid = projectId != null ? Number(projectId) : null;
+    if (!pid || !Number.isInteger(pid) || pid < 1) {
+      showNotification('Please select a project first.', 'error');
+      return;
+    }
+    const selectedRecords = gridRef.current.getSelectedRecords() || [];
+    const dataSource = filteredDocuments;
+    // Resolve document Id from each row (grid may return Id, id, or we lookup by DocNumber/RevInternal/GroupNumber)
+    const validDocs = selectedRecords
+      .map(row => {
+        const id = resolveDocumentId(row, dataSource);
+        if (id == null) return null;
+        return { ...row, Id: id };
+      })
+      .filter(Boolean);
+    if (validDocs.length === 0) {
+      showNotification(
+        selectedRecords.length === 0
+          ? 'Please select one or more documents for the engineering change request.'
+          : 'DocumentId is required and must be a positive integer. Please select document rows only (not group headers).',
+        'error'
+      );
+      return;
+    }
+    setEcrChooserDoc(validDocs);
+    setShowEcrChooser(true);
+  };
+
+  const handleEcrCreateNew = async () => {
+    if (!ecrChooserDoc) return;
+    const docs = Array.isArray(ecrChooserDoc) ? ecrChooserDoc : [ecrChooserDoc];
+    const pid = projectId != null ? Number(projectId) : null;
+    const docIds = docs
+      .map(d => {
+        const id = d?.Id ?? d?.id;
+        const n = id != null ? Number(id) : NaN;
+        return Number.isInteger(n) && n > 0 ? n : null;
+      })
+      .filter(Boolean);
+    if (!pid || !Number.isInteger(pid) || pid < 1) {
+      showNotification('Project is required. Please select a project and try again.', 'error');
+      return;
+    }
+    if (docIds.length === 0) {
+      showNotification('DocumentId is required and must be a positive integer. Please select document rows only (not group headers).', 'error');
+      return;
+    }
+    try {
+      const headers = await getAuthHeaders();
+      const response = await fetch(ECRS_API, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          ProjectId: pid,
+          DocumentIds: docIds,
+          RequestDate: new Date().toISOString().split('T')[0],
+          Status: 'Draft'
+        })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'Failed to create ECR');
+      setShowEcrChooser(false);
+      setEcrChooserDoc(null);
+      if (onNavigateToEcr) onNavigateToEcr(docs[0].Id, result.Id);
+    } catch (err) {
+      showNotification(err.message || 'Failed to create engineering change request.', 'error');
+    }
+  };
+
+  const handleEcrViewAll = () => {
+    if (!ecrChooserDoc) return;
+    const docs = Array.isArray(ecrChooserDoc) ? ecrChooserDoc : [ecrChooserDoc];
+    const firstId = docs.length > 0 ? docs[0].Id : null;
+    setShowEcrChooser(false);
+    setEcrChooserDoc(null);
+    if (onNavigateToEcr) onNavigateToEcr(firstId, null);
+  };
+
   const filterSettings = { type: 'Excel' };
-  const groupSettings = { columns: ['GroupNumber'], showDropArea: true, showGroupedColumn: true };
-  const toolbar = [
-    { text: 'Release Document', tooltipText: 'Release selected document with PDF', id: 'releaseDocument', prefixIcon: 'e-circle-check' },
-    { text: 'Revise', tooltipText: 'Create a new revision of the selected document', id: 'reviseDocument', prefixIcon: 'e-edit' },
-    { text: 'Cancel Revision', tooltipText: 'Cancel the selected revision and rollback', id: 'cancelRevision', prefixIcon: 'e-undo' },
-    'Add', 'Edit', 'Delete', 'Update', 'Cancel',
-    { text: 'Assign Submittal', id: 'assignSubmittal' },
-    { text: 'Remove Submittal', id: 'removeSubmittal' },
-    { text: 'Assign Task', id: 'assignTask' },
-    { text: 'Remove Task', id: 'removeTask' },
-    { text: 'Expand All', tooltipText: 'Expand All Groups', id: 'expandAll', prefixIcon: 'e-expand' },
-    { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse' }
-  ];
+  const groupSettings = { columns: ['GroupNumber'], showDropArea: true, showGroupedColumn: false };
+
+  // Dynamic toolbar: Release only when single In Progress; Edit/Update/Delete hidden when single Released/Obsolete/Cancelled; Revise/ECR hidden when any selected is In Progress
+  const toolbar = useMemo(() => {
+    const { count, singleStatus, hasInProgress } = gridSelectionSummary;
+    const showRelease = count === 1 && singleStatus === 'In Progress';
+    const hideEditUpdate = count === 1 && singleStatus && ['Released', 'Obsolete', 'Cancelled'].includes(singleStatus);
+    const showReviseAndEcr = count >= 1 && !hasInProgress;
+    const items = [
+      'Add',
+      ...(hideEditUpdate ? [] : ['Edit']),
+      ...(hideEditUpdate ? [] : ['Delete']),
+      ...(hideEditUpdate ? [] : ['Update']),
+      'Cancel',
+      ...(showRelease ? [{ text: 'Release Document', tooltipText: 'Release selected document with PDF', id: 'releaseDocument', prefixIcon: 'e-circle-check' }] : []),
+      ...(showReviseAndEcr ? [{ text: 'Revise', tooltipText: 'Create revision (Released) or edit revision metadata (In Revision)', id: 'reviseDocument', prefixIcon: 'e-edit' }] : []),
+      ...(showReviseAndEcr ? [{ text: 'Eng. Change Request', tooltipText: 'Create an engineering change request for the selected document', id: 'engChangeRequest', prefixIcon: 'e-edit' }] : []),
+      { text: 'Assign Submittal', id: 'assignSubmittal' },
+      { text: 'Remove Submittal', id: 'removeSubmittal' },
+      { text: 'Assign Task', id: 'assignTask' },
+      { text: 'Remove Task', id: 'removeTask' },
+      { text: 'Expand All', tooltipText: 'Expand All Groups', id: 'expandAll', prefixIcon: 'e-expand' },
+      { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse' }
+    ];
+    return items;
+  }, [gridSelectionSummary]);
+
   const editSettings = { allowEditing: true, allowAdding: true, allowDeleting: true };
 
   const groupEdit = {
@@ -657,8 +1011,8 @@ function DataGrid({ projectId }) {
       setShowReleaseModal(true);
     } else if (args.item.id === 'reviseDocument') {
       handleReviseDocument();
-    } else if (args.item.id === 'cancelRevision') {
-      handleCancelRevision();
+    } else if (args.item.id === 'engChangeRequest') {
+      handleEngChangeRequest();
     } else if (args.item.id === 'expandAll') {
       if (gridRef.current.currentViewData && gridRef.current.currentViewData.length > 0) {
         gridRef.current.groupModule.expandAll();
@@ -919,6 +1273,7 @@ function DataGrid({ projectId }) {
   const handleDataBound = useCallback(() => {
     if (!gridRef.current) return;
     gridRef.current.hideSpinner();
+    updateGridSelectionSummary();
 
     // Fix template rendering in grouped grid on first data load
     if (initialLoadRef.current) {
@@ -962,7 +1317,7 @@ function DataGrid({ projectId }) {
         }
       }, 150);
     }
-  }, []);
+  }, [updateGridSelectionSummary]);
 
   // Prevent editing Released/Obsolete documents AND handle save with API validation
   const handleActionBegin = async (args) => {
@@ -1027,8 +1382,9 @@ function DataGrid({ projectId }) {
   };
 
   return (
-    <div className='control-pane'>
-      <div className='control-section'>
+    <div className="control-pane">
+      <div className="documents-page">
+        <div className="documents-main control-section">
         {notification && (
           <div className={`notification-banner ${notification.type}`}>
             <span>{notification.message}</span>
@@ -1084,7 +1440,9 @@ function DataGrid({ projectId }) {
           actionComplete={handleActionComplete}
           actionBegin={handleActionBegin}
           dataBound={handleDataBound}
-          selectionSettings={{ type: 'Multiple', enableSimpleMultiRowSelection: true }}
+          rowSelected={updateGridSelectionSummary}
+          rowDeselected={updateGridSelectionSummary}
+          selectionSettings={{ type: 'Multiple', enableSimpleMultiRowSelection: false }}
         >
           <ColumnsDirective>
             <ColumnDirective field='Id' headerText='ID' width='60' textAlign='Right' isPrimaryKey={true} visible={false} />
@@ -1117,8 +1475,9 @@ function DataGrid({ projectId }) {
           </ColumnsDirective>
           <Inject services={[Sort, Toolbar, Filter, Edit, Resize, Selection, Group]} />
         </GridComponent>
+        </div>
       </div>
-      
+
       {/* Submittal Assignment Modal */}
       {showSubmittalModal && (
         <div className="submittal-modal-overlay" onClick={handleOverlayClick}>
@@ -1256,31 +1615,39 @@ function DataGrid({ projectId }) {
               backgroundColor: '#fafafa', marginBottom: '16px'
             }}>
               {releaseRecord.ReleaseDocLink ? (
-                <>
-                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" style={{ color: '#d32f2f', flexShrink: 0 }}>
-                    <path d="M14 2H6C4.9 2 4 2.9 4 4V20C4 21.1 4.9 22 6 22H18C19.1 22 20 21.1 20 20V8L14 2Z" fill="currentColor" opacity="0.3"/>
-                    <path d="M14 2V8H20L14 2Z" fill="currentColor"/>
-                    <text x="12" y="17" fontSize="6" fontWeight="bold" fill="currentColor" textAnchor="middle">PDF</text>
-                  </svg>
-                  <span style={{ fontSize: '13px', color: '#333', fontWeight: '500', flex: 1 }}>Release PDF Attached</span>
-                  <div onClick={handleReleaseDocView} style={{ cursor: 'pointer', padding: '4px' }} title="View PDF">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style={{ color: '#1976d2' }}>
-                      <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z" fill="currentColor"/>
-                    </svg>
-                  </div>
-                  <div onClick={() => document.getElementById('release-doc-upload')?.click()} style={{ cursor: 'pointer', padding: '4px' }} title="Replace PDF">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style={{ color: '#616161' }}>
-                      <path d="M14 2H6C4.9 2 4 2.9 4 4V20C4 21.1 4.9 22 6 22H18C19.1 22 20 21.1 20 20V8L14 2Z" fill="currentColor" opacity="0.2"/>
-                      <path d="M14 2V8H20L14 2Z" fill="currentColor" opacity="0.4"/>
-                      <path d="M12 11V17M12 11L9 14M12 11L15 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-                    </svg>
-                  </div>
-                  <div onClick={handleReleaseDocDelete} style={{ cursor: 'pointer', padding: '4px' }} title="Delete PDF">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style={{ color: '#d32f2f' }}>
-                      <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" fill="currentColor"/>
-                    </svg>
-                  </div>
-                </>
+                (() => {
+                  const releaseDocStatus = (releaseRecord.DocumentStatus || '').trim().replace(/\s+/g, ' ');
+                  const isReleased = releaseDocStatus === 'Released';
+                  return (
+                    <>
+                      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" style={{ color: '#d32f2f', flexShrink: 0 }}>
+                        <path d="M14 2H6C4.9 2 4 2.9 4 4V20C4 21.1 4.9 22 6 22H18C19.1 22 20 21.1 20 20V8L14 2Z" fill="currentColor" opacity="0.3"/>
+                        <path d="M14 2V8H20L14 2Z" fill="currentColor"/>
+                        <text x="12" y="17" fontSize="6" fontWeight="bold" fill="currentColor" textAnchor="middle">PDF</text>
+                      </svg>
+                      <span style={{ fontSize: '13px', color: '#333', fontWeight: '500', flex: 1 }}>Release PDF Attached</span>
+                      <div onClick={handleReleaseDocView} style={{ cursor: 'pointer', padding: '4px' }} title="View PDF">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style={{ color: '#1976d2' }}>
+                          <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z" fill="currentColor"/>
+                        </svg>
+                      </div>
+                      <div onClick={() => document.getElementById('release-doc-upload')?.click()} style={{ cursor: 'pointer', padding: '4px' }} title="Replace PDF">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style={{ color: '#616161' }}>
+                          <path d="M14 2H6C4.9 2 4 2.9 4 4V20C4 21.1 4.9 22 6 22H18C19.1 22 20 21.1 20 20V8L14 2Z" fill="currentColor" opacity="0.2"/>
+                          <path d="M14 2V8H20L14 2Z" fill="currentColor" opacity="0.4"/>
+                          <path d="M12 11V17M12 11L9 14M12 11L15 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                        </svg>
+                      </div>
+                      {!isReleased && (
+                        <div onClick={handleReleaseDocDelete} style={{ cursor: 'pointer', padding: '4px' }} title="Delete PDF">
+                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style={{ color: '#d32f2f' }}>
+                            <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" fill="currentColor"/>
+                          </svg>
+                        </div>
+                      )}
+                    </>
+                  );
+                })()
               ) : (
                 <>
                   <span style={{ fontSize: '13px', color: '#999', flex: 1 }}>Upload a PDF to release this document</span>
@@ -1307,81 +1674,313 @@ function DataGrid({ projectId }) {
         </div>
       )}
 
-      {/* Revise Document Confirmation Modal */}
-      {showReviseModal && reviseRecord && (
+      {/* Revision Form Modal */}
+      {showRevisionModal && revisionRecord && (() => {
+        const docStatus = (revisionRecord.DocumentStatus || '').trim().replace(/\s+/g, ' ');
+        const isInRevision = docStatus === 'In Revision' || docStatus === 'InRevision' || docStatus.toLowerCase() === 'in revision';
+        // Lock all fields when Released (create mode); in edit mode lock when document is not In Revision
+        const isRevisionFormLocked = revisionModalMode === 'create' || (revisionModalMode === 'edit' && !isInRevision);
+        return (
         <div style={{
           position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
           backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 10000,
-          display: 'flex', justifyContent: 'center', alignItems: 'center'
-        }} onClick={() => { setShowReviseModal(false); setReviseRecord(null); }}>
+          display: 'flex', justifyContent: 'center', alignItems: 'flex-start',
+          paddingTop: '40px', overflowY: 'auto'
+        }} onClick={closeRevisionModal}>
           <div style={{
-            backgroundColor: '#fff', borderRadius: '8px', padding: '24px',
-            width: '460px', maxWidth: '90vw', boxShadow: '0 8px 32px rgba(0,0,0,0.3)'
+            backgroundColor: '#fff', borderRadius: '8px', padding: '0',
+            width: '920px', maxWidth: '95vw', boxShadow: '0 8px 32px rgba(0,0,0,0.3)',
+            marginBottom: '40px'
           }} onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ margin: '0 0 20px 0', fontSize: '18px', color: '#333', borderBottom: '1px solid #eee', paddingBottom: '12px' }}>
-              Revise Document
-            </h3>
-            <p style={{ margin: '0 0 12px 0', fontSize: '14px', color: '#555' }}>
-              <strong>{reviseRecord.DocNumber} Rev {reviseRecord.RevInternal}</strong> &mdash; {reviseRecord.DocTitle}
-            </p>
-            <p style={{ margin: '0 0 8px 0', fontSize: '13px', color: '#666' }}>This will:</p>
-            <ul style={{ margin: '0 0 20px 0', paddingLeft: '20px', fontSize: '13px', color: '#555', lineHeight: '1.7' }}>
-              <li>Set the current revision to <strong>Obsolete</strong></li>
-              <li>Create a new revision with status <strong>In Revision</strong></li>
-              <li>Update submittal linkages if applicable</li>
-            </ul>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', borderTop: '1px solid #eee', paddingTop: '16px' }}>
-              <button onClick={() => { setShowReviseModal(false); setReviseRecord(null); }}
-                style={{ padding: '8px 20px', fontSize: '14px', cursor: 'pointer', borderRadius: '4px', border: '1px solid #ccc', backgroundColor: '#f5f5f5', color: '#333' }}>
-                Cancel
-              </button>
-              <button onClick={confirmReviseDocument}
-                style={{ padding: '8px 20px', fontSize: '14px', cursor: 'pointer', borderRadius: '4px', border: '1px solid #1976d2', backgroundColor: '#1976d2', color: '#fff' }}>
-                Confirm
-              </button>
+            {notification && (
+              <div className={`notification-banner ${notification.type}`} style={{ margin: 0, borderRadius: '8px 8px 0 0' }}>
+                <span>{notification.message}</span>
+                <button className="close-btn" onClick={() => setNotification(null)}>&times;</button>
+              </div>
+            )}
+            {/* Header */}
+            <div style={{ padding: '16px 24px', borderBottom: '1px solid #e0e0e0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ margin: 0, fontSize: '18px', color: '#333' }}>
+                {revisionModalMode === 'create' ? 'Create Revision' : 'Edit Revision'} &mdash; {[revisionRecord.DocumentNumberPrefix ?? projectDocumentNumberPrefix, revisionRecord.DocNumber, revisionRecord.DocTypeId, revisionRecord.RevInternal].filter(Boolean).join(' - ')}
+              </h3>
+              <button type="button" className="rfi-modal-close" onClick={closeRevisionModal} aria-label="Close">&times;</button>
             </div>
-          </div>
-        </div>
-      )}
 
-      {/* Cancel Revision Confirmation Modal */}
-      {showCancelRevModal && cancelRevRecord && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 10000,
-          display: 'flex', justifyContent: 'center', alignItems: 'center'
-        }} onClick={() => { setShowCancelRevModal(false); setCancelRevRecord(null); }}>
-          <div style={{
-            backgroundColor: '#fff', borderRadius: '8px', padding: '24px',
-            width: '460px', maxWidth: '90vw', boxShadow: '0 8px 32px rgba(0,0,0,0.3)'
-          }} onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ margin: '0 0 20px 0', fontSize: '18px', color: '#c62828', borderBottom: '1px solid #eee', paddingBottom: '12px' }}>
-              Cancel Revision
-            </h3>
-            <p style={{ margin: '0 0 12px 0', fontSize: '14px', color: '#555' }}>
-              <strong>{cancelRevRecord.DocNumber} Rev {cancelRevRecord.RevInternal}</strong> &mdash; {cancelRevRecord.DocTitle}
-            </p>
-            <p style={{ margin: '0 0 8px 0', fontSize: '13px', color: '#666' }}>This will:</p>
-            <ul style={{ margin: '0 0 20px 0', paddingLeft: '20px', fontSize: '13px', color: '#555', lineHeight: '1.7' }}>
-              <li>Set this revision to <strong>Cancelled</strong></li>
-              <li>Restore the previous revision from Obsolete to <strong>Released</strong></li>
-              <li>Rollback submittal changes if applicable</li>
-            </ul>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', borderTop: '1px solid #eee', paddingTop: '16px' }}>
-              <button onClick={() => { setShowCancelRevModal(false); setCancelRevRecord(null); }}
-                style={{ padding: '8px 20px', fontSize: '14px', cursor: 'pointer', borderRadius: '4px', border: '1px solid #ccc', backgroundColor: '#f5f5f5', color: '#333' }}>
+            {/* Form Body */}
+            <div style={{ padding: '20px 24px' }}>
+              {/* Revision Type toggle + Project Phase */}
+              <div style={{ marginBottom: '16px' }}>
+                <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '6px' }}>Revision Type</label>
+                <div className="revision-type-toggle">
+                  <button type="button"
+                    disabled={isRevisionFormLocked}
+                    className={revisionFormData.RevisionType === 'drawingCorrection' ? 'active' : ''}
+                    onClick={() => !isRevisionFormLocked && setRevisionFormData(prev => ({ ...prev, RevisionType: 'drawingCorrection' }))}>
+                    Drawing Correction
+                  </button>
+                  <button type="button"
+                    disabled={isRevisionFormLocked}
+                    className={revisionFormData.RevisionType === 'projectModification' ? 'active' : ''}
+                    onClick={() => !isRevisionFormLocked && setRevisionFormData(prev => ({ ...prev, RevisionType: 'projectModification' }))}>
+                    Project Modification
+                  </button>
+                </div>
+                <div style={{ marginTop: '12px' }}>
+                  <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '4px' }}>Project Phase <span style={{ color: '#c00' }}>*</span></label>
+                  <select value={revisionFormData.ProjectPhase}
+                    disabled={isRevisionFormLocked}
+                    onChange={(e) => {
+                      const phase = e.target.value;
+                      setRevisionFormData(prev => {
+                        const next = { ...prev, ProjectPhase: phase };
+                        if (phase === 'In Design') {
+                          next.ItemsUnderConstruction = 'Use As-Is';
+                          next.ItemsManufactured = 'Use As-Is';
+                          next.ItemsDelivered = 'Use As-Is';
+                          next.PriceChange = 'No';
+                          next.ScheduleChange = 'No';
+                          return next;
+                        }
+                        const commercial = getCommercialFromEffect(phase, prev.ItemsUnderConstruction, prev.ItemsManufactured, prev.ItemsDelivered);
+                        if (commercial) Object.assign(next, commercial);
+                        return next;
+                      });
+                    }}
+                    style={{ width: '100%', maxWidth: '280px', padding: '6px 8px', fontSize: '13px', border: '1px solid #ddd', borderRadius: '4px', ...(isRevisionFormLocked && { background: '#f5f5f5', cursor: 'not-allowed' }) }}>
+                    <option value="">-- Select --</option>
+                    {PROJECT_PHASE_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
+                  </select>
+                </div>
+              </div>
+
+              {/* Top row: Revision Cause, Document Type, Document Number, Hours */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 120px', gap: '12px', marginBottom: '16px' }}>
+                <div>
+                  <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '4px' }}>Revision Cause</label>
+                  <select value={revisionFormData.RevisionCause}
+                    disabled={isRevisionFormLocked}
+                    onChange={(e) => setRevisionFormData(prev => ({ ...prev, RevisionCause: e.target.value }))}
+                    style={{ width: '100%', padding: '6px 8px', fontSize: '13px', border: '1px solid #ccc', borderRadius: '4px', ...(isRevisionFormLocked && { background: '#f5f5f5', cursor: 'not-allowed' }) }}>
+                    <option value="">-- Select --</option>
+                    {REVISION_CAUSE_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '4px' }}>Document Type</label>
+                  <select value={revisionFormData.RevisionDocType}
+                    disabled={isRevisionFormLocked}
+                    onChange={(e) => setRevisionFormData(prev => ({ ...prev, RevisionDocType: e.target.value }))}
+                    style={{ width: '100%', padding: '6px 8px', fontSize: '13px', border: '1px solid #ccc', borderRadius: '4px', ...(isRevisionFormLocked && { background: '#f5f5f5', cursor: 'not-allowed' }) }}>
+                    <option value="">-- Select --</option>
+                    {REVISION_DOC_TYPE_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '4px' }}>Document Number</label>
+                  <input type="text" value={revisionFormData.RevisionDocNumber}
+                    readOnly={isRevisionFormLocked}
+                    onChange={(e) => setRevisionFormData(prev => ({ ...prev, RevisionDocNumber: e.target.value }))}
+                    placeholder="NC or design request #"
+                    style={{ width: '100%', padding: '6px 8px', fontSize: '13px', border: '1px solid #ccc', borderRadius: '4px', boxSizing: 'border-box', ...(isRevisionFormLocked && { background: '#f5f5f5', cursor: 'not-allowed' }) }} />
+                </div>
+                <div>
+                  <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '4px' }}>Hours</label>
+                  <input type="number" min="0" value={revisionFormData.RevisionHours}
+                    readOnly={isRevisionFormLocked}
+                    onChange={(e) => setRevisionFormData(prev => ({ ...prev, RevisionHours: parseFloat(e.target.value) || 0 }))}
+                    style={{ width: '100%', padding: '6px 8px', fontSize: '13px', border: '1px solid #ccc', borderRadius: '4px', boxSizing: 'border-box', ...(isRevisionFormLocked && { background: '#f5f5f5', cursor: 'not-allowed' }) }} />
+                </div>
+              </div>
+
+              {/* Middle: Description */}
+              <div style={{ marginBottom: '16px' }}>
+                <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '4px' }}>Description (optional)</label>
+                <RichTextPreview
+                  value={revisionFormData.RevisionDescription}
+                  label="Revision Description"
+                  onExpand={isRevisionFormLocked ? undefined : () => setRevisionEditorOpen(true)}
+                />
+              </div>
+
+              {/* Effect Analysis (mandatory); Price/Schedule derived from phase + effect, not shown */}
+              <div style={{ borderTop: '1px solid #eee', paddingTop: '16px' }}>
+                <div>
+                  <h4 style={{ margin: '0 0 10px 0', fontSize: '13px', fontWeight: 700, color: '#333' }}>Effect Analysis <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></h4>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div>
+                      <label style={{ fontSize: '12px', color: '#555', display: 'block', marginBottom: '2px' }}>Items Under Construction *</label>
+                      <select value={revisionFormData.ItemsUnderConstruction}
+                        disabled={isRevisionFormLocked}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setRevisionFormData(prev => {
+                            const next = { ...prev, ItemsUnderConstruction: v };
+                            if (prev.ProjectPhase === 'In Design') return next;
+                            const commercial = getCommercialFromEffect(prev.ProjectPhase, v, prev.ItemsManufactured, prev.ItemsDelivered);
+                            if (commercial) Object.assign(next, commercial);
+                            return next;
+                          });
+                        }}
+                        style={{ width: '100%', padding: '5px 8px', fontSize: '13px', border: `1px solid ${!revisionFormData.ItemsUnderConstruction ? '#e57373' : '#ccc'}`, borderRadius: '4px', ...(isRevisionFormLocked && { background: '#f5f5f5', cursor: 'not-allowed' }) }}>
+                        <option value="">-- Select --</option>
+                        {EFFECT_ANALYSIS_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '12px', color: '#555', display: 'block', marginBottom: '2px' }}>Items Manufactured *</label>
+                      <select value={revisionFormData.ItemsManufactured}
+                        disabled={isRevisionFormLocked}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setRevisionFormData(prev => {
+                            const next = { ...prev, ItemsManufactured: v };
+                            if (prev.ProjectPhase === 'In Design') return next;
+                            const commercial = getCommercialFromEffect(prev.ProjectPhase, prev.ItemsUnderConstruction, v, prev.ItemsDelivered);
+                            if (commercial) Object.assign(next, commercial);
+                            return next;
+                          });
+                        }}
+                        style={{ width: '100%', padding: '5px 8px', fontSize: '13px', border: `1px solid ${!revisionFormData.ItemsManufactured ? '#e57373' : '#ccc'}`, borderRadius: '4px', ...(isRevisionFormLocked && { background: '#f5f5f5', cursor: 'not-allowed' }) }}>
+                        <option value="">-- Select --</option>
+                        {EFFECT_ANALYSIS_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ fontSize: '12px', color: '#555', display: 'block', marginBottom: '2px' }}>Items Delivered *</label>
+                      <select value={revisionFormData.ItemsDelivered}
+                        disabled={isRevisionFormLocked}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          setRevisionFormData(prev => {
+                            const next = { ...prev, ItemsDelivered: v };
+                            if (prev.ProjectPhase === 'In Design') return next;
+                            const commercial = getCommercialFromEffect(prev.ProjectPhase, prev.ItemsUnderConstruction, prev.ItemsManufactured, v);
+                            if (commercial) Object.assign(next, commercial);
+                            return next;
+                          });
+                        }}
+                        style={{ width: '100%', padding: '5px 8px', fontSize: '13px', border: `1px solid ${!revisionFormData.ItemsDelivered ? '#e57373' : '#ccc'}`, borderRadius: '4px', ...(isRevisionFormLocked && { background: '#f5f5f5', cursor: 'not-allowed' }) }}>
+                        <option value="">-- Select --</option>
+                        {EFFECT_ANALYSIS_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Footer - different buttons per mode; edit actions disabled when form locked (status not In Revision) */}
+            <div className="rfi-modal-footer" style={{ padding: '16px 24px' }}>
+              {revisionModalMode === 'edit' && (
+                <button type="button" className="cancel-btn" disabled={isRevisionFormLocked} onClick={handleRevisionCancelRevision} style={{ marginRight: 'auto', color: '#c62828' }}>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <circle cx="12" cy="12" r="10" />
+                    <line x1="15" y1="9" x2="9" y2="15" />
+                    <line x1="9" y1="9" x2="15" y2="15" />
+                  </svg>
+                  Cancel Revision
+                </button>
+              )}
+              {revisionModalMode === 'edit' && isInRevision && (
+                <button type="button" className="save-btn" onClick={() => { setReleaseRecord(revisionRecord); setShowReleaseModal(true); }} style={{ marginRight: '8px' }}>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                    <polyline points="22 4 12 14.01 9 11.01" />
+                  </svg>
+                  Release Document
+                </button>
+              )}
+              <div style={{ flex: 1 }} />
+              <button type="button" className="cancel-btn" onClick={closeRevisionModal}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <line x1="18" y1="6" x2="6" y2="18" />
+                  <line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
                 Cancel
               </button>
-              <button onClick={confirmCancelRevision}
-                style={{ padding: '8px 20px', fontSize: '14px', cursor: 'pointer', borderRadius: '4px', border: '1px solid #c62828', backgroundColor: '#c62828', color: '#fff' }}>
-                Confirm
+              {revisionModalMode === 'create' && (
+                <button type="button" className="save-btn" onClick={handleCreateRevision}>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M17 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm2 16H5V5h11.17L19 7.83V19zm-7-7c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3zM6 6h9v4H6z" />
+                  </svg>
+                  Create Revision
+                </button>
+              )}
+              {revisionModalMode === 'edit' && (
+                <>
+                  <button type="button" className="save-btn" disabled={isRevisionFormLocked} onClick={() => handleRevisionSave(false)}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M17 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm2 16H5V5h11.17L19 7.83V19zm-7-7c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3zM6 6h9v4H6z" />
+                    </svg>
+                    Save
+                  </button>
+                  <button type="button" className="save-btn" disabled={isRevisionFormLocked} onClick={() => handleRevisionSave(true)}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M17 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm2 16H5V5h11.17L19 7.83V19zm-7-7c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3zM6 6h9v4H6z" />
+                    </svg>
+                    Save &amp; Close
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+        );
+      })()}
+
+      {/* Revision Description Rich Text Editor Modal */}
+      <RichTextEditorModal
+        isOpen={revisionEditorOpen}
+        label="Revision Description"
+        value={revisionFormData.RevisionDescription}
+        onChange={(html) => setRevisionFormData(prev => ({ ...prev, RevisionDescription: html }))}
+        onClose={() => setRevisionEditorOpen(false)}
+      />
+
+      {showEcrChooser && ecrChooserDoc && (() => {
+        const docs = Array.isArray(ecrChooserDoc) ? ecrChooserDoc : [ecrChooserDoc];
+        const subtitle = docs.length === 1
+          ? `${docs[0].DocNumber} — ${docs[0].DocTitle || ''}`
+          : `${docs.length} documents selected`;
+        return (
+        <div style={{
+          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+          backgroundColor: 'rgba(0,0,0,0.45)', zIndex: 10000,
+          display: 'flex', justifyContent: 'center', alignItems: 'center'
+        }} onClick={() => { setShowEcrChooser(false); setEcrChooserDoc(null); }}>
+          <div style={{
+            backgroundColor: '#fff', borderRadius: '8px', padding: '0',
+            width: '400px', maxWidth: '90vw', boxShadow: '0 8px 32px rgba(0,0,0,0.3)'
+          }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ padding: '16px 20px', borderBottom: '1px solid #e0e0e0' }}>
+              <h3 style={{ margin: 0, fontSize: '16px', color: '#333' }}>
+                Engineering Change Request
+              </h3>
+              <div style={{ fontSize: '13px', color: '#666', marginTop: '4px' }}>
+                {subtitle}
+              </div>
+            </div>
+            <div style={{ padding: '20px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <button onClick={handleEcrCreateNew}
+                style={{ padding: '10px 16px', fontSize: '14px', cursor: 'pointer', borderRadius: '4px', border: '1px solid #1976d2', backgroundColor: '#1976d2', color: '#fff', fontWeight: 500 }}>
+                Create New Request
+              </button>
+              <button onClick={handleEcrViewAll}
+                style={{ padding: '10px 16px', fontSize: '14px', cursor: 'pointer', borderRadius: '4px', border: '1px solid #1976d2', backgroundColor: '#fff', color: '#1976d2', fontWeight: 500 }}>
+                View All Requests
+              </button>
+              <button onClick={() => { setShowEcrChooser(false); setEcrChooserDoc(null); }}
+                style={{ padding: '10px 16px', fontSize: '14px', cursor: 'pointer', borderRadius: '4px', border: '1px solid #ccc', backgroundColor: '#f5f5f5', color: '#333' }}>
+                Cancel
               </button>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
+
     </div>
   );
 }
 
-export default DataGrid;
+export default Documents;

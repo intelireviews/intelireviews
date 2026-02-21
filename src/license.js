@@ -2,6 +2,6 @@ import { registerLicense } from '@syncfusion/ej2-base';
 
 const LICENSE_KEY =
   process.env.REACT_APP_SYNCFUSION_LICENSE ||
-  'Ngo9BigBOggjGyl/VkR+XU9Ff1RBQmJOYVF2R2VjeFR1fV9DZ0wxOX1dQl9lSXxSfkRqXXdfdXFdTmdXUkY=';
+  'Ngo9BigBOggjHTQxAR8/V1JGaF5cXGpCf1FpRmJGdld5fUVHYVZUTXxa500DNHVRdkdlWX1ccHVVR2VZVUZyV0RWYEs=';
 
 registerLicense(LICENSE_KEY);
