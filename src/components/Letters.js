@@ -631,7 +631,7 @@ function Letters({ selectedProject }) {
 
   return (
     <div className="letters-container">
-      {notification && !modalOpen && (
+      {notification && (
         <div className={`letter-notification ${notification.type}`}>
           <span>{notification.message}</span>
           <button className="close-btn" onClick={() => setNotification(null)}>&times;</button>

@@ -742,15 +742,25 @@ router.patch('/:id/revision-metadata', async (req, res) => {
     const currentDoc = await pool.request()
       .input('id', sql.Int, docId)
       .query(`
-        SELECT d.Id, ds.StatusName AS DocumentStatus
+        SELECT d.Id, d.DocumentStatusId, ds.StatusName AS DocumentStatus
         FROM dbo.Documents d
         LEFT JOIN dbo.DocumentStatus ds ON d.DocumentStatusId = ds.Id
         WHERE d.Id = @id
       `);
     if (currentDoc.recordset.length === 0) return res.status(404).json({ error: 'Document not found' });
-    const status = currentDoc.recordset[0].DocumentStatus;
-    if (status !== 'In Revision' && status !== 'In Progress') {
-      return res.status(400).json({ error: `Cannot update revision metadata for a ${status} document. Only In Revision or In Progress documents can be edited.` });
+    const row = currentDoc.recordset[0];
+    const documentStatusId = row.DocumentStatusId == null ? null : Number(row.DocumentStatusId);
+    const statusLabel = row.DocumentStatus || 'Unknown';
+    // Resolve allowed status IDs by ID only (case-insensitive so DB casing does not matter)
+    const allowedIdsResult = await pool.request().query(`
+      SELECT Id FROM dbo.DocumentStatus
+      WHERE LOWER(LTRIM(RTRIM(CAST(StatusName AS NVARCHAR(150))))) IN (N'in revision', N'in progress')
+    `);
+    const allowedStatusIds = (allowedIdsResult.recordset || []).map(r => Number(r.Id)).filter(n => !Number.isNaN(n));
+    const allowedByStatusId = documentStatusId != null && !Number.isNaN(documentStatusId) &&
+      allowedStatusIds.some(id => id === documentStatusId);
+    if (!allowedByStatusId) {
+      return res.status(400).json({ error: `Cannot update revision metadata for a ${statusLabel} document. Only In Revision or In Progress documents can be edited.` });
     }
 
     if (!meta.RevisionCause || !String(meta.RevisionCause).trim()) {

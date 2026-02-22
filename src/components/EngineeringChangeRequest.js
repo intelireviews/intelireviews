@@ -318,12 +318,20 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
 
   const handleSave = async (closeAfterSave = false) => {
     if (!editingEcr) return;
+    if (!(formData.ChangeType || '').trim()) {
+      showNotif('Change Type is required.', 'error');
+      return;
+    }
     if (!(formData.RequesterType || '').trim()) {
       showNotif('Requested By and Person Requesting are required.', 'error');
       return;
     }
     if (!(formData.RequestedByPerson || '').trim()) {
       showNotif('Requested By and Person Requesting are required.', 'error');
+      return;
+    }
+    if (!(formData.DueDate || '').trim()) {
+      showNotif('Due Date is required.', 'error');
       return;
     }
     const docType = (editingEcr.DocType || '').toLowerCase();
@@ -358,8 +366,16 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
 
   const handleSubmit = async () => {
     if (!editingEcr) return;
+    if (!(formData.ChangeType || '').trim()) {
+      showNotif('Change Type is required to submit.', 'error');
+      return;
+    }
     if (!(formData.RequesterType || '').trim() || !(formData.RequestedByPerson || '').trim()) {
       showNotif('Requested By and Person Requesting are required to submit.', 'error');
+      return;
+    }
+    if (!(formData.DueDate || '').trim()) {
+      showNotif('Due Date is required to submit.', 'error');
       return;
     }
     setSaving(true);
@@ -657,6 +673,12 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
       {showModal && (
         <div className="rfi-modal-overlay" onClick={closeModal}>
           <div className={`rfi-modal${modalMaximized ? ' rfi-modal-maximized' : ''}`} style={{ width: '700px', maxWidth: '95vw' }} onClick={(e) => e.stopPropagation()}>
+            {notification && (
+              <div className={`notification-banner modal-notification ${notification.type}`} style={{ margin: 0, borderRadius: '8px 8px 0 0' }}>
+                <span>{notification.message}</span>
+                <button className="close-btn" onClick={() => setNotification(null)}>&times;</button>
+              </div>
+            )}
             <div className="rfi-modal-window-btns">
               <button
                 className="rfi-modal-maximize"
@@ -764,7 +786,7 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
 
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '16px' }}>
                     <div>
-                      <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '4px' }}>Change Type</label>
+                      <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '4px' }}>Change Type <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></label>
                       <select value={formData.ChangeType}
                         onChange={(e) => {
                           const value = e.target.value;
@@ -774,7 +796,7 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
                             showNotif('Material changes can only be requested for BoM type documents.', 'error');
                           }
                         }}
-                        style={{ width: '100%', padding: '6px 8px', fontSize: '13px', border: '1px solid #ccc', borderRadius: '4px' }}>
+                        style={{ width: '100%', padding: '6px 8px', fontSize: '13px', border: `1px solid ${!(formData.ChangeType || '').trim() ? '#e57373' : '#ccc'}`, borderRadius: '4px' }}>
                         <option value="">-- Select --</option>
                         {CHANGE_TYPE_OPTIONS.map(o => <option key={o} value={o}>{o}</option>)}
                       </select>
@@ -808,10 +830,10 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '16px' }}>
                     <div>
-                      <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '4px' }}>Due Date</label>
+                      <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '4px' }}>Due Date <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></label>
                       <input type="date" value={formData.DueDate || ''}
                         onChange={(e) => setFormData(prev => ({ ...prev, DueDate: e.target.value || '' }))}
-                        style={{ width: '100%', padding: '6px 8px', fontSize: '13px', border: '1px solid #ccc', borderRadius: '4px', boxSizing: 'border-box' }} />
+                        style={{ width: '100%', padding: '6px 8px', fontSize: '13px', border: `1px solid ${!(formData.DueDate || '').trim() ? '#e57373' : '#ccc'}`, borderRadius: '4px', boxSizing: 'border-box' }} />
                     </div>
                   </div>
 
@@ -925,7 +947,7 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
                     )}
                   </button>
                 )}
-                {(formData.Status || '') === 'Requested' && (
+                {(formData.Status || '') === 'Requested' && modalTab === 'responder' && (
                   <>
                     <button type="button" className="save-btn ecr-btn-approve" onClick={handleApprove} disabled={saving}>
                       {saving ? (

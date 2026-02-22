@@ -219,6 +219,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
   const [ecrChooserDoc, setEcrChooserDoc] = useState(null);
   const [gridSelectionSummary, setGridSelectionSummary] = useState({ count: 0, singleStatus: null, hasInProgress: false });
   const [documentData, setDocumentData] = useState([]);
+  const [revisionEditableStatusIds, setRevisionEditableStatusIds] = useState([]);
   const gridRef = useRef(null);
   const groupsRef = useRef([]);
   const documentTypesRef = useRef([]);
@@ -359,6 +360,11 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
           const iconMap = {};
           data.forEach(s => { if (s.Icon) iconMap[s.StatusName] = s.Icon; });
           setDocStatusIcons(iconMap);
+          const editableIds = (data || [])
+            .filter(s => (s.StatusName || '').trim().toLowerCase() === 'in revision' || (s.StatusName || '').trim().toLowerCase() === 'in progress')
+            .map(s => Number(s.Id))
+            .filter(n => !Number.isNaN(n));
+          setRevisionEditableStatusIds(editableIds);
         })
         .catch(() => { /* Error handled silently */ });
     };
@@ -577,7 +583,10 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
     }
     const status = (doc.DocumentStatus || '').trim().replace(/\s+/g, ' ');
     const isReleased = status === 'Released';
-    const isInRevision = status === 'In Revision' || status === 'InRevision' || status.toLowerCase() === 'in revision';
+    const docStatusId = doc.DocumentStatusId != null ? Number(doc.DocumentStatusId) : null;
+    const isInRevisionById = revisionEditableStatusIds.length > 0 && docStatusId != null && !Number.isNaN(docStatusId) && revisionEditableStatusIds.indexOf(docStatusId) !== -1;
+    const isInRevisionByName = status === 'In Revision' || status === 'InRevision' || status.toLowerCase() === 'in revision';
+    const isInRevision = isInRevisionById || (revisionEditableStatusIds.length === 0 && isInRevisionByName);
     if (!isReleased && !isInRevision) {
       showNotification('Revise is only available for Released or In Revision documents. Current status: ' + (status || 'Unknown'), 'error');
       return;
@@ -1484,6 +1493,12 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       {showSubmittalModal && (
         <div className="submittal-modal-overlay" onClick={handleOverlayClick}>
           <div className="submittal-modal">
+            {notification && (
+              <div className={`notification-banner ${notification.type}`} style={{ margin: 0, borderRadius: '8px 8px 0 0' }}>
+                <span>{notification.message}</span>
+                <button className="close-btn" onClick={() => setNotification(null)}>&times;</button>
+              </div>
+            )}
             <div className="submittal-modal-header">
               <div className="submittal-modal-header-content">
                 <h3>Assign Document{selectedDocuments.length > 1 ? 's' : ''} to Submittal Item</h3>
@@ -1543,6 +1558,12 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       {showTaskModal && (
         <div className="submittal-modal-overlay" onClick={closeTaskModal}>
           <div className="submittal-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '750px' }}>
+            {notification && (
+              <div className={`notification-banner ${notification.type}`} style={{ margin: 0, borderRadius: '8px 8px 0 0' }}>
+                <span>{notification.message}</span>
+                <button className="close-btn" onClick={() => setNotification(null)}>&times;</button>
+              </div>
+            )}
             <div className="submittal-modal-header">
               <div className="submittal-modal-header-content">
                 <h3>Assign Document{taskDocsToAssign.length > 1 ? 's' : ''} to Task</h3>
@@ -1602,9 +1623,16 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
           display: 'flex', justifyContent: 'center', alignItems: 'center'
         }} onClick={() => { setShowReleaseModal(false); setReleaseRecord(null); }}>
           <div style={{
-            backgroundColor: '#fff', borderRadius: '8px', padding: '24px',
+            backgroundColor: '#fff', borderRadius: '8px', padding: '0',
             width: '460px', maxWidth: '90vw', boxShadow: '0 8px 32px rgba(0,0,0,0.3)'
           }} onClick={(e) => e.stopPropagation()}>
+            {notification && (
+              <div className={`notification-banner ${notification.type}`} style={{ margin: 0, borderRadius: '8px 8px 0 0' }}>
+                <span>{notification.message}</span>
+                <button className="close-btn" onClick={() => setNotification(null)}>&times;</button>
+              </div>
+            )}
+            <div style={{ padding: '24px' }}>
             <h3 style={{ margin: '0 0 20px 0', fontSize: '18px', color: '#333', borderBottom: '1px solid #eee', paddingBottom: '12px' }}>
               Release Document
             </h3>
@@ -1672,15 +1700,19 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
                 Close
               </button>
             </div>
+            </div>
           </div>
         </div>
       )}
 
       {/* Revision Form Modal */}
       {showRevisionModal && revisionRecord && (() => {
+        const docStatusId = revisionRecord.DocumentStatusId != null ? Number(revisionRecord.DocumentStatusId) : null;
+        const isInRevisionById = revisionEditableStatusIds.length > 0 && docStatusId != null && !Number.isNaN(docStatusId) && revisionEditableStatusIds.indexOf(docStatusId) !== -1;
         const docStatus = (revisionRecord.DocumentStatus || '').trim().replace(/\s+/g, ' ');
-        const isInRevision = docStatus === 'In Revision' || docStatus === 'InRevision' || docStatus.toLowerCase() === 'in revision';
-        // Lock all fields when Released (create mode); in edit mode lock when document is not In Revision
+        const isInRevisionByName = docStatus === 'In Revision' || docStatus === 'InRevision' || docStatus.toLowerCase() === 'in revision';
+        const isInRevision = isInRevisionById || (revisionEditableStatusIds.length === 0 && isInRevisionByName);
+        // Lock all fields when Released (create mode); in edit mode lock when document is not In Revision (by status ID)
         const isRevisionFormLocked = revisionModalMode === 'create' || (revisionModalMode === 'edit' && !isInRevision);
         return (
         <div style={{

@@ -718,9 +718,16 @@ function ContractSections({ projectId }) {
             alignItems: 'center', justifyContent: 'center', zIndex: 10000
           }}>
             <div style={{
-              backgroundColor: '#fff', borderRadius: '8px', padding: '24px',
+              backgroundColor: '#fff', borderRadius: '8px', padding: '0',
               width: '420px', maxWidth: '90vw', boxShadow: '0 8px 32px rgba(0,0,0,0.25)',
             }}>
+              {notification && (
+                <div className={`notification-banner ${notification.type}`} style={{ margin: 0, borderRadius: '8px 8px 0 0' }}>
+                  <span>{notification.message}</span>
+                  <button className="close-btn" onClick={() => setNotification(null)}>&times;</button>
+                </div>
+              )}
+              <div style={{ padding: '24px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '16px' }}>
                 <svg width="22" height="22" viewBox="0 0 24 24" fill="#e65100">
                   <path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/>
@@ -751,6 +758,7 @@ function ContractSections({ projectId }) {
                   Delete
                 </button>
               </div>
+              </div>
             </div>
           </div>
         )}
@@ -763,9 +771,16 @@ function ContractSections({ projectId }) {
             alignItems: 'center', justifyContent: 'center', zIndex: 10000
           }}>
             <div style={{
-              backgroundColor: '#fff', borderRadius: '8px', padding: '24px',
+              backgroundColor: '#fff', borderRadius: '8px', padding: '0',
               width: '480px', maxWidth: '90vw', boxShadow: '0 8px 32px rgba(0,0,0,0.25)',
             }}>
+              {notification && (
+                <div className={`notification-banner ${notification.type}`} style={{ margin: 0, borderRadius: '8px 8px 0 0' }}>
+                  <span>{notification.message}</span>
+                  <button className="close-btn" onClick={() => setNotification(null)}>&times;</button>
+                </div>
+              )}
+              <div style={{ padding: '24px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="#d32f2f">
                   <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/>
@@ -833,6 +848,7 @@ function ContractSections({ projectId }) {
                   Remove
                 </button>
               </div>
+              </div>
             </div>
           </div>
         )}
@@ -845,11 +861,18 @@ function ContractSections({ projectId }) {
             alignItems: 'center', justifyContent: 'center', zIndex: 10000
           }}>
             <div style={{
-              backgroundColor: '#fff', borderRadius: '8px', padding: '24px',
+              backgroundColor: '#fff', borderRadius: '8px', padding: '0',
               width: '480px', maxWidth: '90vw', boxShadow: '0 8px 32px rgba(0,0,0,0.25)',
             }}
               onClick={(e) => e.stopPropagation()}
             >
+              {notification && (
+                <div className={`notification-banner ${notification.type}`} style={{ margin: 0, borderRadius: '8px 8px 0 0' }}>
+                  <span>{notification.message}</span>
+                  <button className="close-btn" onClick={() => setNotification(null)}>&times;</button>
+                </div>
+              )}
+              <div style={{ padding: '24px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '16px' }}>
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="#1976d2">
                   <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/>
@@ -911,6 +934,7 @@ function ContractSections({ projectId }) {
                   </svg>
                   Upload
                 </button>
+              </div>
               </div>
             </div>
           </div>

@@ -3499,6 +3499,12 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
           return (
           <div className="submittal-modal-overlay" style={{ zIndex: 1100 }} onClick={closePrintModal}>
             <div className="submittal-modal submittal-modal-compact" onClick={(e) => e.stopPropagation()}>
+              {notification && (
+                <div className={`notification-banner modal-notification ${notification.type}`} style={{ margin: 0, borderRadius: '8px 8px 0 0' }}>
+                  <span>{notification.message}</span>
+                  <button className="close-btn" onClick={() => setNotification(null)}>&times;</button>
+                </div>
+              )}
               <div className="submittal-modal-window-btns">
                 <button className="submittal-modal-close" onClick={closePrintModal}>&times;</button>
               </div>
@@ -3584,6 +3590,12 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
         {reviseModalOpen && (
           <div className="submittal-modal-overlay" style={{ zIndex: 1100 }} onClick={() => setReviseModalOpen(false)}>
             <div className="submittal-modal submittal-modal-compact" onClick={(e) => e.stopPropagation()}>
+              {notification && (
+                <div className={`notification-banner modal-notification ${notification.type}`} style={{ margin: 0, borderRadius: '8px 8px 0 0' }}>
+                  <span>{notification.message}</span>
+                  <button className="close-btn" onClick={() => setNotification(null)}>&times;</button>
+                </div>
+              )}
               <div className="submittal-modal-window-btns">
                 <button className="submittal-modal-close" onClick={() => setReviseModalOpen(false)}>&times;</button>
               </div>
@@ -3727,6 +3739,12 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
         {cancelRevisionModalOpen && cancelRevisionInfo && (
           <div className="submittal-modal-overlay" style={{ zIndex: 1100 }} onClick={() => setCancelRevisionModalOpen(false)}>
             <div className="submittal-modal submittal-modal-compact" onClick={(e) => e.stopPropagation()}>
+              {notification && (
+                <div className={`notification-banner modal-notification ${notification.type}`} style={{ margin: 0, borderRadius: '8px 8px 0 0' }}>
+                  <span>{notification.message}</span>
+                  <button className="close-btn" onClick={() => setNotification(null)}>&times;</button>
+                </div>
+              )}
               <div className="submittal-modal-window-btns">
                 <button className="submittal-modal-close" onClick={() => setCancelRevisionModalOpen(false)}>&times;</button>
               </div>
@@ -3847,6 +3865,12 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
         {identicalConfirmModalOpen && identicalConfirmInfo && (
           <div className="submittal-modal-overlay" style={{ zIndex: 1100 }} onClick={handleCancelIdenticalConfirm}>
             <div className="submittal-modal submittal-modal-compact" onClick={(e) => e.stopPropagation()}>
+              {notification && (
+                <div className={`notification-banner modal-notification ${notification.type}`} style={{ margin: 0, borderRadius: '8px 8px 0 0' }}>
+                  <span>{notification.message}</span>
+                  <button className="close-btn" onClick={() => setNotification(null)}>&times;</button>
+                </div>
+              )}
               <div className="submittal-modal-window-btns">
                 <button className="submittal-modal-close" onClick={handleCancelIdenticalConfirm}>&times;</button>
               </div>
@@ -3902,6 +3926,12 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
         {copyModalOpen && copySource && (
           <div className="submittal-modal-overlay" style={{ zIndex: 1100 }} onClick={() => setCopyModalOpen(false)}>
             <div className="submittal-modal submittal-modal-compact" onClick={(e) => e.stopPropagation()}>
+              {notification && (
+                <div className={`notification-banner modal-notification ${notification.type}`} style={{ margin: 0, borderRadius: '8px 8px 0 0' }}>
+                  <span>{notification.message}</span>
+                  <button className="close-btn" onClick={() => setNotification(null)}>&times;</button>
+                </div>
+              )}
               <div className="submittal-modal-window-btns">
                 <button className="submittal-modal-close" onClick={() => setCopyModalOpen(false)}>&times;</button>
               </div>

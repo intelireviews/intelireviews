@@ -127,6 +127,12 @@ function DocumentRevisionKPIs({ projectId = 1 }) {
     return count;
   }, [familiesMap]);
 
+  // Total document families (all statuses) — for Documents & Revisions Summary "Total Documents"
+  const totalFamiliesCount = useMemo(() => familiesMap.size, [familiesMap]);
+
+  // All revision rows (any status) — for Documents & Revisions Summary "Total Revision Count"
+  const allRevisionDocsCount = useMemo(() => filteredDocs.filter(d => d.OriginalDocumentId != null || (d.RevInternal || '').toUpperCase() !== 'A').length, [filteredDocs]);
+
   // Project Phase from revision metadata (same field as Create Revision dropdown)
   const phaseForDocument = (d) => (d.ProjectPhase && d.ProjectPhase.trim()) || 'Unspecified';
 
@@ -528,8 +534,8 @@ function DocumentRevisionKPIs({ projectId = 1 }) {
                     </thead>
                     <tbody>
                       {[
-                        { label: 'Total Documents', value: releasedFamiliesCount },
-                        { label: 'Total Revision Count', value: matrixData.totalRevisionsByPhase.total },
+                        { label: 'Total Documents', value: totalFamiliesCount },
+                        { label: 'Total Revision Count', value: allRevisionDocsCount },
                         { label: '1 Revision', value: matrixData.rev1ByPhase.total },
                         { label: '2 Revisions', value: matrixData.rev2ByPhase.total },
                         { label: '3 Revisions', value: matrixData.rev3ByPhase.total },
@@ -606,7 +612,7 @@ function DocumentRevisionKPIs({ projectId = 1 }) {
                     <h4 style={{ margin: '0 0 15px 0', fontSize: '14px', color: '#495057', textAlign: 'center' }}>Project Phase (Pareto)</h4>
                     <ChartComponent primaryXAxis={{ valueType: 'Category', labelIntersectAction: 'Rotate45' }} primaryYAxis={{ minimum: 0, title: 'Count' }} chartArea={{ border: { width: 0 } }} legendSettings={{ visible: true, position: 'Bottom' }} tooltip={{ enable: true }} tooltipRender={paretoTooltipRender} height="280px">
                       <AxesDirective>
-                        <AxisDirective name="cumulativePct" opposedPosition={true} minimum={0} maximum={100} interval={20} title="Cumulative %" labelFormat="{value}%" stripLines={[{ start: 80, end: 80, color: 'rgba(198,40,40,0.3)', isSegmented: true, segmentStart: 0, segmentEnd: 1 }]} />
+                        <AxisDirective name="cumulativePct" opposedPosition={true} minimum={0} maximum={100} interval={20} title="Cumulative %" labelFormat="{value}%" majorGridLines={{ width: 0 }} stripLines={[{ start: 80, end: 80, color: 'rgba(198,40,40,0.3)', isSegmented: true, segmentStart: 0, segmentEnd: 1 }]} />
                       </AxesDirective>
                       <Inject services={[ColumnSeries, LineSeries, Category, Legend, Tooltip]} />
                       <SeriesCollectionDirective>
@@ -621,7 +627,7 @@ function DocumentRevisionKPIs({ projectId = 1 }) {
                     <h4 style={{ margin: '0 0 15px 0', fontSize: '14px', color: '#495057', textAlign: 'center' }}>Effect Analysis (Pareto)</h4>
                     <ChartComponent primaryXAxis={{ valueType: 'Category', labelIntersectAction: 'Rotate45' }} primaryYAxis={{ minimum: 0, title: 'Count' }} chartArea={{ border: { width: 0 } }} legendSettings={{ visible: true, position: 'Bottom' }} tooltip={{ enable: true }} tooltipRender={paretoTooltipRender} height="280px">
                       <AxesDirective>
-                        <AxisDirective name="cumulativePct" opposedPosition={true} minimum={0} maximum={100} interval={20} title="Cumulative %" labelFormat="{value}%" stripLines={[{ start: 80, end: 80, color: 'rgba(198,40,40,0.3)', isSegmented: true, segmentStart: 0, segmentEnd: 1 }]} />
+                        <AxisDirective name="cumulativePct" opposedPosition={true} minimum={0} maximum={100} interval={20} title="Cumulative %" labelFormat="{value}%" majorGridLines={{ width: 0 }} stripLines={[{ start: 80, end: 80, color: 'rgba(198,40,40,0.3)', isSegmented: true, segmentStart: 0, segmentEnd: 1 }]} />
                       </AxesDirective>
                       <Inject services={[ColumnSeries, LineSeries, Category, Legend, Tooltip]} />
                       <SeriesCollectionDirective>
@@ -636,7 +642,7 @@ function DocumentRevisionKPIs({ projectId = 1 }) {
                     <h4 style={{ margin: '0 0 15px 0', fontSize: '14px', color: '#495057', textAlign: 'center' }}>Revision Cause (Pareto)</h4>
                     <ChartComponent primaryXAxis={{ valueType: 'Category', labelIntersectAction: 'Rotate45' }} primaryYAxis={{ minimum: 0, title: 'Count' }} chartArea={{ border: { width: 0 } }} legendSettings={{ visible: true, position: 'Bottom' }} tooltip={{ enable: true }} tooltipRender={paretoTooltipRender} height="280px">
                       <AxesDirective>
-                        <AxisDirective name="cumulativePct" opposedPosition={true} minimum={0} maximum={100} interval={20} title="Cumulative %" labelFormat="{value}%" stripLines={[{ start: 80, end: 80, color: 'rgba(198,40,40,0.3)', isSegmented: true, segmentStart: 0, segmentEnd: 1 }]} />
+                        <AxisDirective name="cumulativePct" opposedPosition={true} minimum={0} maximum={100} interval={20} title="Cumulative %" labelFormat="{value}%" majorGridLines={{ width: 0 }} stripLines={[{ start: 80, end: 80, color: 'rgba(198,40,40,0.3)', isSegmented: true, segmentStart: 0, segmentEnd: 1 }]} />
                       </AxesDirective>
                       <Inject services={[ColumnSeries, LineSeries, Category, Legend, Tooltip]} />
                       <SeriesCollectionDirective>
