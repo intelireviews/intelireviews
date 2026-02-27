@@ -1,13 +1,14 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
 }
 
 // GET all contract sections with project info (filtered by projectId)
-router.get('/', async (req, res) => {
+router.get('/', requirePermission('project_config', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const projectId = req.query.projectId ? parseInt(req.query.projectId) : null;
@@ -34,7 +35,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET single contract section
-router.get('/:id', async (req, res) => {
+router.get('/:id', requirePermission('project_config', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -58,7 +59,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // POST create contract section
-router.post('/', async (req, res) => {
+router.post('/', requirePermission('project_config', 'edit'), async (req, res) => {
   try {
     const { Division, SectionName, SectionDescription, ParagraphName, ParagraphDescription, ProjectId, State, PdfUrl } = req.body;
     const username = getUsername(req);
@@ -111,7 +112,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT update contract section
-router.put('/:id', async (req, res) => {
+router.put('/:id', requirePermission('project_config', 'edit'), async (req, res) => {
   try {
     const { Division, SectionName, SectionDescription, ParagraphName, ParagraphDescription, ProjectId, State, PdfUrl } = req.body;
     const username = getUsername(req);
@@ -173,7 +174,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // DELETE contract section
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requirePermission('project_config', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
 

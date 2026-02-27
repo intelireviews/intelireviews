@@ -1,0 +1,63 @@
+---
+description: "Azure Blob Storage — uploads, downloads, SAS tokens, container management via @azure/storage-blob"
+globs: "server/services/blobStorage.js,server/config/azure-blob*,**/upload*,**/blob*"
+alwaysApply: false
+---
+
+# Storage — Azure Blob
+
+## Client Setup (Managed Identity — Preferred)
+```ts
+import { BlobServiceClient } from '@azure/storage-blob';
+import { DefaultAzureCredential } from '@azure/identity';
+
+const accountName = process.env.AZURE_STORAGE_ACCOUNT_NAME!;
+const credential = new DefaultAzureCredential();
+export const blobServiceClient = new BlobServiceClient(
+  `https://${accountName}.blob.core.windows.net`, credential
+);
+```
+
+For local dev, fallback to connection string or account key:
+```ts
+BlobServiceClient.fromConnectionString(process.env.AZURE_STORAGE_CONNECTION_STRING!);
+// Or set USE_STORAGE_KEY=true and use AZURE_STORAGE_ACCOUNT_NAME + AZURE_STORAGE_ACCOUNT_KEY (see server/config/azure-blob.js).
+```
+
+## Upload Pattern
+```ts
+const containerName = process.env.AZURE_STORAGE_CONTAINER_NAME || 'inteliplanning';
+const containerClient = blobServiceClient.getContainerClient(containerName);
+const blobName = `${crypto.randomUUID()}${path.extname(originalName)}`;
+const blockBlob = containerClient.getBlockBlobClient(blobName);
+await blockBlob.upload(buffer, buffer.length, {
+  blobHTTPHeaders: { blobContentType: contentType },
+  metadata: { originalName: encodeURIComponent(originalName) },
+});
+```
+For large files use `blockBlob.uploadStream()` with chunking.
+
+## SAS — Prefer User Delegation SAS
+User delegation SAS uses Entra ID credentials instead of account keys:
+```ts
+const userDelegationKey = await blobServiceClient.getUserDelegationKey(
+  new Date(), new Date(Date.now() + 3600 * 1000)
+);
+// Use generateBlobSASQueryParameters with userDelegationKey
+```
+
+Fallback to key-based SAS only if managed identity unavailable.
+- Shortest expiry possible (15–60 min for reads, 5 min for writes)
+- Generate SAS on backend only — never on client
+- Store `blobContainer + blobName` in SQL, generate SAS URLs on-demand
+
+## Container Strategy
+`uploads/` user files, `profile-images/`, `exports/` generated reports, `temp/` auto-delete via lifecycle policy (24h).
+All containers: private access level — never `blob` or `container`.
+
+## Security
+- ❌ Never expose storage keys to client
+- ❌ Never store full SAS URLs in database
+- ✅ Enable soft delete and versioning
+- ✅ Validate file type + size on both client and server
+- ✅ Assign `Storage Blob Data Contributor` RBAC role to managed identity

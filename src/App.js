@@ -29,6 +29,9 @@ import TaskTypeMgmt from './components/TaskTypeMgmt';
 import Companies from './components/Companies';
 import Users from './components/Users';
 import UserControl from './components/UserControl';
+import MemberDirectory from './components/MemberDirectory';
+import MemberManagement from './components/MemberManagement';
+import ProjectMemberAssignment from './components/ProjectMemberAssignment';
 import SubscriptionManagement from './components/SubscriptionManagement';
 import Letters from './components/Letters';
 import EngineeringChangeRequest from './components/EngineeringChangeRequest';
@@ -37,9 +40,10 @@ import LetterKPIs from './components/LetterKPIs';
 import DocumentRevisionKPIs from './components/DocumentRevisionKPIs';
 import ECRKPIs from './components/ECRKPIs';
 import SubscriptionGate from './components/SubscriptionGate';
+import SystemMonitor from './components/SystemMonitor';
 import { MsalProvider, AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
 import LoginButton from './components/LoginButton';
-import { BarChart2, Calendar, TrendingUp, Network } from 'lucide-react';
+import { BarChart2, Calendar, TrendingUp, Network, Activity } from 'lucide-react';
 
 /**
  * Login screen shown to unauthenticated users.
@@ -150,7 +154,8 @@ function App({ instance }) {
     kpisSection: true,
     projectSetup: true,
     systemManagement: true,
-    companyManagement: false
+    companyManagement: false,
+    monitoring: false
   });
   const sidebarRef = useRef(null);
   const projectSelectorRef = useRef(null);
@@ -679,21 +684,42 @@ function App({ instance }) {
                             onClick={() => setActiveTab('companies')}
                           >
                             <span className="e-icons e-organisation-chart nav-sf-icon"></span>
-                            <span className="nav-label">Companies</span>
+                            <span className="nav-label">Company Directory</span>
+                          </button>
+                          <button 
+                            className={`nav-item ${activeTab === 'memberdirectory' ? 'active' : ''}`}
+                            onClick={() => setActiveTab('memberdirectory')}
+                          >
+                            <span className="e-icons e-people nav-sf-icon"></span>
+                            <span className="nav-label">Member Directory</span>
+                          </button>
+                          <button 
+                            className={`nav-item ${activeTab === 'membermanagement' ? 'active' : ''}`}
+                            onClick={() => setActiveTab('membermanagement')}
+                          >
+                            <span className="e-icons e-user nav-sf-icon"></span>
+                            <span className="nav-label">Member Management</span>
+                          </button>
+                          <button 
+                            className={`nav-item ${activeTab === 'projectmembers' ? 'active' : ''}`}
+                            onClick={() => setActiveTab('projectmembers')}
+                          >
+                            <span className="e-icons e-group nav-sf-icon"></span>
+                            <span className="nav-label">Project Members</span>
                           </button>
                           <button 
                             className={`nav-item ${activeTab === 'users' ? 'active' : ''}`}
                             onClick={() => setActiveTab('users')}
                           >
                             <span className="e-icons e-people nav-sf-icon"></span>
-                            <span className="nav-label">Users</span>
+                            <span className="nav-label">Users (Legacy)</span>
                           </button>
                           <button 
                             className={`nav-item ${activeTab === 'usercontrol' ? 'active' : ''}`}
                             onClick={() => setActiveTab('usercontrol')}
                           >
                             <span className="e-icons e-user nav-sf-icon"></span>
-                            <span className="nav-label">User Control</span>
+                            <span className="nav-label">User Control (Legacy)</span>
                           </button>
                           <button 
                             className={`nav-item ${activeTab === 'subscriptions' ? 'active' : ''}`}
@@ -701,6 +727,28 @@ function App({ instance }) {
                           >
                             <span className="e-icons e-receipt nav-sf-icon"></span>
                             <span className="nav-label">Subscriptions</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Monitoring Section */}
+                    <div className="nav-dropdown-section">
+                      <button 
+                        className="nav-dropdown-header"
+                        onClick={() => toggleSection('monitoring')}
+                      >
+                        <span className={`e-icons ${expandedSections.monitoring ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
+                        <span className="nav-dropdown-title">Monitoring</span>
+                      </button>
+                      {expandedSections.monitoring && (
+                        <div className="nav-dropdown-items">
+                          <button 
+                            className={`nav-item ${activeTab === 'systemmonitor' ? 'active' : ''}`}
+                            onClick={() => setActiveTab('systemmonitor')}
+                          >
+                            <Activity size={14} className="nav-icon-svg" />
+                            <span className="nav-label">System Status</span>
                           </button>
                         </div>
                       )}
@@ -743,10 +791,14 @@ function App({ instance }) {
                   {activeTab === 'submittalstatusmgmt' && 'Submittal Status'}
                   {activeTab === 'documentstatusmgmt' && 'Document Status'}
                   {activeTab === 'ecrstatusmgmt' && 'ECR Status'}
-                  {activeTab === 'companies' && 'Companies'}
-                  {activeTab === 'users' && 'Users'}
-                  {activeTab === 'usercontrol' && 'User Control'}
+                  {activeTab === 'companies' && 'Company Directory'}
+                  {activeTab === 'memberdirectory' && 'Member Directory'}
+                  {activeTab === 'membermanagement' && 'Member Management'}
+                  {activeTab === 'projectmembers' && 'Project Members'}
+                  {activeTab === 'users' && 'Users (Legacy)'}
+                  {activeTab === 'usercontrol' && 'User Control (Legacy)'}
                   {activeTab === 'subscriptions' && 'Subscriptions'}
+                  {activeTab === 'systemmonitor' && 'System Status'}
                 </h1>
           </div>
           <div className="content-body">
@@ -781,9 +833,13 @@ function App({ instance }) {
             {activeTab === 'documentstatusmgmt' && <DocumentStatusMgmt />}
             {activeTab === 'ecrstatusmgmt' && <EcrStatusMgmt />}
             {activeTab === 'companies' && <Companies />}
+            {activeTab === 'memberdirectory' && <MemberDirectory />}
+            {activeTab === 'membermanagement' && <MemberManagement />}
+            {activeTab === 'projectmembers' && <ProjectMemberAssignment projectId={selectedProject} />}
             {activeTab === 'users' && <Users />}
             {activeTab === 'usercontrol' && <UserControl />}
             {activeTab === 'subscriptions' && <SubscriptionManagement />}
+            {activeTab === 'systemmonitor' && <SystemMonitor />}
           </div>
         </div>
       </div>

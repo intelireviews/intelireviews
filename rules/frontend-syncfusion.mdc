@@ -1,0 +1,40 @@
+---
+description: "Syncfusion EJ2 React UI components, theming with CSS variables, DataManager, file upload"
+globs: "src/components/**,src/pages/**,**/*.css,**/*.scss,**/*.tsx,**/*.jsx"
+alwaysApply: false
+---
+
+# Frontend — Syncfusion React
+
+## Theme Setup (CSS Variables)
+Use ONE theme consistently when you import Syncfusion theme CSS. Preferred: `tailwind3`, `fluent2`, or `material3`. This app may use global/default theme; for new screens use one of these and import per-component (e.g. `@syncfusion/ej2-react-grids/styles/tailwind3.css`). ej2-base MUST come first.
+
+```tsx
+// Import per-component CSS (smallest bundle). ej2-base MUST come first.
+import '@syncfusion/ej2-base/styles/tailwind3.css';
+import '@syncfusion/ej2-react-grids/styles/tailwind3.css';
+// Use -lite variants for smaller bundles: tailwind3-lite.css
+```
+
+Customize via CSS variables — never override internal classes:
+```css
+:root { --color-sf-primary: 59, 130, 246; }
+body.e-dark-mode { /* auto-switches to dark */ }
+```
+
+Use ThemeStudio for deep customization: https://ej2.syncfusion.com/themestudio/?theme=tailwind3
+
+## Component Rules
+- Use `@syncfusion/ej2-react-*` wrappers, never raw EJ2 modules directly.
+- Import from specific sub-packages — never `import from '@syncfusion/ej2'`.
+- Use `Inject` service pattern: `<Inject services={[Page, Sort, Filter]} />`.
+- Use `DataManager` with `UrlAdaptor` for server-side paging/sorting/filtering. For new grids with server-side paging/sorting/filtering, prefer this; some existing grids use fetch + state.
+- For file uploads, use Syncfusion `UploaderComponent` with `chunkSize` for large files.
+- Enable `enableVirtualization` on grids/lists with 1000+ rows.
+- Lazy-load heavy components: `React.lazy(() => import('./DataGrid'))`.
+
+## Don'ts
+- ❌ Don't mix multiple Syncfusion themes
+- ❌ Don't use `!important` on Syncfusion elements
+- ❌ Don't manipulate Syncfusion DOM directly
+- ❌ Don't use jQuery with Syncfusion React components

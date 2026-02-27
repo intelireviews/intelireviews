@@ -1,0 +1,46 @@
+---
+description: "Azure Web App, App Registration, Entra ID (Azure AD) authentication via MSAL"
+globs: "src/auth/**,infrastructure/**,**/auth*,**/middleware/auth*"
+alwaysApply: false
+---
+
+# Auth & Infrastructure — Azure Entra ID
+
+## App Registration Requirements
+1. **Redirect URIs**: `https://yourapp.azurewebsites.net/auth/callback` + `http://localhost:3000/auth/callback`
+2. **API Permissions**: `Microsoft Graph > User.Read` (delegated)
+3. **Client Secret**: store in Key Vault, rotate every 6–12 months
+4. **Token config**: add `email`, `preferred_username` optional claims to ID tokens
+
+## Frontend — MSAL React
+```tsx
+import { PublicClientApplication } from '@azure/msal-browser';
+import { MsalProvider, useIsAuthenticated, useMsal } from '@azure/msal-react';
+
+const msalConfig = {
+  auth: {
+    clientId: process.env.REACT_APP_AZURE_CLIENT_ID!,
+    authority: `https://login.microsoftonline.com/${process.env.REACT_APP_AZURE_TENANT_ID}`,
+    redirectUri: '/auth/callback',
+  },
+  cache: { cacheLocation: 'sessionStorage' }, // NOT localStorage
+};
+const msalInstance = new PublicClientApplication(msalConfig);
+const loginRequest = { scopes: ['User.Read', 'openid', 'profile', 'email'] };
+```
+
+## Backend — Token Validation
+Validate `aud` (audience = your client ID), `iss` (issuer = your tenant), and `RS256` algorithm using `jwks-rsa` + `jsonwebtoken`. Never skip validation.
+
+## Web App Config
+- HTTPS Only, Always On, min TLS 1.2, FTPS disabled
+- Enable System-Assigned Managed Identity
+- Assign RBAC: `Storage Blob Data Contributor` + SQL `db_datareader`/`db_datawriter` roles
+- Use deployment slots for staging/production swap
+- Connect Application Insights for monitoring
+
+## Security
+- ❌ Never expose client secrets in frontend code
+- ✅ Prefer sessionStorage for MSAL cache (not localStorage) for new apps; this project currently uses `cacheLocation: 'localStorage'` in `src/authConfig.js`.
+- ✅ Implement App Roles in Entra ID for RBAC
+- ✅ Use Managed Identity to eliminate secrets for Azure services

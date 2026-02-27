@@ -1,13 +1,14 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
 }
 
 // GET all project types
-router.get('/', async (req, res) => {
+router.get('/', requirePermission('reference_data', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request().query(
@@ -21,7 +22,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET single project type
-router.get('/:id', async (req, res) => {
+router.get('/:id', requirePermission('reference_data', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -38,7 +39,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // POST create project type
-router.post('/', async (req, res) => {
+router.post('/', requirePermission('reference_data', 'admin'), async (req, res) => {
   try {
     const { Name, Status } = req.body;
     const username = getUsername(req);
@@ -69,7 +70,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT update project type
-router.put('/:id', async (req, res) => {
+router.put('/:id', requirePermission('reference_data', 'admin'), async (req, res) => {
   try {
     const { Name, Status } = req.body;
     const username = getUsername(req);
@@ -102,7 +103,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // DELETE project type
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requirePermission('reference_data', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
     await pool.request()

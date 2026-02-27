@@ -21,6 +21,7 @@ const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
 const authMiddleware = require('./middleware/auth');
+const { requireCompanyAccess } = require('./middleware/permissions');
 const groupsRouter = require('./routes/groups');
 const functionsRouter = require('./routes/functions');
 const documentTypesRouter = require('./routes/documentTypes');
@@ -50,6 +51,12 @@ const letterStatusesRouter = require('./routes/letterStatuses');
 const ecrsRouter = require('./routes/ecrs');
 const ecrStatusRouter = require('./routes/ecrStatus');
 const webhooksRouter = require('./routes/webhooks');
+const monitoringRouter = require('./routes/monitoring');
+const marketplaceRouter = require('./routes/marketplace');
+let membersRouter;
+try { membersRouter = require('./routes/members'); } catch (e) { console.error('[Members route] Load failed:', e.message); membersRouter = null; }
+let roleTemplatesRouter;
+try { roleTemplatesRouter = require('./routes/roleTemplates'); } catch (e) { console.error('[RoleTemplates route] Load failed:', e.message); roleTemplatesRouter = null; }
 // Optional: guest users route (depends on server/graph.js); skip if not in repo so deploy can start
 let guestUsersRouter;
 try {
@@ -113,8 +120,11 @@ app.use(cors({
   credentials: true,
 }));
 
-// Webhooks must be mounted before express.json() so Stripe route receives raw body for signature verification
+// Webhooks mounted before express.json() for raw body access
 app.use('/api/webhooks', webhooksRouter);
+
+// Marketplace landing page (no auth required -- purchaser authenticates via Entra SSO in the UI)
+app.use('/marketplace', marketplaceRouter);
 
 app.use(express.json());
 
@@ -165,19 +175,39 @@ app.get('/api/health', async (req, res) => {
 // Auth middleware for all /api routes (except health)
 app.use('/api', authMiddleware);
 
+// Multi-tenant isolation: resolve CompanyId and validate project ownership
+app.use('/api', requireCompanyAccess());
+
 // Auth check endpoint: returns current user when token is valid (for debugging / verification)
 app.get('/api/auth/me', (req, res) => {
   res.json({ user: req.user });
 });
 
-// Current user's company (for company admin subscription view). Same resolution as subscription-status.
+// Current user's company. Checks Members first, falls back to legacy Users.
 app.get('/api/me/company', async (req, res) => {
   try {
     if (!req.user) return res.status(401).json({ error: 'Not authenticated' });
-    const emailOrUsername = (req.user.username || req.user.email || '').trim();
-    if (!emailOrUsername) return res.json({ companyId: null, companyName: null });
     const { getPool, sql } = require('./db');
     const pool = await getPool();
+
+    const membersExist = (await pool.request().query("SELECT OBJECT_ID('dbo.Members', 'U') AS tid")).recordset[0].tid != null;
+
+    if (membersExist && req.user.oid) {
+      const memberRow = await pool.request()
+        .input('oid', sql.NVarChar(100), req.user.oid)
+        .query(`
+          SELECT m.CompanyId, c.CompanyName
+          FROM dbo.Members m LEFT JOIN dbo.Companies c ON m.CompanyId = c.Id
+          WHERE m.AzureAdOid = @oid
+        `);
+      if (memberRow.recordset.length > 0 && memberRow.recordset[0].CompanyId != null) {
+        return res.json({ companyId: memberRow.recordset[0].CompanyId, companyName: memberRow.recordset[0].CompanyName || null });
+      }
+    }
+
+    // Fallback: legacy Users table
+    const emailOrUsername = (req.user.username || req.user.email || '').trim();
+    if (!emailOrUsername) return res.json({ companyId: null, companyName: null });
     const userRow = await pool.request()
       .input('email', sql.NVarChar(256), emailOrUsername.toLowerCase())
       .query(`
@@ -204,33 +234,99 @@ app.get('/api/auth/subscription-status', async (req, res) => {
     if (process.env.ENFORCE_SUBSCRIPTION_AT_LOGIN !== 'true') {
       return res.json({ allowed: true });
     }
-    if (!guestUsersRouter) {
-      return res.json({ allowed: true });
-    }
-    if (await guestUsersRouter.isAdmin(req)) {
-      return res.json({ allowed: true });
-    }
+
     const { getPool, sql } = require('./db');
     const pool = await getPool();
-    if (guestUsersRouter) await guestUsersRouter.ensureTablesOnce();
-    const emailOrUsername = (req.user.username || req.user.email || '').trim();
-    if (!emailOrUsername) {
-      return res.json({ allowed: true });
+
+    const membersExist = (await pool.request().query("SELECT OBJECT_ID('dbo.Members', 'U') AS tid")).recordset[0].tid != null;
+    const appAdminExist = (await pool.request().query("SELECT OBJECT_ID('dbo.AppAdmin', 'U') AS tid")).recordset[0].tid != null;
+
+    // Account admins bypass
+    if (req.user.oid) {
+      const parts = [];
+      if (membersExist) parts.push("SELECT 1 FROM dbo.Members WHERE AzureAdOid = @oid AND AccountRole = 'account_admin'");
+      if (appAdminExist) parts.push('SELECT 1 FROM dbo.AppAdmin WHERE AzureAdOid = @oid');
+
+      if (parts.length > 0) {
+        const adminCheck = await pool.request()
+          .input('oid', sql.NVarChar(100), req.user.oid)
+          .query(parts.join(' UNION ALL '));
+        if (adminCheck.recordset.length > 0) return res.json({ allowed: true });
+      }
     }
-    const userRow = await pool.request()
-      .input('email', sql.NVarChar(256), emailOrUsername.toLowerCase())
-      .query(`
-        SELECT TOP 1 CompanyId FROM dbo.Users
-        WHERE LOWER(Username) = LOWER(@email) OR LOWER(Email) = LOWER(@email)
-      `);
-    const companyId = (userRow.recordset && userRow.recordset[0] && userRow.recordset[0].CompanyId) != null
-      ? userRow.recordset[0].CompanyId
-      : null;
+
+    // Fallback admin check via legacy Users table
+    if (!membersExist) {
+      const emailOrUsername = (req.user.username || req.user.email || '').trim();
+      if (emailOrUsername) {
+        const legacyAdmin = await pool.request()
+          .input('email', sql.NVarChar(256), emailOrUsername.toLowerCase())
+          .query(`
+            SELECT TOP 1 IsAdmin FROM dbo.Users
+            WHERE LOWER(Username) = LOWER(@email) OR LOWER(Email) = LOWER(@email)
+          `);
+        if (legacyAdmin.recordset.length > 0 && legacyAdmin.recordset[0].IsAdmin) {
+          return res.json({ allowed: true });
+        }
+      }
+    }
+
+    // Resolve company via Members table (preferred) or legacy Users table
+    let companyId = null;
+    if (membersExist && req.user.oid) {
+      const memberRow = await pool.request()
+        .input('oid', sql.NVarChar(100), req.user.oid)
+        .query('SELECT CompanyId FROM dbo.Members WHERE AzureAdOid = @oid');
+      if (memberRow.recordset.length > 0) companyId = memberRow.recordset[0].CompanyId;
+    }
     if (companyId == null) {
-      return res.json({ allowed: true });
+      const emailOrUsername = (req.user.username || req.user.email || '').trim();
+      if (emailOrUsername) {
+        const userRow = await pool.request()
+          .input('email', sql.NVarChar(256), emailOrUsername.toLowerCase())
+          .query(`
+            SELECT TOP 1 CompanyId FROM dbo.Users
+            WHERE LOWER(Username) = LOWER(@email) OR LOWER(Email) = LOWER(@email)
+          `);
+        if (userRow.recordset.length > 0) companyId = userRow.recordset[0].CompanyId;
+      }
     }
-    const status = await guestUsersRouter.getSubscriptionStatusForCompany(pool, companyId);
-    res.json({ allowed: status.allowed, reason: status.reason || null });
+
+    if (companyId == null) return res.json({ allowed: true });
+
+    // Check subscription table exists
+    const subTableExist = (await pool.request().query("SELECT OBJECT_ID('dbo.CompanySubscription', 'U') AS tid")).recordset[0].tid != null;
+    if (!subTableExist) return res.json({ allowed: true });
+
+    const subRow = await pool.request()
+      .input('cid', sql.Int, companyId)
+      .query(`
+        SELECT TOP 1 Status, SeatLimit
+        FROM dbo.CompanySubscription
+        WHERE CompanyId = @cid
+        ORDER BY CASE Status WHEN 'active' THEN 0 ELSE 1 END, StartsAt DESC
+      `);
+
+    if (subRow.recordset.length === 0) {
+      return res.json({ allowed: false, reason: 'No subscription found. Purchase from Azure Marketplace.' });
+    }
+
+    const sub = subRow.recordset[0];
+    if (sub.Status !== 'active') {
+      return res.json({ allowed: false, reason: `Subscription is ${sub.Status}. Contact your administrator or renew from Azure Marketplace.` });
+    }
+
+    // Seat limit enforcement via Members table
+    if (sub.SeatLimit != null && membersExist) {
+      const seatCount = await pool.request()
+        .input('cid', sql.Int, companyId)
+        .query("SELECT COUNT(*) AS cnt FROM dbo.Members WHERE CompanyId = @cid AND Status = 'active'");
+      if (seatCount.recordset[0].cnt > sub.SeatLimit) {
+        return res.json({ allowed: false, reason: `Seat limit exceeded (${seatCount.recordset[0].cnt}/${sub.SeatLimit}). Upgrade your plan.` });
+      }
+    }
+
+    res.json({ allowed: true });
   } catch (err) {
     console.error('GET /api/auth/subscription-status error:', err);
     res.status(500).json({ allowed: false, reason: 'Could not check subscription status.' });
@@ -267,6 +363,9 @@ app.use('/api/letters', lettersRouter);
 app.use('/api/letter-statuses', letterStatusesRouter);
 app.use('/api/ecrs', ecrsRouter);
 app.use('/api/ecr-status', ecrStatusRouter);
+app.use('/api/monitoring', monitoringRouter);
+if (membersRouter) app.use('/api/members', membersRouter);
+if (roleTemplatesRouter) app.use('/api/role-templates', roleTemplatesRouter);
 
 // Serve React static files in production
 if (process.env.NODE_ENV === 'production') {
@@ -305,5 +404,13 @@ app.listen(PORT, async () => {
     }
   } catch (err) {
     console.error('DB startup check failed:', err.message);
+  }
+
+  // Start directory sync service
+  try {
+    const directorySync = require('./services/directorySync');
+    directorySync.startSync();
+  } catch (err) {
+    console.warn('[DirectorySync] Could not start:', err.message);
   }
 });

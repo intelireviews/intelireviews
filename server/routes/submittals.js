@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
@@ -223,7 +224,7 @@ async function ensureTableExists() {
 ensureTableExists();
 
 // GET all - filtered by projectId (hides Obsolete by default)
-router.get('/', async (req, res) => {
+router.get('/', requirePermission('submittals', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const { projectId, showObsolete } = req.query;
@@ -280,7 +281,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET single
-router.get('/:id', async (req, res) => {
+router.get('/:id', requirePermission('submittals', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -323,7 +324,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // GET revision history for a submittal
-router.get('/:id/revisions', async (req, res) => {
+router.get('/:id/revisions', requirePermission('submittals', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const item = await pool.request()
@@ -539,7 +540,7 @@ async function checkSubmittalHasChanges(pool, currentSubmittal) {
 }
 
 // POST create
-router.post('/', async (req, res) => {
+router.post('/', requirePermission('submittals', 'create'), async (req, res) => {
   try {
     const {
       ProjectId, SubmittalType, ItemNumber, SubmittalRevision,
@@ -643,7 +644,7 @@ async function getSubmittalStatusIdByName(pool, statusName) {
 }
 
 // PUT update
-router.put('/:id', async (req, res) => {
+router.put('/:id', requirePermission('submittals', 'edit'), async (req, res) => {
   try {
     let {
       ProjectId, SubmittalNumber, SubmittalType, ItemNumber, SubmittalRevision,
@@ -774,7 +775,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // PATCH - update specific fields (used by toolbar buttons like Release, Revise, Transmit)
-router.patch('/:id', async (req, res) => {
+router.patch('/:id', requirePermission('submittals', 'edit'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();
@@ -938,7 +939,7 @@ router.patch('/:id', async (req, res) => {
 });
 
 // POST - Transmit a submittal
-router.post('/:id/transmit', async (req, res) => {
+router.post('/:id/transmit', requirePermission('submittals', 'edit'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();
@@ -1052,7 +1053,7 @@ router.post('/:id/transmit', async (req, res) => {
 });
 
 // POST - Revise a submittal (handles both Released and Transmitted)
-router.post('/:id/revise', async (req, res) => {
+router.post('/:id/revise', requirePermission('submittals', 'edit'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();
@@ -1274,7 +1275,7 @@ router.post('/:id/revise', async (req, res) => {
 });
 
 // GET cancel revision info - check if cancel is possible and what will be impacted
-router.get('/:id/cancel-revision-info', async (req, res) => {
+router.get('/:id/cancel-revision-info', requirePermission('submittals', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     
@@ -1384,7 +1385,7 @@ router.get('/:id/cancel-revision-info', async (req, res) => {
 });
 
 // POST cancel revision - actually cancel the revision
-router.post('/:id/cancel-revision', async (req, res) => {
+router.post('/:id/cancel-revision', requirePermission('submittals', 'edit'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();
@@ -1534,7 +1535,7 @@ router.post('/:id/cancel-revision', async (req, res) => {
 });
 
 // DELETE - only allowed when status is Pending and revision is 0
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requirePermission('submittals', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
     const row = await pool.request()
@@ -1578,7 +1579,7 @@ router.delete('/:id', async (req, res) => {
 });
 
 // GET all document links - diagnostic endpoint
-router.get('/admin/all-doc-links', async (req, res) => {
+router.get('/admin/all-doc-links', requirePermission('submittals', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
     
@@ -1612,7 +1613,7 @@ router.get('/admin/all-doc-links', async (req, res) => {
 });
 
 // GET data integrity report - diagnostic (only truly orphaned records)
-router.get('/admin/data-integrity', async (req, res) => {
+router.get('/admin/data-integrity', requirePermission('submittals', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
     
@@ -1649,7 +1650,7 @@ router.get('/admin/data-integrity', async (req, res) => {
 });
 
 // POST cleanup truly orphaned records only (NOT IsRemoved - those are needed for revision history)
-router.post('/admin/cleanup', async (req, res) => {
+router.post('/admin/cleanup', requirePermission('submittals', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
     const results = {

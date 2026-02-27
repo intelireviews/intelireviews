@@ -1,0 +1,413 @@
+/* System Monitor Dashboard */
+.sysmon {
+  padding: 0 0 24px 0;
+  max-width: 1200px;
+}
+
+/* Overall Status Banner */
+.sysmon-banner {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 20px;
+  background: #fff;
+  border: 1px solid #e9ecef;
+  border-left: 4px solid #28a745;
+  border-radius: 8px;
+  margin-bottom: 20px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+.sysmon-banner-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  animation: sysmon-pulse 2s ease-in-out infinite;
+}
+
+@keyframes sysmon-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+.sysmon-banner-text {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sysmon-banner-label {
+  font-size: 1rem;
+  font-weight: 600;
+  color: #212529;
+}
+
+.sysmon-banner-time {
+  font-size: 0.78rem;
+  color: #6c757d;
+}
+
+.sysmon-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-shrink: 0;
+}
+
+.sysmon-auto-refresh {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  color: #495057;
+  cursor: pointer;
+  user-select: none;
+}
+
+.sysmon-auto-refresh input[type='checkbox'] {
+  accent-color: #667eea;
+}
+
+.sysmon-refresh-btn {
+  padding: 6px 16px;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: #fff;
+  background: #667eea;
+  border: none;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 0.2s;
+}
+
+.sysmon-refresh-btn:hover {
+  background: #5a6fd6;
+}
+
+.sysmon-refresh-btn:disabled {
+  background: #adb5bd;
+  cursor: not-allowed;
+}
+
+/* Error */
+.sysmon-error {
+  padding: 10px 16px;
+  background: #fee;
+  color: #c00;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  margin-bottom: 16px;
+}
+
+/* Summary Cards */
+.sysmon-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.sysmon-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 18px 20px;
+  background: #fff;
+  border: 1px solid #e9ecef;
+  border-radius: 8px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  transition: box-shadow 0.2s;
+}
+
+.sysmon-card:hover {
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+.sysmon-card-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sysmon-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sysmon-card-title {
+  font-size: 0.78rem;
+  color: #6c757d;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.sysmon-card-value {
+  font-size: 1.05rem;
+  font-weight: 600;
+}
+
+/* Collapsible Sections */
+.sysmon-section {
+  background: #fff;
+  border: 1px solid #e9ecef;
+  border-radius: 8px;
+  margin-bottom: 14px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  overflow: hidden;
+}
+
+.sysmon-section-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 14px 20px;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: #212529;
+  text-align: left;
+  transition: background 0.15s;
+}
+
+.sysmon-section-header:hover {
+  background: #f8f9fa;
+}
+
+.sysmon-section-arrow {
+  font-size: 12px;
+  color: #6c757d;
+}
+
+.sysmon-section-title {
+  flex: 1;
+}
+
+.sysmon-section-badge {
+  background: #667eea;
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 10px;
+}
+
+.sysmon-section-body {
+  padding: 0 20px 18px 20px;
+}
+
+/* Health Grid */
+.sysmon-health-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+}
+
+.sysmon-health-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  border-bottom: 1px solid #f0f2f5;
+}
+
+.sysmon-health-row:last-child {
+  border-bottom: none;
+}
+
+.sysmon-health-label {
+  font-size: 0.85rem;
+  color: #495057;
+  font-weight: 500;
+}
+
+.sysmon-health-value {
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+/* Monitors List */
+.sysmon-monitors-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.sysmon-monitor-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid #f0f2f5;
+  transition: background 0.15s;
+}
+
+.sysmon-monitor-row:last-child {
+  border-bottom: none;
+}
+
+.sysmon-monitor-row:hover {
+  background: #f8f9fa;
+}
+
+.sysmon-monitor-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.sysmon-monitor-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.sysmon-monitor-name {
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: #212529;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sysmon-monitor-url {
+  font-size: 0.76rem;
+  color: #6c757d;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sysmon-monitor-stats {
+  display: flex;
+  gap: 16px;
+  flex-shrink: 0;
+}
+
+.sysmon-monitor-uptime {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #28a745;
+}
+
+.sysmon-monitor-rt {
+  font-size: 0.82rem;
+  color: #495057;
+}
+
+.sysmon-monitor-status {
+  font-size: 0.82rem;
+  font-weight: 600;
+  flex-shrink: 0;
+  min-width: 90px;
+  text-align: right;
+}
+
+/* Better Stack Info */
+.sysmon-betterstack-info p {
+  margin: 0 0 12px 0;
+  font-size: 0.88rem;
+  color: #495057;
+  line-height: 1.5;
+}
+
+.sysmon-betterstack-info a {
+  color: #667eea;
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.sysmon-betterstack-info a:hover {
+  text-decoration: underline;
+}
+
+.sysmon-env-hint {
+  background: #f8f9fa;
+  border: 1px solid #e9ecef;
+  border-radius: 6px;
+  padding: 12px 16px;
+  font-size: 0.82rem;
+  color: #495057;
+  line-height: 1.7;
+  margin-bottom: 14px;
+}
+
+.sysmon-env-hint code {
+  background: #e9ecef;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-size: 0.8rem;
+  font-family: 'Consolas', 'Courier New', monospace;
+  color: #d63384;
+}
+
+.sysmon-statuspage-link {
+  display: inline-block;
+  padding: 8px 20px;
+  background: #667eea;
+  color: #fff !important;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  font-weight: 500;
+  text-decoration: none !important;
+  transition: background 0.2s;
+}
+
+.sysmon-statuspage-link:hover {
+  background: #5a6fd6;
+}
+
+.sysmon-muted {
+  color: #6c757d;
+  font-size: 0.85rem;
+  margin: 0;
+}
+
+.sysmon-muted code {
+  background: #e9ecef;
+  padding: 2px 6px;
+  border-radius: 3px;
+  font-size: 0.8rem;
+  font-family: 'Consolas', 'Courier New', monospace;
+  color: #d63384;
+}
+
+/* Responsive */
+@media (max-width: 768px) {
+  .sysmon-cards {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .sysmon-health-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .sysmon-banner {
+    flex-wrap: wrap;
+  }
+
+  .sysmon-banner-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+@media (max-width: 480px) {
+  .sysmon-cards {
+    grid-template-columns: 1fr;
+  }
+}

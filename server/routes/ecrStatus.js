@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
@@ -74,7 +75,7 @@ async function ensureTableExists() {
 
 ensureTableExists();
 
-router.get('/', async (req, res) => {
+router.get('/', requirePermission('reference_data', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     await ensureTableExists();
@@ -89,7 +90,7 @@ router.get('/', async (req, res) => {
   }
 });
 
-router.post('/', async (req, res) => {
+router.post('/', requirePermission('reference_data', 'admin'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();
@@ -119,7 +120,7 @@ router.post('/', async (req, res) => {
   }
 });
 
-router.put('/:id', async (req, res) => {
+router.put('/:id', requirePermission('reference_data', 'admin'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();
@@ -156,7 +157,7 @@ router.put('/:id', async (req, res) => {
   }
 });
 
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requirePermission('reference_data', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
     const statusRow = await pool.request()

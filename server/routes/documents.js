@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
@@ -373,7 +374,7 @@ async function ensureTableExists() {
 ensureTableExists();
 
 // GET all documents (optional projectId filter)
-router.get('/', async (req, res) => {
+router.get('/', requirePermission('documents', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const { projectId } = req.query;
@@ -436,7 +437,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET single document
-router.get('/:id', async (req, res) => {
+router.get('/:id', requirePermission('documents', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -463,7 +464,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // GET revision history for a document
-router.get('/:id/revisions', async (req, res) => {
+router.get('/:id/revisions', requirePermission('documents', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     // First get the document to find its OriginalDocumentId
@@ -491,7 +492,7 @@ router.get('/:id/revisions', async (req, res) => {
 });
 
 // POST - create document
-router.post('/', async (req, res) => {
+router.post('/', requirePermission('documents', 'create'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();
@@ -564,7 +565,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT - update document (blocked if Released)
-router.put('/:id', async (req, res) => {
+router.put('/:id', requirePermission('documents', 'edit'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();
@@ -697,7 +698,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // PATCH - partial update
-router.patch('/:id', async (req, res) => {
+router.patch('/:id', requirePermission('documents', 'edit'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();
@@ -732,7 +733,7 @@ router.patch('/:id', async (req, res) => {
 });
 
 // PATCH /:id/revision-metadata - Add new revision metadata row (audit/history); current = latest row per document
-router.patch('/:id/revision-metadata', async (req, res) => {
+router.patch('/:id/revision-metadata', requirePermission('documents', 'edit'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();
@@ -804,7 +805,7 @@ router.patch('/:id/revision-metadata', async (req, res) => {
 });
 
 // POST /:id/revise - Create a new revision of a document
-router.post('/:id/revise', async (req, res) => {
+router.post('/:id/revise', requirePermission('documents', 'edit'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();
@@ -1049,7 +1050,7 @@ router.post('/:id/revise', async (req, res) => {
 });
 
 // POST /:id/cancel-revision - Cancel a revision and rollback
-router.post('/:id/cancel-revision', async (req, res) => {
+router.post('/:id/cancel-revision', requirePermission('documents', 'edit'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();
@@ -1245,7 +1246,7 @@ router.post('/:id/cancel-revision', async (req, res) => {
 });
 
 // DELETE
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requirePermission('documents', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
     // Remove any submittal links first

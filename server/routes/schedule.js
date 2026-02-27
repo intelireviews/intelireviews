@@ -1,10 +1,11 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 // GET task-submittal links for a project (documents linked to both a task and a submittal)
 // Used by Unified Schedule for "Tasks that follow submittals" filter and optional predecessor lines
-router.get('/task-submittal-links', async (req, res) => {
+router.get('/task-submittal-links', requirePermission('schedule', 'view'), async (req, res) => {
   try {
     const { projectId } = req.query;
     if (!projectId) {

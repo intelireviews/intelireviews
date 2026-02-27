@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
@@ -221,7 +222,7 @@ async function setLetterStatus(pool, letterId, statusName, username) {
 }
 
 // GET all letters for a project
-router.get('/', async (req, res) => {
+router.get('/', requirePermission('letters', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const { projectId, type, showInactive } = req.query;
@@ -266,7 +267,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET communication chain for a letter
-router.get('/chain/:id', async (req, res) => {
+router.get('/chain/:id', requirePermission('letters', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const letter = await pool.request()
@@ -314,7 +315,7 @@ router.get('/chain/:id', async (req, res) => {
 });
 
 // GET single letter with attachments
-router.get('/:id', async (req, res) => {
+router.get('/:id', requirePermission('letters', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const letterResult = await pool.request()
@@ -345,7 +346,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // POST create letter
-router.post('/', async (req, res) => {
+router.post('/', requirePermission('letters', 'create'), async (req, res) => {
   try {
     const {
       ProjectId, Subject, LetterType, RecipientName, RecipientCompany,
@@ -399,7 +400,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT update letter metadata
-router.put('/:id', async (req, res) => {
+router.put('/:id', requirePermission('letters', 'edit'), async (req, res) => {
   try {
     const {
       Subject, RecipientName, RecipientCompany, RecipientEmail,
@@ -448,7 +449,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // PUT update letter status
-router.put('/:id/status', async (req, res) => {
+router.put('/:id/status', requirePermission('letters', 'edit'), async (req, res) => {
   try {
     const { status } = req.body;
     const username = getUsername(req);
@@ -469,7 +470,7 @@ router.put('/:id/status', async (req, res) => {
 });
 
 // DELETE (soft delete)
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requirePermission('letters', 'admin'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();

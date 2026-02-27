@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
@@ -40,7 +41,7 @@ async function ensureTableExists() {
 ensureTableExists();
 
 // GET all links for a submittal item (includes removed docs for history)
-router.get('/by-submittal/:submittalItemId', async (req, res) => {
+router.get('/by-submittal/:submittalItemId', requirePermission('submittals', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const includeRemoved = req.query.includeRemoved === 'true';
@@ -79,7 +80,7 @@ router.get('/by-submittal/:submittalItemId', async (req, res) => {
 });
 
 // GET all links for a document
-router.get('/by-document/:documentId', async (req, res) => {
+router.get('/by-document/:documentId', requirePermission('submittals', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -100,7 +101,7 @@ router.get('/by-document/:documentId', async (req, res) => {
 });
 
 // POST - assign a document to a submittal item
-router.post('/', async (req, res) => {
+router.post('/', requirePermission('submittals', 'create'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();
@@ -168,7 +169,7 @@ router.post('/', async (req, res) => {
 
 // DELETE - remove a document from a submittal item
 // Smart delete: hard-deletes if doc was added fresh to current revision, soft-deletes if carried forward
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requirePermission('submittals', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
     const forceHard = req.query.hard === 'true';
@@ -206,7 +207,7 @@ router.delete('/:id', async (req, res) => {
 
 // DELETE by submittal+document pair
 // Smart delete: hard-deletes if doc was added fresh, soft-deletes if carried forward
-router.delete('/unlink/:submittalItemId/:documentId', async (req, res) => {
+router.delete('/unlink/:submittalItemId/:documentId', requirePermission('submittals', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
     const forceHard = req.query.hard === 'true';
@@ -244,7 +245,7 @@ router.delete('/unlink/:submittalItemId/:documentId', async (req, res) => {
 });
 
 // PUT - restore a removed document
-router.put('/restore/:id', async (req, res) => {
+router.put('/restore/:id', requirePermission('submittals', 'edit'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -261,7 +262,7 @@ router.put('/restore/:id', async (req, res) => {
 });
 
 // PUT - mark document as revised
-router.put('/mark-revised/:id', async (req, res) => {
+router.put('/mark-revised/:id', requirePermission('submittals', 'edit'), async (req, res) => {
   try {
     const pool = await getPool();
     const { isRevised } = req.body;

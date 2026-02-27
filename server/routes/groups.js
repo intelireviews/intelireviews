@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 // Helper: extract username from request headers or default
 function getUsername(req) {
@@ -100,7 +101,7 @@ async function ensureMigrations(pool) {
 }
 
 // GET all groups (optionally filtered by projectId)
-router.get('/', async (req, res) => {
+router.get('/', requirePermission('project_config', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     await ensureMigrations(pool);
@@ -120,7 +121,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET single group by ID
-router.get('/:id', async (req, res) => {
+router.get('/:id', requirePermission('project_config', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -138,7 +139,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // POST create new group
-router.post('/', async (req, res) => {
+router.post('/', requirePermission('project_config', 'edit'), async (req, res) => {
   try {
     const { GroupNumber, Description, Status, ProjectId } = req.body;
     const username = getUsername(req);
@@ -182,7 +183,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT update group
-router.put('/:id', async (req, res) => {
+router.put('/:id', requirePermission('project_config', 'edit'), async (req, res) => {
   try {
     const { GroupNumber, Description, Status, ProjectId } = req.body;
     const username = getUsername(req);
@@ -238,7 +239,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // POST copy groups from another project
-router.post('/copy-from-project', async (req, res) => {
+router.post('/copy-from-project', requirePermission('project_config', 'edit'), async (req, res) => {
   try {
     const { sourceProjectId, targetProjectId } = req.body;
     const username = getUsername(req);
@@ -292,7 +293,7 @@ router.post('/copy-from-project', async (req, res) => {
 });
 
 // DELETE group
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requirePermission('project_config', 'admin'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();

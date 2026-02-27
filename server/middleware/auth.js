@@ -70,8 +70,47 @@ function authMiddleware(req, res, next) {
         name: decoded.name || '',
         email: decoded.preferred_username || decoded.email || '',
         oid: decoded.oid,
+        tid: decoded.tid || null,
         roles: decoded.roles || [],
       };
+
+      // Auto-associate member and update LastLoginAt (fire-and-forget)
+      if (decoded.oid) {
+        setImmediate(async () => {
+          try {
+            const { getPool: gp, sql: s } = require('../db');
+            const p = await gp();
+            const existing = await p.request()
+              .input('oid', s.NVarChar(100), decoded.oid)
+              .query('SELECT Id, CompanyId FROM dbo.Members WHERE AzureAdOid = @oid');
+            if (existing.recordset.length > 0) {
+              await p.request()
+                .input('oid', s.NVarChar(100), decoded.oid)
+                .query('UPDATE dbo.Members SET LastLoginAt = GETUTCDATE() WHERE AzureAdOid = @oid');
+            } else {
+              let companyId = null;
+              if (decoded.tid) {
+                const co = await p.request()
+                  .input('tid', s.NVarChar(100), decoded.tid)
+                  .query('SELECT Id FROM dbo.Companies WHERE AzureTenantId = @tid');
+                if (co.recordset.length > 0) companyId = co.recordset[0].Id;
+              }
+              const email = decoded.preferred_username || decoded.email || '';
+              await p.request()
+                .input('oid', s.NVarChar(100), decoded.oid)
+                .input('email', s.NVarChar(256), email)
+                .input('name', s.NVarChar(256), decoded.name || email)
+                .input('companyId', s.Int, companyId)
+                .query(`
+                  INSERT INTO dbo.Members (AzureAdOid, Email, DisplayName, CompanyId, AccountRole, MemberType, Status, LastLoginAt)
+                  SELECT @oid, @email, @name, @companyId, 'member', 'internal', 'active', GETUTCDATE()
+                  WHERE NOT EXISTS (SELECT 1 FROM dbo.Members WHERE AzureAdOid = @oid)
+                `);
+            }
+          } catch (_) { /* best effort */ }
+        });
+      }
+
       next();
     });
   } else if (process.env.NODE_ENV !== 'production') {

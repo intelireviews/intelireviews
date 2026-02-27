@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
@@ -130,7 +131,7 @@ async function init(pool) {
 }
 
 // GET all tasks (with optional projectId filter)
-router.get('/', async (req, res) => {
+router.get('/', requirePermission('tasks', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     await init(pool);
@@ -211,7 +212,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET single task by ID
-router.get('/:id', async (req, res) => {
+router.get('/:id', requirePermission('tasks', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     await init(pool);
@@ -237,7 +238,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // POST create new task
-router.post('/', async (req, res) => {
+router.post('/', requirePermission('tasks', 'create'), async (req, res) => {
   try {
     const {
       ProjectId, WBSId, TaskTypeId, ProductTypeId, FunctionId, Description,
@@ -304,7 +305,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT update task
-router.put('/:id', async (req, res) => {
+router.put('/:id', requirePermission('tasks', 'edit'), async (req, res) => {
   try {
     const {
       WBSId, TaskTypeId, ProductTypeId, FunctionId, Description,
@@ -407,7 +408,7 @@ async function smartSpreadHoursForTask(pool, taskId) {
 }
 
 // POST /api/tasks/:id/spread-hours - Smart spread (preserve overrides)
-router.post('/:id/spread-hours', async (req, res) => {
+router.post('/:id/spread-hours', requirePermission('tasks', 'edit'), async (req, res) => {
   try {
     const pool = await getPool();
     await init(pool);
@@ -423,7 +424,7 @@ router.post('/:id/spread-hours', async (req, res) => {
 });
 
 // POST /api/tasks/:id/respread-hours - Full re-spread (reset all overrides)
-router.post('/:id/respread-hours', async (req, res) => {
+router.post('/:id/respread-hours', requirePermission('tasks', 'edit'), async (req, res) => {
   try {
     const pool = await getPool();
     await init(pool);
@@ -463,7 +464,7 @@ router.post('/:id/respread-hours', async (req, res) => {
 });
 
 // DELETE task
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requirePermission('tasks', 'admin'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();

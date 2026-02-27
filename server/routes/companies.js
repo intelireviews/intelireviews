@@ -7,15 +7,20 @@ function getUsername(req) {
   return (req.user && req.user.username) || 'system';
 }
 
-// GET all companies
+// GET all companies (scoped to caller's company unless admin)
 router.get('/', async (req, res) => {
   try {
     const pool = await getPool();
-    const result = await pool.request().query(`
+    const request = pool.request();
+    let query = `
       SELECT Id, CompanyName, CompanyCode, Address, City, State, ZipCode, Country, Phone, Email, Website, IsActive, CreatedBy, ModifiedBy, CreatedDate, ModifiedDate
-      FROM dbo.Companies
-      ORDER BY CompanyName
-    `);
+      FROM dbo.Companies`;
+    if (!req.isAdmin && req.companyId) {
+      query += ' WHERE Id = @companyId';
+      request.input('companyId', sql.Int, req.companyId);
+    }
+    query += ' ORDER BY CompanyName';
+    const result = await request.query(query);
     res.json(result.recordset);
   } catch (err) {
     console.error('GET /api/companies error:', err);
@@ -23,9 +28,12 @@ router.get('/', async (req, res) => {
   }
 });
 
-// GET single company by ID
+// GET single company by ID (non-admins can only access their own company)
 router.get('/:id', async (req, res) => {
   try {
+    if (!req.isAdmin && req.companyId && parseInt(req.params.id, 10) !== req.companyId) {
+      return res.status(403).json({ error: 'Access denied to this company' });
+    }
     const pool = await getPool();
     const result = await pool.request()
       .input('id', sql.Int, req.params.id)

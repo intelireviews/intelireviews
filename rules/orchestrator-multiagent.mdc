@@ -1,0 +1,57 @@
+---
+description: "When the main agent delegates to a subagent via mcp_task, pass the relevant project rules in the prompt"
+globs:
+alwaysApply: true
+---
+
+# Multi-Agent Delegation — Pass Rules in Prompt
+
+When you call a **subagent** via `mcp_task` (e.g. `generalPurpose` or `explore`), subagents do **not** automatically get this project's rule files. You must pass the relevant rules in the **prompt** so the subagent follows project standards.
+
+## Planning-first behavior (required for every subagent)
+
+**Every subagent must start in planning mode.** In the task prompt, always instruct the subagent to:
+
+1. **Start in planning mode** — do not implement or edit code until the plan is agreed.
+2. **Ask as many clarifying questions as needed** to understand the task completely (scope, acceptance criteria, edge cases, existing code to touch, env/DB assumptions).
+3. **Summarize understanding** and propose a short plan (steps, files, risks); only after that proceed to implementation.
+4. If anything is ambiguous or underspecified, **ask the user (or calling agent) before proceeding**; do not assume.
+
+## What to do when delegating
+
+1. **Choose the role** that matches the task: backend, frontend, database, storage, auth, DevOps, MCP, or testing.
+2. **In the task prompt**, include:
+   - The **planning-first instructions** above (subagent must start in planning mode and ask questions until the task is fully understood).
+   - The **role** (e.g. "You are the backend specialist for this project.").
+   - **Instructions to follow the rules** from the matching `.mdc` files below; either reference them by path so the subagent can read them, or paste/summarize the key rules in the prompt.
+   - The **concrete task** (what to implement, explore, or fix).
+3. Tell the subagent **not to call further subagents** (e.g. "Do not delegate to other agents; complete the task yourself.").
+
+## Role → Rule files (under `rules/`)
+
+| Role | Rule files to include in prompt |
+|------|----------------------------------|
+| **Backend** (API, Express, routes, services) | `api-backend.mdc`, `project-standards.mdc` |
+| **Frontend** (React, Syncfusion UI) | `frontend-syncfusion.mdc`, `project-standards.mdc` |
+| **Database** (Azure SQL, mssql, migrations) | `database-azure-sql.mdc`, `project-standards.mdc` |
+| **Storage** (Azure Blob, uploads, SAS) | `storage-blob.mdc`, `project-standards.mdc` |
+| **Auth / Infra** (Entra ID, MSAL, Web App config) | `azure-infra-auth.mdc`, `project-standards.mdc` |
+| **DevOps** (Azure CLI, deployment, scripts) | `azure-cli-ops.mdc`, `project-standards.mdc` |
+| **MCP** (Model Context Protocol server/tools) | `mcp-integration.mdc`, `project-standards.mdc` |
+| **Testing / Quality** (tests, CI/CD, checklist) | `testing-quality.mdc`, `project-standards.mdc` |
+
+For cross-cutting work (e.g. backend + database), include all relevant role rule files. **Always include `project-standards.mdc`** when it applies (stack, secrets, CORS, naming, file structure).
+
+## Example prompt shape
+
+When you invoke `mcp_task`, the prompt should look conceptually like:
+
+```
+You are the [ROLE] specialist for this project. Follow the rules and patterns defined in these project rule files: [list or inline rules from the table above]. Do not call other agents.
+
+**Planning-first (required):** Start in planning mode. Do not implement or edit code yet. Ask as many clarifying questions as you need to understand the task completely (scope, acceptance criteria, edge cases, which files to touch). Summarize your understanding and propose a short plan; only then proceed to implementation. If anything is ambiguous, ask before proceeding.
+
+Task: [user's actual task]
+```
+
+Reference files by path (e.g. `rules/api-backend.mdc`) if the subagent can read the workspace; otherwise summarize or paste the critical rules into the prompt.

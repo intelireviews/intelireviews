@@ -4,6 +4,7 @@ import './index.css';
 import './App.css';
 import React from 'react';
 import App from './App';
+import MarketplaceLanding from './components/MarketplaceLanding';
 import { PublicClientApplication, EventType } from '@azure/msal-browser';
 import { msalConfig } from './authConfig';
 import { setMsalInstance } from './utils/auth';
@@ -42,6 +43,15 @@ msalInstance.initialize().then(() => {
       setMsalInstance(msalInstance);
 
       const root = createRoot(document.getElementById('sample'));
-      root.render(<App instance={msalInstance} />);
+
+      // Marketplace landing page is standalone (no auth required)
+      const isMarketplaceLanding = window.location.pathname === '/marketplace/signup'
+        || (window.location.search && window.location.search.includes('token=') && window.location.pathname.includes('marketplace'));
+
+      if (isMarketplaceLanding) {
+        root.render(<MarketplaceLanding />);
+      } else {
+        root.render(<App instance={msalInstance} />);
+      }
     });
 });

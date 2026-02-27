@@ -133,10 +133,14 @@ async function getPool() {
       console.log(`Connecting to SQL Server: ${config.server} (username/password)`);
     }
 
-    pool = await connectWithRetry(config);
+    try {
+      pool = await connectWithRetry(config);
+    } catch (err) {
+      connectingPromise = null;
+      throw err;
+    }
     console.log('Connected to SQL Server successfully');
 
-    // On pool error, clear it so the next getPool() call reconnects with a fresh token
     pool.on('error', (err) => {
       console.error('SQL pool error, clearing pool for reconnection:', err.message);
       pool = null;

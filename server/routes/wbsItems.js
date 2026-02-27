@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
@@ -66,7 +67,7 @@ async function ensureMigrations(pool) {
 
 // GET all WBS items (flat list — frontend builds the tree via ParentId)
 // Joins with ProductTypes to get the name from the FK
-router.get('/', async (req, res) => {
+router.get('/', requirePermission('project_config', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     await ensureMigrations(pool);
@@ -91,7 +92,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET single WBS item by ID
-router.get('/:id', async (req, res) => {
+router.get('/:id', requirePermission('project_config', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -125,7 +126,7 @@ async function getProductTypeId(pool, productTypeName) {
 }
 
 // POST create new WBS item
-router.post('/', async (req, res) => {
+router.post('/', requirePermission('project_config', 'edit'), async (req, res) => {
   try {
     const { ParentId, WBSNumber, Description, ProductType, Status, ProjectId } = req.body;
     const username = getUsername(req);
@@ -174,7 +175,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT update WBS item
-router.put('/:id', async (req, res) => {
+router.put('/:id', requirePermission('project_config', 'edit'), async (req, res) => {
   try {
     const { ParentId, WBSNumber, Description, ProductType, Status, ProjectId } = req.body;
     const username = getUsername(req);
@@ -238,7 +239,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // POST copy WBS items from another project
-router.post('/copy-from-project', async (req, res) => {
+router.post('/copy-from-project', requirePermission('project_config', 'edit'), async (req, res) => {
   try {
     const { sourceProjectId, targetProjectId } = req.body;
     const username = getUsername(req);
@@ -312,7 +313,7 @@ router.post('/copy-from-project', async (req, res) => {
 });
 
 // DELETE WBS item (and all children recursively)
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requirePermission('project_config', 'admin'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();

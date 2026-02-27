@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
@@ -35,7 +36,7 @@ function getUsername(req) {
 })();
 
 // GET all RFIs with co-reviewers and references (filtered by projectId)
-router.get('/', async (req, res) => {
+router.get('/', requirePermission('rfis', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const projectId = req.query.projectId ? parseInt(req.query.projectId) : null;
@@ -99,7 +100,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET RFI chain (linked RFIs via PreviousRFIId)
-router.get('/chain/:id', async (req, res) => {
+router.get('/chain/:id', requirePermission('rfis', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const rfi = await pool.request()
@@ -145,7 +146,7 @@ router.get('/chain/:id', async (req, res) => {
 });
 
 // GET single RFI
-router.get('/:id', async (req, res) => {
+router.get('/:id', requirePermission('rfis', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const rfiResult = await pool.request()
@@ -193,7 +194,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // POST create RFI
-router.post('/', async (req, res) => {
+router.post('/', requirePermission('rfis', 'create'), async (req, res) => {
   try {
     const { RFINumber, Title, Status, BallInCourt, RequestedDate, DueDate, CostImpact, ScheduleImpact, 
             Priority, ContractSectionId, Question, SuggestedAnswer, OfficialResponse, ProjectId,
@@ -272,7 +273,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT update RFI
-router.put('/:id', async (req, res) => {
+router.put('/:id', requirePermission('rfis', 'edit'), async (req, res) => {
   try {
     const { Title, Status, BallInCourt, RequestedDate, DueDate, CostImpact, ScheduleImpact, 
             Priority, ContractSectionId, Question, SuggestedAnswer, OfficialResponse,
@@ -337,7 +338,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // DELETE RFI
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requirePermission('rfis', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
 
@@ -370,7 +371,7 @@ router.delete('/:id', async (req, res) => {
 });
 
 // POST add co-reviewer
-router.post('/:id/co-reviewers', async (req, res) => {
+router.post('/:id/co-reviewers', requirePermission('rfis', 'edit'), async (req, res) => {
   try {
     const { ReviewerName, ReviewerCompany } = req.body;
     const pool = await getPool();
@@ -391,7 +392,7 @@ router.post('/:id/co-reviewers', async (req, res) => {
 });
 
 // DELETE co-reviewer
-router.delete('/:id/co-reviewers/:reviewerId', async (req, res) => {
+router.delete('/:id/co-reviewers/:reviewerId', requirePermission('rfis', 'edit'), async (req, res) => {
   try {
     const pool = await getPool();
     await pool.request()

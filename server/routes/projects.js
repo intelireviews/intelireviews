@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
@@ -39,21 +40,39 @@ function getUsername(req) {
 })();
 
 // GET all projects (each includes its Outage array)
-router.get('/', async (req, res) => {
+router.get('/', requirePermission('projects', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
 
-    const projectsResult = await pool.request().query(
-      `SELECT p.Id, p.ProjectNumber, p.Plant, p.Engineer, p.Customer, p.State, p.Manager, p.ContractNumber, p.ResubmittalTime, p.ReviewTime, p.DocumentNumberPrefix, p.ProjectTypeId, p.CompanyId, p.ScheduleReplannedColor, p.ScheduleBaselineColor, pt.Name AS ProjectType, c.CompanyName AS Company, p.CreatedBy, p.ModifiedBy, p.CreatedDate, p.ModifiedDate 
+    const projectsRequest = pool.request();
+    let projectsQuery = `SELECT p.Id, p.ProjectNumber, p.Plant, p.Engineer, p.Customer, p.State, p.Manager, p.ContractNumber, p.ResubmittalTime, p.ReviewTime, p.DocumentNumberPrefix, p.ProjectTypeId, p.CompanyId, p.ScheduleReplannedColor, p.ScheduleBaselineColor, pt.Name AS ProjectType, c.CompanyName AS Company, p.CreatedBy, p.ModifiedBy, p.CreatedDate, p.ModifiedDate 
        FROM dbo.Projects p 
        LEFT JOIN dbo.ProjectTypes pt ON p.ProjectTypeId = pt.Id 
-       LEFT JOIN dbo.Companies c ON p.CompanyId = c.Id 
-       ORDER BY p.Id`
-    );
+       LEFT JOIN dbo.Companies c ON p.CompanyId = c.Id`;
+    if (!req.isAdmin && req.companyId) {
+      projectsQuery += ' WHERE p.CompanyId = @companyId';
+      projectsRequest.input('companyId', sql.Int, req.companyId);
+    }
+    projectsQuery += ' ORDER BY p.Id';
+    const projectsResult = await projectsRequest.query(projectsQuery);
 
-    const outagesResult = await pool.request().query(
-      'SELECT Id, ProjectId, OutageNumber, UnitNumber, BaselineStartDate, BaselineFinishDate, CurrentStartDate, CurrentFinishDate, Description, CreatedBy, ModifiedBy, CreatedDate, ModifiedDate FROM dbo.Outages ORDER BY OutageNumber'
-    );
+    const projectIds = projectsResult.recordset.map(p => p.Id);
+    let outagesResult = { recordset: [] };
+    if (projectIds.length > 0) {
+      const outagesRequest = pool.request();
+      if (!req.isAdmin && req.companyId) {
+        outagesRequest.input('companyId', sql.Int, req.companyId);
+        outagesResult = await outagesRequest.query(
+          `SELECT o.Id, o.ProjectId, o.OutageNumber, o.UnitNumber, o.BaselineStartDate, o.BaselineFinishDate, o.CurrentStartDate, o.CurrentFinishDate, o.Description, o.CreatedBy, o.ModifiedBy, o.CreatedDate, o.ModifiedDate
+           FROM dbo.Outages o JOIN dbo.Projects p ON o.ProjectId = p.Id
+           WHERE p.CompanyId = @companyId ORDER BY o.OutageNumber`
+        );
+      } else {
+        outagesResult = await outagesRequest.query(
+          'SELECT Id, ProjectId, OutageNumber, UnitNumber, BaselineStartDate, BaselineFinishDate, CurrentStartDate, CurrentFinishDate, Description, CreatedBy, ModifiedBy, CreatedDate, ModifiedDate FROM dbo.Outages ORDER BY OutageNumber'
+        );
+      }
+    }
 
     const outagesByProject = {};
     for (const outage of outagesResult.recordset) {
@@ -76,7 +95,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET single project by ID (with outages)
-router.get('/:id', async (req, res) => {
+router.get('/:id', requirePermission('projects', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const projectResult = await pool.request()
@@ -108,7 +127,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // POST create new project
-router.post('/', async (req, res) => {
+router.post('/', requirePermission('projects', 'admin'), async (req, res) => {
   try {
     const { ProjectNumber, Plant, Engineer, Customer, State, Manager, ContractNumber, ResubmittalTime, ReviewTime, DocumentNumberPrefix, ProjectTypeId, CompanyId, ScheduleReplannedColor, ScheduleBaselineColor } = req.body;
     const username = getUsername(req);
@@ -164,7 +183,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT update project
-router.put('/:id', async (req, res) => {
+router.put('/:id', requirePermission('projects', 'admin'), async (req, res) => {
   try {
     const { ProjectNumber, Plant, Engineer, Customer, State, Manager, ContractNumber, ResubmittalTime, ReviewTime, DocumentNumberPrefix, ProjectTypeId, CompanyId, ScheduleReplannedColor, ScheduleBaselineColor } = req.body;
     const username = getUsername(req);
@@ -240,7 +259,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // DELETE project (soft-delete: sets State to 'Inactive')
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requirePermission('projects', 'admin'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();
@@ -270,7 +289,7 @@ router.delete('/:id', async (req, res) => {
 // ===================== OUTAGES =====================
 
 // GET outages for a project
-router.get('/:projectId/outages', async (req, res) => {
+router.get('/:projectId/outages', requirePermission('projects', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -284,7 +303,7 @@ router.get('/:projectId/outages', async (req, res) => {
 });
 
 // POST create outage for a project
-router.post('/:projectId/outages', async (req, res) => {
+router.post('/:projectId/outages', requirePermission('projects', 'admin'), async (req, res) => {
   try {
     const { OutageNumber, UnitNumber, BaselineStartDate, BaselineFinishDate, CurrentStartDate, CurrentFinishDate, Description } = req.body;
     const username = getUsername(req);
@@ -328,7 +347,7 @@ router.post('/:projectId/outages', async (req, res) => {
 });
 
 // PUT update outage
-router.put('/:projectId/outages/:outageId', async (req, res) => {
+router.put('/:projectId/outages/:outageId', requirePermission('projects', 'admin'), async (req, res) => {
   try {
     const { OutageNumber, UnitNumber, BaselineStartDate, BaselineFinishDate, CurrentStartDate, CurrentFinishDate, Description } = req.body;
     const username = getUsername(req);
@@ -386,7 +405,7 @@ router.put('/:projectId/outages/:outageId', async (req, res) => {
 });
 
 // DELETE outage
-router.delete('/:projectId/outages/:outageId', async (req, res) => {
+router.delete('/:projectId/outages/:outageId', requirePermission('projects', 'admin'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();

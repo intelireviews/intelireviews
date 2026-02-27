@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
@@ -127,7 +128,7 @@ async function init(pool) {
 }
 
 // GET all task types (optionally filtered by projectId)
-router.get('/', async (req, res) => {
+router.get('/', requirePermission('reference_data', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     await init(pool);
@@ -147,7 +148,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET single task type by ID
-router.get('/:id', async (req, res) => {
+router.get('/:id', requirePermission('reference_data', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     await init(pool);
@@ -165,7 +166,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // POST create new task type
-router.post('/', async (req, res) => {
+router.post('/', requirePermission('reference_data', 'admin'), async (req, res) => {
   try {
     const { Name, KPIRelevance, DocumentLinkable, State, ProjectId } = req.body;
     const username = getUsername(req);
@@ -208,7 +209,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT update task type
-router.put('/:id', async (req, res) => {
+router.put('/:id', requirePermission('reference_data', 'admin'), async (req, res) => {
   try {
     const { Name, KPIRelevance, DocumentLinkable, State, ProjectId } = req.body;
     const username = getUsername(req);
@@ -259,7 +260,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // POST copy task types from another project
-router.post('/copy-from-project', async (req, res) => {
+router.post('/copy-from-project', requirePermission('reference_data', 'admin'), async (req, res) => {
   try {
     const { sourceProjectId, targetProjectId } = req.body;
     const username = getUsername(req);
@@ -314,7 +315,7 @@ router.post('/copy-from-project', async (req, res) => {
 });
 
 // DELETE task type (blocked if assigned to any tasks)
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requirePermission('reference_data', 'admin'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();

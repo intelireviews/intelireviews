@@ -1,0 +1,76 @@
+---
+description: "MCP server/client integration — tools, resources, prompts via @modelcontextprotocol/sdk"
+globs: "src/mcp/**,**/mcp*,mcp-server/**,**/tools/**"
+alwaysApply: false
+---
+
+# MCP — Model Context Protocol
+
+## Setup
+```bash
+npm install @modelcontextprotocol/sdk zod
+```
+
+```ts
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { z } from 'zod';
+
+const server = new McpServer({ name: 'azure-app-mcp', version: '1.0.0' });
+```
+
+## ⚠️ CRITICAL: STDIO Logging
+**Never use `console.log()` in STDIO servers** — it writes to stdout and corrupts JSON-RPC messages.
+```ts
+// ❌ console.log("Server started");   // BREAKS STDIO
+// ✅ console.error("Server started"); // stderr is safe
+```
+
+## Tool Registration (SDK v2)
+```ts
+server.registerTool('query-database', {
+  title: 'Query Azure SQL',
+  inputSchema: { query: z.string(), params: z.array(z.object({ name: z.string(), value: z.union([z.string(), z.number()]) })).optional() },
+  annotations: { readOnlyHint: true },
+}, async ({ query, params }) => {
+  if (!/^\s*SELECT/i.test(query))
+    return { content: [{ type: 'text', text: 'Error: Only SELECT allowed.' }] };
+  // execute query...
+  return { content: [{ type: 'text', text: JSON.stringify(result.recordset, null, 2) }] };
+});
+```
+
+## Tool Annotations
+Use annotations to hint tool behavior to clients:
+- `readOnlyHint: true` — tool doesn't modify data
+- `destructiveHint: true` — tool deletes/modifies data
+- `idempotentHint: true` — safe to retry
+
+## Transport — STDIO (local/Cursor) or Streamable HTTP (remote)
+```ts
+// STDIO for Cursor integration
+const transport = new StdioServerTransport();
+await server.connect(transport);
+```
+
+For remote: use `NodeStreamableHTTPServerTransport` (recommended over deprecated SSE).
+
+## Cursor MCP Config — `mcp.json` (project root or `.cursor/mcp.json`)
+```json
+{
+  "mcpServers": {
+    "azure-app": {
+      "command": "node",
+      "args": ["mcp-server/dist/index.js"]
+    }
+  }
+}
+```
+
+## Security
+- ❌ Never allow INSERT/UPDATE/DELETE/DROP through MCP query tools
+- ❌ Never expose secrets via resources
+- ✅ Whitelist allowed Azure CLI commands
+- ✅ Use read-only DB credentials for MCP
+- ✅ Validate all inputs with Zod schemas
+- ✅ Log all tool invocations for audit

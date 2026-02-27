@@ -1,0 +1,47 @@
+---
+description: "Testing, CI/CD pipelines, linting, and production readiness"
+globs: "**/*.test.*,**/*.spec.*,**/__tests__/**,.github/**,jest.config.*,vitest.config.*"
+alwaysApply: false
+---
+
+# Quality — Testing & CI/CD
+
+## Stack
+This project uses **Jest** via `react-scripts test`. For new projects or migration: Vitest (unit), Supertest (API), Playwright (E2E), `msw` for API mocking.
+
+## Test Pattern
+```ts
+// Mock Azure services, test service logic
+jest.mock('../../server/services/blobStorage');
+jest.mock('../../server/db');
+
+describe('FileService.upload', () => {
+  it('uploads to blob and saves SQL record', async () => {
+    const result = await FileService.upload(Buffer.from('x'), 'test.pdf', 'application/pdf', 'user-1');
+    expect(result.id).toBeDefined();
+  });
+});
+```
+
+## CI/CD (GitHub Actions)
+```yaml
+jobs:
+  test:
+    steps: [checkout, setup-node, npm ci, npm run lint, npm test -- --watchAll=false --coverage]
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    steps: [checkout, npm ci, npm run build, az login, az webapp deploy --type zip]
+```
+
+## Pre-Deploy Checklist
+- [ ] All tests pass, no TS errors, no lint warnings
+- [ ] Env vars documented in `.env.example`
+- [ ] Syncfusion license key configured
+- [ ] SQL migrations applied, Blob containers created
+- [ ] Managed Identity enabled + RBAC roles assigned
+- [ ] SQL user created: `CREATE USER "<app-name>" FROM EXTERNAL PROVIDER`
+- [ ] CORS configured on both Web App and Storage Account
+- [ ] App Registration redirect URIs match deployment URL
+- [ ] HTTPS-only, Always On, TLS 1.2 min
+- [ ] Application Insights connected

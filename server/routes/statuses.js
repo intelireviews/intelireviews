@@ -1,9 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const { getPool } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 // GET all statuses
-router.get('/', async (req, res) => {
+router.get('/', requirePermission('reference_data', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request().query(

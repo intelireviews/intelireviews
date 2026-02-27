@@ -6,7 +6,7 @@ import CompanySubscriptionView from './CompanySubscriptionView';
 const API = `${API_BASE_URL}/api`;
 const GUEST_USERS_API = `${API_BASE_URL}/api/guest-users`;
 
-const STATUS_OPTIONS = ['active', 'past_due', 'cancelled'];
+const STATUS_OPTIONS = ['active', 'past_due', 'cancelled', 'suspended'];
 
 export default function SubscriptionManagement() {
   const [isAppAdmin, setIsAppAdmin] = useState(false);
@@ -194,7 +194,9 @@ export default function SubscriptionManagement() {
               <th>Company</th>
               <th>Plan</th>
               <th>Seats</th>
+              <th>Active Members</th>
               <th>Status</th>
+              <th>Marketplace ID</th>
               <th>Expires</th>
               <th>Actions</th>
             </tr>
@@ -207,7 +209,11 @@ export default function SubscriptionManagement() {
                   <td>{c.CompanyName}</td>
                   <td>{sub ? sub.planCode : '—'}</td>
                   <td>{sub ? (sub.seatLimit == null ? 'Unlimited' : sub.seatLimit) : '—'}</td>
+                  <td>{sub ? (sub.activeMemberCount != null ? sub.activeMemberCount : '—') : '—'}</td>
                   <td>{sub ? <span className={`status status-${sub.status}`}>{sub.status}</span> : '—'}</td>
+                  <td style={{ fontSize: '11px', color: '#666', maxWidth: '180px', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                    {sub && sub.azureMarketplaceSubId ? sub.azureMarketplaceSubId : '—'}
+                  </td>
                   <td>{sub && sub.expiresAt ? new Date(sub.expiresAt).toLocaleDateString() : '—'}</td>
                   <td>
                     <button type="button" className="btn-edit" onClick={() => openEdit(c.Id, sub)} disabled={!sub}>

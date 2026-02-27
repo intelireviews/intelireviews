@@ -1,0 +1,37 @@
+---
+description: "Project-wide standards for Syncfusion + Azure stack web app"
+globs:
+alwaysApply: true
+---
+
+# Project Standards
+
+## Stack
+Syncfusion EJ2 React (Tailwind3/Fluent2/Material3 themes) | Azure SQL via `mssql` | Azure Blob via `@azure/storage-blob` | Azure Web App + App Registration (Entra ID) | MCP via `@modelcontextprotocol/sdk` | Azure CLI
+
+## Critical Rules
+- **No hardcoded secrets.** Use env vars, Azure Key Vault, or `.env` (git-ignored).
+- **Parameterized queries only** — never interpolate user input into SQL.
+- **DefaultAzureCredential first** — prefer managed identity over keys/passwords for SQL, Blob, and all Azure services.
+- **TypeScript everywhere** with strict mode enabled.
+- **Every async operation** needs try/catch. Prefer structured logging (`pino` or `winston`) for new code; current code uses `console.error` for errors.
+- **CORS**: explicit origins only — never `*` in production.
+- Register Syncfusion license at app entry: `registerLicense(process.env.REACT_APP_SYNCFUSION_LICENSE)` (see `src/license.js`).
+
+## File Structure
+```
+server/             → Express app, routes, middleware, db, config
+server/routes/      → API route handlers
+server/services/    → Blob storage, business logic
+server/middleware/  → Auth, validation
+server/db.js        → SQL pool (mssql), getPool()
+src/components/     → Syncfusion UI
+src/pages/          → Page views (if used)
+scripts/            → DB migration, seeds, Azure CLI
+database/           → Restore SQL, reference scripts
+```
+(Optional: `infrastructure/` for Bicep/ARM when added.)
+
+## Naming
+Azure resources: `{project}-{env}-{resource}` (e.g., `myapp-prod-sqldb`).
+Files: kebab-case. Types/classes: PascalCase. Functions/vars: camelCase.

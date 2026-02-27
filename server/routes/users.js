@@ -1,22 +1,28 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
 }
 
-// GET all users (with company name)
-router.get('/', async (req, res) => {
+// GET all users (with company name), scoped to caller's company
+router.get('/', requirePermission('users', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
-    const result = await pool.request().query(`
+    const request = pool.request();
+    let query = `
       SELECT u.Id, u.Username, u.Email, u.FirstName, u.LastName, u.CompanyId, c.CompanyName,
              u.IsActive, u.IsAdmin, u.CreatedBy, u.ModifiedBy, u.CreatedDate, u.ModifiedDate
       FROM dbo.Users u
-      LEFT JOIN dbo.Companies c ON u.CompanyId = c.Id
-      ORDER BY u.LastName, u.FirstName
-    `);
+      LEFT JOIN dbo.Companies c ON u.CompanyId = c.Id`;
+    if (!req.isAdmin && req.companyId) {
+      query += ' WHERE u.CompanyId = @companyId';
+      request.input('companyId', sql.Int, req.companyId);
+    }
+    query += ' ORDER BY u.LastName, u.FirstName';
+    const result = await request.query(query);
     res.json(result.recordset);
   } catch (err) {
     console.error('GET /api/users error:', err);
@@ -25,7 +31,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET single user by ID (with company and projects)
-router.get('/:id', async (req, res) => {
+router.get('/:id', requirePermission('users', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const userResult = await pool.request()
@@ -66,7 +72,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // POST create new user
-router.post('/', async (req, res) => {
+router.post('/', requirePermission('users', 'admin'), async (req, res) => {
   try {
     const { Username, Email, FirstName, LastName, CompanyId, IsActive, IsAdmin } = req.body;
     const username = getUsername(req);
@@ -118,7 +124,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT update user
-router.put('/:id', async (req, res) => {
+router.put('/:id', requirePermission('users', 'admin'), async (req, res) => {
   try {
     const { Username, Email, FirstName, LastName, CompanyId, IsActive, IsAdmin } = req.body;
     const username = getUsername(req);
@@ -185,7 +191,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // DELETE user
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requirePermission('users', 'admin'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();
@@ -212,7 +218,7 @@ router.delete('/:id', async (req, res) => {
 // ===================== USER PROJECT ASSIGNMENTS =====================
 
 // GET user's project assignments
-router.get('/:userId/projects', async (req, res) => {
+router.get('/:userId/projects', requirePermission('users', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -232,7 +238,7 @@ router.get('/:userId/projects', async (req, res) => {
 });
 
 // POST assign project to user
-router.post('/:userId/projects', async (req, res) => {
+router.post('/:userId/projects', requirePermission('users', 'admin'), async (req, res) => {
   try {
     const { ProjectId } = req.body;
     const username = getUsername(req);
@@ -270,7 +276,7 @@ router.post('/:userId/projects', async (req, res) => {
 });
 
 // DELETE remove project assignment from user
-router.delete('/:userId/projects/:projectId', async (req, res) => {
+router.delete('/:userId/projects/:projectId', requirePermission('users', 'admin'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();

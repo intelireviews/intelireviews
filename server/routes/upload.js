@@ -3,6 +3,7 @@ const router = express.Router();
 const multer = require('multer');
 const { uploadFile, deleteFile, checkConnection, generateSasUrl, downloadFileBuffer } = require('../services/blobStorage');
 const { getPool, sql } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 // Configure multer for memory storage (files stored in memory as Buffer)
 const upload = multer({
@@ -61,7 +62,7 @@ router.get('/status', async (req, res) => {
 // ===== RFI PDF (generated form) — placed early to avoid route conflicts =====
 
 // Get a SAS URL to view an RFI PDF
-router.get('/rfi-pdf/:rfiId/view', async (req, res) => {
+router.get('/rfi-pdf/:rfiId/view', requirePermission('rfis', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -90,7 +91,7 @@ router.get('/rfi-pdf/:rfiId/view', async (req, res) => {
 });
 
 // Upload or replace the generated RFI PDF
-router.post('/rfi-pdf/:rfiId', upload.single('file'), async (req, res) => {
+router.post('/rfi-pdf/:rfiId', requirePermission('rfis', 'create'), upload.single('file'), async (req, res) => {
   try {
     const rfiId = req.params.rfiId;
     if (!req.file) {
@@ -145,7 +146,7 @@ router.post('/rfi-pdf/:rfiId', upload.single('file'), async (req, res) => {
 // ===== Submittal PDF Routes =====
 
 // Get a SAS URL to view a Submittal PDF
-router.get('/submittal-pdf/:submittalId/view', async (req, res) => {
+router.get('/submittal-pdf/:submittalId/view', requirePermission('submittals', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -174,7 +175,7 @@ router.get('/submittal-pdf/:submittalId/view', async (req, res) => {
 });
 
 // Upload or replace the generated Submittal PDF
-router.post('/submittal-pdf/:submittalId', upload.single('file'), async (req, res) => {
+router.post('/submittal-pdf/:submittalId', requirePermission('submittals', 'create'), upload.single('file'), async (req, res) => {
   try {
     const submittalId = req.params.submittalId;
     if (!req.file) {
@@ -228,7 +229,7 @@ router.post('/submittal-pdf/:submittalId', upload.single('file'), async (req, re
 
 // Apply an existing PDF URL to multiple contract section IDs (same blob, multiple records)
 // MUST be before /:id route so Express doesn't match "apply-to-siblings" as :id
-router.post('/contract-section/apply-to-siblings', async (req, res) => {
+router.post('/contract-section/apply-to-siblings', requirePermission('project_config', 'edit'), async (req, res) => {
   try {
     const { pdfUrl, sectionIds } = req.body;
     if (!sectionIds || !Array.isArray(sectionIds) || sectionIds.length === 0) {
@@ -249,7 +250,7 @@ router.post('/contract-section/apply-to-siblings', async (req, res) => {
 });
 
 // Upload PDF for a contract section
-router.post('/contract-section/:id', upload.single('file'), async (req, res) => {
+router.post('/contract-section/:id', requirePermission('project_config', 'edit'), upload.single('file'), async (req, res) => {
   try {
     const contractSectionId = req.params.id;
     
@@ -303,7 +304,7 @@ router.post('/contract-section/:id', upload.single('file'), async (req, res) => 
 });
 
 // Get a secure SAS URL to view a PDF (valid for 60 minutes)
-router.get('/contract-section/:id/view', async (req, res) => {
+router.get('/contract-section/:id/view', requirePermission('project_config', 'view'), async (req, res) => {
   try {
     const contractSectionId = req.params.id;
 
@@ -342,7 +343,7 @@ router.get('/contract-section/:id/view', async (req, res) => {
 });
 
 // Delete PDF from a contract section
-router.delete('/contract-section/:id', async (req, res) => {
+router.delete('/contract-section/:id', requirePermission('project_config', 'admin'), async (req, res) => {
   try {
     const contractSectionId = req.params.id;
 
@@ -378,7 +379,7 @@ router.delete('/contract-section/:id', async (req, res) => {
 // ===== SUBMITTALS Document Upload =====
 
 // Upload PDF for a submittal item (return status document)
-router.post('/submittal-item/:id', upload.single('file'), async (req, res) => {
+router.post('/submittal-item/:id', requirePermission('submittals', 'create'), upload.single('file'), async (req, res) => {
   try {
     const itemId = req.params.id;
     
@@ -431,7 +432,7 @@ router.post('/submittal-item/:id', upload.single('file'), async (req, res) => {
 });
 
 // Get a secure SAS URL to view a submittal item document
-router.get('/submittal-item/:id/view', async (req, res) => {
+router.get('/submittal-item/:id/view', requirePermission('submittals', 'view'), async (req, res) => {
   try {
     const itemId = req.params.id;
 
@@ -468,7 +469,7 @@ router.get('/submittal-item/:id/view', async (req, res) => {
 });
 
 // Delete document from a submittal item
-router.delete('/submittal-item/:id', async (req, res) => {
+router.delete('/submittal-item/:id', requirePermission('submittals', 'admin'), async (req, res) => {
   try {
     const itemId = req.params.id;
 
@@ -501,7 +502,7 @@ router.delete('/submittal-item/:id', async (req, res) => {
 // ---- Document Release PDF routes ----
 
 // Upload PDF for a document release
-router.post('/document/:id', upload.single('file'), async (req, res) => {
+router.post('/document/:id', requirePermission('documents', 'edit'), upload.single('file'), async (req, res) => {
   try {
     const docId = req.params.id;
     if (!req.file) {
@@ -555,7 +556,7 @@ router.post('/document/:id', upload.single('file'), async (req, res) => {
 });
 
 // View document release PDF
-router.get('/document/:id/view', async (req, res) => {
+router.get('/document/:id/view', requirePermission('documents', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -580,7 +581,7 @@ router.get('/document/:id/view', async (req, res) => {
 });
 
 // Delete document release PDF
-router.delete('/document/:id', async (req, res) => {
+router.delete('/document/:id', requirePermission('documents', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -606,7 +607,7 @@ router.delete('/document/:id', async (req, res) => {
 // ===== RFI Attachments =====
 
 // Upload attachment for an RFI
-router.post('/rfi-attachment/:rfiId', rfiAttachmentUpload.single('file'), async (req, res) => {
+router.post('/rfi-attachment/:rfiId', requirePermission('rfis', 'create'), rfiAttachmentUpload.single('file'), async (req, res) => {
   try {
     const rfiId = req.params.rfiId;
     const attachmentType = req.body.attachmentType || 'Requestor';
@@ -668,7 +669,7 @@ router.post('/rfi-attachment/:rfiId', rfiAttachmentUpload.single('file'), async 
 });
 
 // Get all attachments for an RFI
-router.get('/rfi-attachment/:rfiId', async (req, res) => {
+router.get('/rfi-attachment/:rfiId', requirePermission('rfis', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -683,7 +684,7 @@ router.get('/rfi-attachment/:rfiId', async (req, res) => {
 });
 
 // View (get SAS URL for) a specific RFI attachment
-router.get('/rfi-attachment/view/:id', async (req, res) => {
+router.get('/rfi-attachment/view/:id', requirePermission('rfis', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -709,7 +710,7 @@ router.get('/rfi-attachment/view/:id', async (req, res) => {
 });
 
 // Download/proxy an RFI attachment (serves file bytes through server to avoid CORS)
-router.get('/rfi-attachment/download/:id', async (req, res) => {
+router.get('/rfi-attachment/download/:id', requirePermission('rfis', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -742,7 +743,7 @@ router.get('/rfi-attachment/download/:id', async (req, res) => {
 });
 
 // Delete an RFI attachment
-router.delete('/rfi-attachment/:id', async (req, res) => {
+router.delete('/rfi-attachment/:id', requirePermission('rfis', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -772,7 +773,7 @@ router.delete('/rfi-attachment/:id', async (req, res) => {
 // ===== Submittal Attachments =====
 
 // Upload attachment for a Submittal
-router.post('/submittal-attachment/:submittalId', rfiAttachmentUpload.single('file'), async (req, res) => {
+router.post('/submittal-attachment/:submittalId', requirePermission('submittals', 'create'), rfiAttachmentUpload.single('file'), async (req, res) => {
   try {
     const submittalId = req.params.submittalId;
     const attachmentType = req.body.attachmentType || 'Response';
@@ -834,7 +835,7 @@ router.post('/submittal-attachment/:submittalId', rfiAttachmentUpload.single('fi
 });
 
 // Get all attachments for a Submittal
-router.get('/submittal-attachment/:submittalId', async (req, res) => {
+router.get('/submittal-attachment/:submittalId', requirePermission('submittals', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -849,7 +850,7 @@ router.get('/submittal-attachment/:submittalId', async (req, res) => {
 });
 
 // Download/proxy a Submittal attachment (serves file bytes through server to avoid CORS)
-router.get('/submittal-attachment/download/:id', async (req, res) => {
+router.get('/submittal-attachment/download/:id', requirePermission('submittals', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -882,7 +883,7 @@ router.get('/submittal-attachment/download/:id', async (req, res) => {
 });
 
 // View (get SAS URL for) a specific Submittal attachment
-router.get('/submittal-attachment/view/:id', async (req, res) => {
+router.get('/submittal-attachment/view/:id', requirePermission('submittals', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -908,7 +909,7 @@ router.get('/submittal-attachment/view/:id', async (req, res) => {
 });
 
 // Delete a Submittal attachment
-router.delete('/submittal-attachment/:id', async (req, res) => {
+router.delete('/submittal-attachment/:id', requirePermission('submittals', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -938,7 +939,7 @@ router.delete('/submittal-attachment/:id', async (req, res) => {
 // ===== Letter Content (SFDT) =====
 
 // Save SFDT document content for a letter
-router.post('/letter-content/:letterId', express.json({ limit: '50mb' }), async (req, res) => {
+router.post('/letter-content/:letterId', requirePermission('letters', 'edit'), express.json({ limit: '50mb' }), async (req, res) => {
   try {
     const letterId = req.params.letterId;
     const sfdtContent = typeof req.body === 'string' ? req.body : JSON.stringify(req.body);
@@ -974,7 +975,7 @@ router.post('/letter-content/:letterId', express.json({ limit: '50mb' }), async 
 });
 
 // Get SAS URL for letter SFDT content
-router.get('/letter-content/:letterId/view', async (req, res) => {
+router.get('/letter-content/:letterId/view', requirePermission('letters', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -994,7 +995,7 @@ router.get('/letter-content/:letterId/view', async (req, res) => {
 
 // ===== Letter Attachments =====
 
-router.post('/letter-attachment/:letterId', rfiAttachmentUpload.single('file'), async (req, res) => {
+router.post('/letter-attachment/:letterId', requirePermission('letters', 'create'), rfiAttachmentUpload.single('file'), async (req, res) => {
   try {
     const letterId = req.params.letterId;
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
@@ -1032,7 +1033,7 @@ router.post('/letter-attachment/:letterId', rfiAttachmentUpload.single('file'), 
   }
 });
 
-router.get('/letter-attachment/:letterId', async (req, res) => {
+router.get('/letter-attachment/:letterId', requirePermission('letters', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -1045,7 +1046,7 @@ router.get('/letter-attachment/:letterId', async (req, res) => {
   }
 });
 
-router.get('/letter-attachment/view/:id', async (req, res) => {
+router.get('/letter-attachment/view/:id', requirePermission('letters', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -1061,7 +1062,7 @@ router.get('/letter-attachment/view/:id', async (req, res) => {
   }
 });
 
-router.delete('/letter-attachment/:id', async (req, res) => {
+router.delete('/letter-attachment/:id', requirePermission('letters', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -1079,7 +1080,7 @@ router.delete('/letter-attachment/:id', async (req, res) => {
 
 // ===== Letter PDF (main document) =====
 
-router.post('/letter/:letterId', upload.single('file'), async (req, res) => {
+router.post('/letter/:letterId', requirePermission('letters', 'edit'), upload.single('file'), async (req, res) => {
   try {
     const letterId = req.params.letterId;
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
@@ -1110,7 +1111,7 @@ router.post('/letter/:letterId', upload.single('file'), async (req, res) => {
   }
 });
 
-router.get('/letter/:letterId/view', async (req, res) => {
+router.get('/letter/:letterId/view', requirePermission('letters', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -1128,7 +1129,7 @@ router.get('/letter/:letterId/view', async (req, res) => {
   }
 });
 
-router.delete('/letter/:letterId', async (req, res) => {
+router.delete('/letter/:letterId', requirePermission('letters', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -1159,7 +1160,7 @@ const signatureUpload = multer({
   }
 });
 
-router.post('/user-signature', signatureUpload.single('file'), async (req, res) => {
+router.post('/user-signature', requirePermission('users', 'view'), signatureUpload.single('file'), async (req, res) => {
   try {
     if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
     const username = (req.user && req.user.username) || 'system';
@@ -1203,7 +1204,7 @@ router.post('/user-signature', signatureUpload.single('file'), async (req, res) 
   }
 });
 
-router.get('/user-signature/:userId/view', async (req, res) => {
+router.get('/user-signature/:userId/view', requirePermission('users', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()

@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
@@ -72,7 +73,7 @@ async function ensureTableExists() {
 ensureTableExists();
 
 // GET all submittal types (optionally filtered by projectId)
-router.get('/', async (req, res) => {
+router.get('/', requirePermission('reference_data', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const projectId = req.query.projectId;
@@ -98,7 +99,7 @@ router.get('/', async (req, res) => {
 });
 
 // POST copy all submittal types from a source project to a target project
-router.post('/copy-from-project', async (req, res) => {
+router.post('/copy-from-project', requirePermission('reference_data', 'admin'), async (req, res) => {
   try {
     const { sourceProjectId, targetProjectId } = req.body;
     const username = getUsername(req);
@@ -151,7 +152,7 @@ router.post('/copy-from-project', async (req, res) => {
 });
 
 // GET single submittal type by ID
-router.get('/:id', async (req, res) => {
+router.get('/:id', requirePermission('reference_data', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -169,7 +170,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // POST create new submittal type
-router.post('/', async (req, res) => {
+router.post('/', requirePermission('reference_data', 'admin'), async (req, res) => {
   try {
     const { ProjectId, SubmittalType, Description, State } = req.body;
     const username = getUsername(req);
@@ -209,7 +210,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT update submittal type
-router.put('/:id', async (req, res) => {
+router.put('/:id', requirePermission('reference_data', 'admin'), async (req, res) => {
   try {
     const { ProjectId, SubmittalType, Description, State } = req.body;
     const username = getUsername(req);
@@ -260,7 +261,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // DELETE submittal type
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requirePermission('reference_data', 'admin'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();
@@ -301,7 +302,7 @@ router.delete('/:id', async (req, res) => {
 });
 
 // POST seed USACE submittal types for a project
-router.post('/seed-usace/:projectId', async (req, res) => {
+router.post('/seed-usace/:projectId', requirePermission('reference_data', 'admin'), async (req, res) => {
   try {
     const projectId = parseInt(req.params.projectId);
     const username = getUsername(req);

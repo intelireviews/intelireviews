@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
@@ -239,7 +240,7 @@ function aggregateEcrRows(rows) {
   return Array.from(byId.values());
 }
 
-router.get('/', async (req, res) => {
+router.get('/', requirePermission('ecrs', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     await ensureTable(pool);
@@ -366,14 +367,14 @@ async function handleReject(req, res) {
 }
 
 // Workflow routes (must be before /:id). Support both PATCH and POST for compatibility.
-router.patch('/:id/submit', handleSubmit);
-router.post('/:id/submit', handleSubmit);
-router.patch('/:id/approve', handleApprove);
-router.post('/:id/approve', handleApprove);
-router.patch('/:id/reject', handleReject);
-router.post('/:id/reject', handleReject);
+router.patch('/:id/submit', requirePermission('ecrs', 'edit'), handleSubmit);
+router.post('/:id/submit', requirePermission('ecrs', 'edit'), handleSubmit);
+router.patch('/:id/approve', requirePermission('ecrs', 'edit'), handleApprove);
+router.post('/:id/approve', requirePermission('ecrs', 'edit'), handleApprove);
+router.patch('/:id/reject', requirePermission('ecrs', 'edit'), handleReject);
+router.post('/:id/reject', requirePermission('ecrs', 'edit'), handleReject);
 
-router.get('/:id', async (req, res) => {
+router.get('/:id', requirePermission('ecrs', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     await ensureTable(pool);
@@ -391,7 +392,7 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-router.post('/', async (req, res) => {
+router.post('/', requirePermission('ecrs', 'create'), async (req, res) => {
   try {
     const {
       ProjectId, DocumentId, DocumentIds,
@@ -464,7 +465,7 @@ router.post('/', async (req, res) => {
   }
 });
 
-router.put('/:id', async (req, res) => {
+router.put('/:id', requirePermission('ecrs', 'edit'), async (req, res) => {
   try {
     const {
       ChangeType, RequesterType, RequestedByPerson,
@@ -516,7 +517,7 @@ router.put('/:id', async (req, res) => {
   }
 });
 
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requirePermission('ecrs', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
     await ensureTable(pool);

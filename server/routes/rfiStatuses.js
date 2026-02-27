@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const { requirePermission } = require('../middleware/permissions');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
@@ -116,7 +117,7 @@ async function seedDefaultsForProject(pool, projectId) {
 }
 
 // GET all RFI statuses (scoped by projectId)
-router.get('/', async (req, res) => {
+router.get('/', requirePermission('reference_data', 'view'), async (req, res) => {
   try {
     const projectId = req.query.projectId ? parseInt(req.query.projectId) : null;
     const pool = await getPool();
@@ -142,7 +143,7 @@ router.get('/', async (req, res) => {
 });
 
 // GET single RFI status
-router.get('/:id', async (req, res) => {
+router.get('/:id', requirePermission('reference_data', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
@@ -160,7 +161,7 @@ router.get('/:id', async (req, res) => {
 });
 
 // POST create RFI status
-router.post('/', async (req, res) => {
+router.post('/', requirePermission('reference_data', 'admin'), async (req, res) => {
   try {
     const { StatusName, StatusDescription, DisplayOrder, Color, Icon, ProjectId, State } = req.body;
     const username = getUsername(req);
@@ -220,7 +221,7 @@ router.post('/', async (req, res) => {
 });
 
 // PUT update RFI status
-router.put('/:id', async (req, res) => {
+router.put('/:id', requirePermission('reference_data', 'admin'), async (req, res) => {
   try {
     const { StatusName, StatusDescription, DisplayOrder, Color, Icon, State } = req.body;
     const username = getUsername(req);
@@ -295,7 +296,7 @@ router.put('/:id', async (req, res) => {
 });
 
 // POST copy all RFI statuses from a source project to a target project
-router.post('/copy-from-project', async (req, res) => {
+router.post('/copy-from-project', requirePermission('reference_data', 'admin'), async (req, res) => {
   try {
     const { sourceProjectId, targetProjectId } = req.body;
     const username = getUsername(req);
@@ -354,7 +355,7 @@ router.post('/copy-from-project', async (req, res) => {
 });
 
 // DELETE RFI status
-router.delete('/:id', async (req, res) => {
+router.delete('/:id', requirePermission('reference_data', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
 
