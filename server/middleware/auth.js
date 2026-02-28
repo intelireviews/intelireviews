@@ -54,10 +54,11 @@ function authMiddleware(req, res, next) {
         console.error(`Token validation failed on ${req.method} ${req.path}:`, err.message, '| token aud:', aud, '| token iss:', iss, '| expected audience:', clientId);
         // In development, fall back to x-username so data still loads (e.g. wrong token audience)
         if (process.env.NODE_ENV !== 'production') {
+          const devUser = req.headers['x-username'] || 'system';
           req.user = {
-            username: req.headers['x-username'] || 'system',
-            name: req.headers['x-username'] || 'system',
-            email: '',
+            username: devUser,
+            name: devUser,
+            email: devUser,
             oid: null,
             roles: [],
           };
@@ -74,39 +75,57 @@ function authMiddleware(req, res, next) {
         roles: decoded.roles || [],
       };
 
-      // Auto-associate member and update LastLoginAt (fire-and-forget)
+      // Auto-associate member and update LastLoginAt / activate on first login (fire-and-forget)
       if (decoded.oid) {
         setImmediate(async () => {
           try {
             const { getPool: gp, sql: s } = require('../db');
             const p = await gp();
+            const email = decoded.preferred_username || decoded.email || '';
+
+            // Try by OID first
             const existing = await p.request()
               .input('oid', s.NVarChar(100), decoded.oid)
-              .query('SELECT Id, CompanyId FROM dbo.Members WHERE AzureAdOid = @oid');
+              .query('SELECT Id FROM dbo.Members WHERE AzureAdOid = @oid');
             if (existing.recordset.length > 0) {
               await p.request()
                 .input('oid', s.NVarChar(100), decoded.oid)
-                .query('UPDATE dbo.Members SET LastLoginAt = GETUTCDATE() WHERE AzureAdOid = @oid');
-            } else {
-              let companyId = null;
-              if (decoded.tid) {
-                const co = await p.request()
-                  .input('tid', s.NVarChar(100), decoded.tid)
-                  .query('SELECT Id FROM dbo.Companies WHERE AzureTenantId = @tid');
-                if (co.recordset.length > 0) companyId = co.recordset[0].Id;
-              }
-              const email = decoded.preferred_username || decoded.email || '';
-              await p.request()
-                .input('oid', s.NVarChar(100), decoded.oid)
-                .input('email', s.NVarChar(256), email)
-                .input('name', s.NVarChar(256), decoded.name || email)
-                .input('companyId', s.Int, companyId)
-                .query(`
-                  INSERT INTO dbo.Members (AzureAdOid, Email, DisplayName, CompanyId, AccountRole, MemberType, Status, LastLoginAt)
-                  SELECT @oid, @email, @name, @companyId, 'member', 'internal', 'active', GETUTCDATE()
-                  WHERE NOT EXISTS (SELECT 1 FROM dbo.Members WHERE AzureAdOid = @oid)
-                `);
+                .query("UPDATE dbo.Members SET LastLoginAt = GETUTCDATE(), Status = 'active' WHERE AzureAdOid = @oid");
+              return;
             }
+
+            // Try by email (covers invited members with placeholder OIDs)
+            if (email) {
+              const byEmail = await p.request()
+                .input('email', s.NVarChar(256), email)
+                .query('SELECT Id, AzureAdOid FROM dbo.Members WHERE Email = @email');
+              if (byEmail.recordset.length > 0) {
+                await p.request()
+                  .input('oid', s.NVarChar(100), decoded.oid)
+                  .input('id', s.Int, byEmail.recordset[0].Id)
+                  .query("UPDATE dbo.Members SET AzureAdOid = @oid, LastLoginAt = GETUTCDATE(), Status = 'active' WHERE Id = @id");
+                return;
+              }
+            }
+
+            // No existing record -- auto-create
+            let companyId = null;
+            if (decoded.tid) {
+              const co = await p.request()
+                .input('tid', s.NVarChar(100), decoded.tid)
+                .query('SELECT Id FROM dbo.Companies WHERE AzureTenantId = @tid');
+              if (co.recordset.length > 0) companyId = co.recordset[0].Id;
+            }
+            await p.request()
+              .input('oid', s.NVarChar(100), decoded.oid)
+              .input('email', s.NVarChar(256), email)
+              .input('name', s.NVarChar(256), decoded.name || email)
+              .input('companyId', s.Int, companyId)
+              .query(`
+                INSERT INTO dbo.Members (AzureAdOid, Email, DisplayName, CompanyId, AccountRole, MemberType, Status, LastLoginAt)
+                SELECT @oid, @email, @name, @companyId, 'member', 'internal', 'active', GETUTCDATE()
+                WHERE NOT EXISTS (SELECT 1 FROM dbo.Members WHERE AzureAdOid = @oid)
+              `);
           } catch (_) { /* best effort */ }
         });
       }
@@ -114,11 +133,11 @@ function authMiddleware(req, res, next) {
       next();
     });
   } else if (process.env.NODE_ENV !== 'production') {
-    // Development fallback: allow x-username header
+    const devUser = req.headers['x-username'] || 'system';
     req.user = {
-      username: req.headers['x-username'] || 'system',
-      name: req.headers['x-username'] || 'system',
-      email: '',
+      username: devUser,
+      name: devUser,
+      email: devUser,
       oid: null,
       roles: [],
     };

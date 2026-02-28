@@ -28,6 +28,24 @@ router.get('/', async (req, res) => {
   }
 });
 
+// GET all marketplace events (admin only) -- must be before /:id to avoid matching
+router.get('/marketplace-events/all', async (req, res) => {
+  try {
+    if (!req.isAdmin) return res.status(403).json({ error: 'Admin required' });
+    const pool = await getPool();
+    const result = await pool.request()
+      .query(`
+        SELECT TOP 200 Id, SubscriptionId, EventType, Success, ErrorMessage, ProcessedAt
+        FROM dbo.MarketplaceEvents
+        ORDER BY ProcessedAt DESC
+      `);
+    res.json(result.recordset);
+  } catch (err) {
+    console.error('GET /api/companies/marketplace-events/all error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // GET single company by ID (non-admins can only access their own company)
 router.get('/:id', async (req, res) => {
   try {
@@ -53,7 +71,7 @@ router.get('/:id', async (req, res) => {
   }
 });
 
-const SUBSCRIPTION_STATUSES = ['active', 'past_due', 'cancelled'];
+const SUBSCRIPTION_STATUSES = ['active', 'past_due', 'cancelled', 'suspended'];
 
 // GET company subscription(s). Auth: app admin or company admin for this company.
 router.get('/:id/subscription', async (req, res) => {
@@ -72,7 +90,9 @@ router.get('/:id/subscription', async (req, res) => {
     const rows = await pool.request()
       .input('companyId', sql.Int, companyId)
       .query(`
-        SELECT Id, CompanyId, PlanCode, SeatLimit, StartsAt, ExpiresAt, Status, ExternalSubscriptionId, CreatedAt
+        SELECT Id, CompanyId, PlanCode, SeatLimit, StartsAt, ExpiresAt, Status,
+               ExternalSubscriptionId, AzureMarketplaceSubId, AzureMarketplacePlanId,
+               PurchaserTenantId, PurchaserOid, BeneficiaryTenantId, CreatedAt
         FROM dbo.CompanySubscription
         WHERE CompanyId = @companyId
         ORDER BY ExpiresAt DESC
@@ -86,6 +106,11 @@ router.get('/:id/subscription', async (req, res) => {
       expiresAt: r.ExpiresAt,
       status: r.Status,
       externalSubscriptionId: r.ExternalSubscriptionId,
+      azureMarketplaceSubId: r.AzureMarketplaceSubId || null,
+      azureMarketplacePlanId: r.AzureMarketplacePlanId || null,
+      purchaserTenantId: r.PurchaserTenantId || null,
+      purchaserOid: r.PurchaserOid || null,
+      beneficiaryTenantId: r.BeneficiaryTenantId || null,
       createdAt: r.CreatedAt,
     }));
     const active = subscriptions.filter((s) => s.status === 'active' && (s.expiresAt == null || new Date(s.expiresAt) > new Date()));
@@ -171,22 +196,36 @@ router.patch('/:id/subscription/:subscriptionId', async (req, res) => {
     if (isNaN(companyId) || isNaN(subscriptionId)) {
       return res.status(400).json({ error: 'Invalid company ID or subscription ID' });
     }
-    const { Status, ExpiresAt, SeatLimit } = req.body;
+    const { PlanCode, Status, StartsAt, ExpiresAt, SeatLimit, ExternalSubscriptionId } = req.body;
     const pool = await getPool();
     const current = await pool.request()
       .input('companyId', sql.Int, companyId)
       .input('subId', sql.Int, subscriptionId)
-      .query('SELECT Id, Status, ExpiresAt, SeatLimit FROM dbo.CompanySubscription WHERE CompanyId = @companyId AND Id = @subId');
+      .query('SELECT Id, PlanCode, Status, StartsAt, ExpiresAt, SeatLimit, ExternalSubscriptionId FROM dbo.CompanySubscription WHERE CompanyId = @companyId AND Id = @subId');
     if (!current.recordset || current.recordset.length === 0) {
       return res.status(404).json({ error: 'Subscription not found' });
     }
-    let newStatus = current.recordset[0].Status;
-    let newExpiresAt = current.recordset[0].ExpiresAt;
-    let newSeatLimit = current.recordset[0].SeatLimit;
+    const cur = current.recordset[0];
+    let newPlanCode = cur.PlanCode;
+    let newStatus = cur.Status;
+    let newStartsAt = cur.StartsAt;
+    let newExpiresAt = cur.ExpiresAt;
+    let newSeatLimit = cur.SeatLimit;
+    let newExtSubId = cur.ExternalSubscriptionId;
+    if (PlanCode !== undefined) {
+      const pc = String(PlanCode).trim();
+      if (!pc) return res.status(400).json({ error: 'PlanCode cannot be empty' });
+      newPlanCode = pc;
+    }
     if (Status !== undefined) {
       const s = String(Status).trim();
       if (!SUBSCRIPTION_STATUSES.includes(s)) return res.status(400).json({ error: `Status must be one of: ${SUBSCRIPTION_STATUSES.join(', ')}` });
       newStatus = s;
+    }
+    if (StartsAt !== undefined) {
+      const d = StartsAt != null && StartsAt !== '' ? new Date(StartsAt) : null;
+      if (d !== null && isNaN(d.getTime())) return res.status(400).json({ error: 'StartsAt must be a valid date' });
+      if (d) newStartsAt = d;
     }
     if (ExpiresAt !== undefined) {
       const d = ExpiresAt != null && ExpiresAt !== '' ? new Date(ExpiresAt) : null;
@@ -199,15 +238,22 @@ router.patch('/:id/subscription/:subscriptionId', async (req, res) => {
       }
       newSeatLimit = SeatLimit == null ? null : SeatLimit;
     }
+    if (ExternalSubscriptionId !== undefined) {
+      newExtSubId = (ExternalSubscriptionId && String(ExternalSubscriptionId).trim()) || null;
+    }
     await pool.request()
       .input('companyId', sql.Int, companyId)
       .input('subId', sql.Int, subscriptionId)
+      .input('PlanCode', sql.NVarChar(50), newPlanCode)
       .input('Status', sql.NVarChar(50), newStatus)
+      .input('StartsAt', sql.DateTime2, newStartsAt)
       .input('ExpiresAt', sql.DateTime2, newExpiresAt)
       .input('SeatLimit', sql.Int, newSeatLimit)
+      .input('ExternalSubscriptionId', sql.NVarChar(256), newExtSubId)
       .query(`
         UPDATE dbo.CompanySubscription
-        SET Status = @Status, ExpiresAt = @ExpiresAt, SeatLimit = @SeatLimit
+        SET PlanCode = @PlanCode, Status = @Status, StartsAt = @StartsAt,
+            ExpiresAt = @ExpiresAt, SeatLimit = @SeatLimit, ExternalSubscriptionId = @ExternalSubscriptionId
         WHERE CompanyId = @companyId AND Id = @subId
       `);
     const updated = await pool.request()
@@ -237,11 +283,35 @@ router.patch('/:id/subscription/:subscriptionId', async (req, res) => {
   }
 });
 
+// GET marketplace events for a company's subscriptions
+router.get('/:id/marketplace-events', async (req, res) => {
+  try {
+    const companyId = parseInt(req.params.id, 10);
+    if (isNaN(companyId)) return res.status(400).json({ error: 'Invalid company ID' });
+    if (!req.isAdmin) return res.status(403).json({ error: 'Admin required' });
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('companyId', sql.Int, companyId)
+      .query(`
+        SELECT me.Id, me.SubscriptionId, me.EventType, me.Success, me.ErrorMessage, me.ProcessedAt
+        FROM dbo.MarketplaceEvents me
+        INNER JOIN dbo.CompanySubscription cs
+          ON (me.SubscriptionId = cs.ExternalSubscriptionId OR me.SubscriptionId = cs.AzureMarketplaceSubId)
+        WHERE cs.CompanyId = @companyId
+        ORDER BY me.ProcessedAt DESC
+      `);
+    res.json(result.recordset);
+  } catch (err) {
+    console.error('GET /api/companies/:id/marketplace-events error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // POST create new company
 router.post('/', async (req, res) => {
   try {
-    if (!req.user || !req.user.oid) {
-      return res.status(401).json({ error: 'You must be signed in to create a company. The creating user is set as company admin.' });
+    if (!req.user) {
+      return res.status(401).json({ error: 'Authentication required.' });
     }
     const { CompanyName, CompanyCode, Address, City, State, ZipCode, Country, Phone, Email, Website, IsActive } = req.body;
     const username = getUsername(req);
@@ -291,20 +361,24 @@ router.post('/', async (req, res) => {
 
     const company = result.recordset[0];
     let provisioning = {};
-    try {
-      const prov = await guestUsers.provisionNewCompany(company.Id, company.CompanyName, req.user.oid);
-      if (prov.skipped) {
-        provisioning = { skipped: true, reason: prov.skipped };
-      } else if (prov.alreadyExisted) {
-        provisioning = { alreadyExisted: true };
-      } else if (prov.error) {
-        provisioning = { success: false, error: prov.error };
-      } else {
-        provisioning = { success: true, groupId: prov.groupId };
+    if (req.user.oid) {
+      try {
+        const prov = await guestUsers.provisionNewCompany(company.Id, company.CompanyName, req.user.oid);
+        if (prov.skipped) {
+          provisioning = { skipped: true, reason: prov.skipped };
+        } else if (prov.alreadyExisted) {
+          provisioning = { alreadyExisted: true };
+        } else if (prov.error) {
+          provisioning = { success: false, error: prov.error };
+        } else {
+          provisioning = { success: true, groupId: prov.groupId };
+        }
+      } catch (provisionErr) {
+        console.error('Company provisioning failed for company', company.Id, provisionErr.message);
+        provisioning = { success: false, error: provisionErr.message };
       }
-    } catch (provisionErr) {
-      console.error('Company provisioning failed for company', company.Id, provisionErr.message);
-      provisioning = { success: false, error: provisionErr.message };
+    } else {
+      provisioning = { skipped: true, reason: 'No Azure AD OID available (dev mode)' };
     }
 
     res.status(201).json({ ...company, provisioning });
@@ -437,13 +511,13 @@ router.delete('/:id', async (req, res) => {
       return res.status(400).json({ error: 'Cannot delete company with associated projects. Remove or reassign projects first.' });
     }
 
-    // Check if company has associated users
-    const userCheck = await pool.request()
+    // Check if company has associated members
+    const memberCheck = await pool.request()
       .input('id', sql.Int, req.params.id)
-      .query('SELECT COUNT(*) as count FROM dbo.Users WHERE CompanyId = @id');
+      .query('SELECT COUNT(*) as count FROM dbo.Members WHERE CompanyId = @id');
     
-    if (userCheck.recordset[0].count > 0) {
-      return res.status(400).json({ error: 'Cannot delete company with associated users. Remove or reassign users first.' });
+    if (memberCheck.recordset[0].count > 0) {
+      return res.status(400).json({ error: 'Cannot delete company with associated members. Remove or reassign members first.' });
     }
 
     const result = await pool.request()

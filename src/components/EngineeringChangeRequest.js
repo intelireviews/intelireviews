@@ -4,6 +4,8 @@ import { RichTextEditorComponent, Inject as RTEInject, HtmlEditor, Toolbar as RT
 import API_BASE_URL from '../config/api';
 import { getAuthHeaders } from '../utils/auth';
 import { sanitizeHtml } from '../utils/sanitize';
+import ApprovalWorkflowDialog from './ApprovalWorkflowDialog';
+import ApprovalWorkflowPanel from './ApprovalWorkflowPanel';
 import './RFI.css';
 
 const ECRS_API = `${API_BASE_URL}/api/ecrs`;
@@ -11,7 +13,7 @@ const ECR_STATUS_API = `${API_BASE_URL}/api/ecr-status`;
 
 const CHANGE_TYPE_OPTIONS = ['Material', 'Tolerance', 'Manufacturing Method', 'Installation Method'];
 const REQUESTER_TYPE_OPTIONS = ['Internal', 'Vendor', 'Customer'];
-const ECR_STATUS_OPTIONS = ['Draft', 'Requested', 'Approved', 'Rejected'];
+const ECR_STATUS_OPTIONS = ['Draft', 'Requested', 'Pending Approval', 'Approved', 'Rejected'];
 
 const ECR_ICON_OPTIONS = [
   { value: 'draft', iconClass: 'e-edit' },
@@ -193,6 +195,7 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
   const [saving, setSaving] = useState(false);
   const [modalMaximized, setModalMaximized] = useState(false);
   const [ecrStatuses, setEcrStatuses] = useState([]);
+  const [showWorkflowDialog, setShowWorkflowDialog] = useState(false);
   const autoEditConsumedRef = useRef(false);
 
   const fetchEcrStatuses = useCallback(async () => {
@@ -560,7 +563,7 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
   const statusTemplate = (props) => {
     const statusName = props.Status;
     const config = ecrStatuses.find(s => (s.StatusName || '').trim() === (statusName || '').trim());
-    const color = config?.Color || { Draft: '#757575', Requested: '#1976d2', Approved: '#388e3c', Rejected: '#c62828' }[statusName] || '#333';
+    const color = config?.Color || { Draft: '#757575', Requested: '#1976d2', 'Pending Approval': '#f57c00', Approved: '#388e3c', Rejected: '#c62828' }[statusName] || '#333';
     const iconOpt = config?.Icon ? ECR_ICON_OPTIONS.find(o => o.value === config.Icon) : null;
     if (!iconOpt) return <span title={statusName || '—'}>—</span>;
     return (
@@ -748,6 +751,10 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
                 onClick={() => setModalTab('responder')}>
                 Section II - Responder
               </button>
+              <button className={`tab-btn ${modalTab === 'workflow' ? 'active' : ''}`}
+                onClick={() => setModalTab('workflow')}>
+                Approval Workflow
+              </button>
             </div>
 
             <div style={{ padding: '20px 24px', minHeight: '300px' }}>
@@ -913,6 +920,24 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
                   {renderAttachmentGrid('Responder')}
                 </>
               )}
+
+              {modalTab === 'workflow' && editingEcr?.Id && (
+                <ApprovalWorkflowPanel
+                  projectId={projectId}
+                  entityType="ECR"
+                  entityId={editingEcr.Id}
+                  onStatusChange={(newStatus) => {
+                    setFormData(prev => ({ ...prev, Status: newStatus }));
+                    fetchEcrs();
+                  }}
+                />
+              )}
+
+              {modalTab === 'workflow' && !editingEcr?.Id && (
+                <div style={{ padding: '24px', textAlign: 'center', color: '#999', fontSize: '13px' }}>
+                  Save the ECR first to use the approval workflow.
+                </div>
+              )}
             </div>
 
             {editingEcr?.Id && (
@@ -932,17 +957,28 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
 
             <div className="rfi-modal-footer">
               <div className="ecr-workflow-group">
+                {(formData.Status || 'Draft') === 'Draft' && editingEcr?.Id && (
+                  <button type="button" className="save-btn" onClick={() => setShowWorkflowDialog(true)} disabled={saving}
+                    style={{ background: '#1565c0' }}>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <line x1="22" y1="2" x2="11" y2="13"></line>
+                      <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
+                    </svg>
+                    Submit for Approval
+                  </button>
+                )}
                 {(formData.Status || 'Draft') === 'Draft' && (
-                  <button type="button" className="save-btn" onClick={handleSubmit} disabled={saving}>
+                  <button type="button" className="save-btn" onClick={handleSubmit} disabled={saving}
+                    style={{ background: '#546e7a' }}>
                     {saving ? (
                       'Submitting...'
                     ) : (
                       <>
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                           <line x1="22" y1="2" x2="11" y2="13"></line>
                           <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
                         </svg>
-                        Request
+                        Quick Request
                       </>
                     )}
                   </button>
@@ -1019,6 +1055,27 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
         value={editorField ? formData[editorField] : ''}
         onChange={(html) => { if (editorField) setFormData(prev => ({ ...prev, [editorField]: html })); }}
         onClose={() => setEditorField(null)}
+      />
+
+      <ApprovalWorkflowDialog
+        isOpen={showWorkflowDialog}
+        onClose={() => setShowWorkflowDialog(false)}
+        projectId={projectId}
+        entityType="ECR"
+        entityId={editingEcr?.Id}
+        entityLabel={editingEcr ? (() => {
+          const ecrNum = editingEcr.EcrNumber != null ? `ECR ${String(editingEcr.EcrNumber).padStart(3, '0')}` : 'ECR';
+          const docs = editingEcr.Documents && editingEcr.Documents.length > 0
+            ? ` — ${editingEcr.Documents.map(d => d.DocNumber).join(', ')}`
+            : '';
+          return `${ecrNum}${docs} — ${editingEcr.ChangeType || 'No type'}`;
+        })() : ''}
+        onWorkflowStarted={() => {
+          setFormData(prev => ({ ...prev, Status: 'Pending Approval' }));
+          fetchEcrs();
+          setModalTab('workflow');
+          showNotif('Approval workflow started. Approvers have been notified.', 'success');
+        }}
       />
     </div>
   );

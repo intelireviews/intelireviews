@@ -1,5 +1,5 @@
 import React, { useRef, useState, useEffect, useCallback } from 'react';
-import { GridComponent, ColumnsDirective, ColumnDirective, Sort, Inject, Toolbar, Filter, Edit, Resize, Selection, ForeignKey } from '@syncfusion/ej2-react-grids';
+import { GridComponent, ColumnsDirective, ColumnDirective, Sort, Inject, Toolbar, Filter, Edit, Resize, Selection } from '@syncfusion/ej2-react-grids';
 import API_BASE_URL from '../config/api';
 import { getAuthHeaders } from '../utils/auth';
 
@@ -56,9 +56,7 @@ function ProjectMemberAssignment({ projectId }) {
   }, []);
 
   useEffect(() => {
-    fetchMembers();
-    fetchRoles();
-    fetchAssignments();
+    Promise.all([fetchMembers(), fetchRoles()]).then(() => fetchAssignments());
   }, [fetchMembers, fetchRoles, fetchAssignments]);
 
   useEffect(() => {
@@ -175,10 +173,8 @@ function ProjectMemberAssignment({ projectId }) {
 
   if (!projectId) {
     return (
-      <div className='control-pane'>
-        <div className='control-section' style={{ textAlign: 'center', padding: '60px 0', color: '#666' }}>
-          Select a project to manage member assignments.
-        </div>
+      <div style={{ textAlign: 'center', padding: '60px 0', color: '#666' }}>
+        Select a project from the sidebar to manage member assignments.
       </div>
     );
   }
@@ -186,91 +182,126 @@ function ProjectMemberAssignment({ projectId }) {
   const memberDropdown = allMembers.map((m) => ({ Id: m.Id, Label: `${m.DisplayName} (${m.Email})` }));
   const roleDropdown = roleTemplates.map((r) => ({ Id: r.Id, Label: r.Name }));
 
-  return (
-    <div className='control-pane'>
-      <div className='control-section'>
-        {notification && (
-          <div className={`notification-banner ${notification.type}`}>
-            <span>{notification.message}</span>
-            <button className="close-btn" onClick={() => setNotification(null)}>&times;</button>
-          </div>
-        )}
-        <GridComponent
-          ref={gridRef}
-          dataSource={assignments}
-          height='100%'
-          allowSorting={true}
-          editSettings={editSettings}
-          allowFiltering={true}
-          filterSettings={filterSettings}
-          toolbar={toolbar}
-          toolbarClick={handleToolbarClick}
-          actionBegin={handleActionBegin}
-          actionComplete={handleActionComplete}
-          allowResizing={true}
-          allowSelection={true}
-          selectionSettings={{ type: 'Single' }}
-        >
-          <ColumnsDirective>
-            <ColumnDirective field='Id' headerText='ID' width='70' isPrimaryKey={true} visible={false} />
-            <ColumnDirective
-              field='MemberId' headerText='Member' width='250'
-              foreignKeyValue='Label' foreignKeyField='Id' dataSource={memberDropdown}
-              editType='dropdownedit'
-            />
-            <ColumnDirective
-              field='RoleTemplateId' headerText='Role' width='180'
-              foreignKeyValue='Label' foreignKeyField='Id' dataSource={roleDropdown}
-              editType='dropdownedit'
-            />
-            <ColumnDirective field='AddedBy' headerText='Added By' width='160' allowEditing={false} />
-            <ColumnDirective field='AddedAt' headerText='Added' width='170' type='dateTime' format='MM/dd/yyyy hh:mm a' allowEditing={false} />
-          </ColumnsDirective>
-          <Inject services={[Sort, Toolbar, Filter, Edit, Resize, Selection, ForeignKey]} />
-        </GridComponent>
+  const dropdownsReady = memberDropdown.length > 0 && roleDropdown.length > 0;
 
-        {showBulkModal && (
-          <div className="subscription-modal-overlay" onClick={() => setShowBulkModal(false)}>
-            <div className="subscription-modal" onClick={(e) => e.stopPropagation()}>
-              <h3>Bulk Invite Members</h3>
-              <form onSubmit={handleBulkInvite}>
-                <div style={{ marginBottom: '12px' }}>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, marginBottom: '4px' }}>
-                    Email addresses (one per line or comma-separated) *
-                  </label>
-                  <textarea
-                    value={bulkEmails}
-                    onChange={(e) => setBulkEmails(e.target.value)}
-                    rows={5}
-                    required
-                    placeholder="user1@example.com&#10;user2@example.com"
-                    style={{ width: '100%', padding: '8px 12px', border: '1px solid #e0e0e0', borderRadius: '4px', fontSize: '14px', boxSizing: 'border-box', resize: 'vertical' }}
-                  />
-                </div>
-                <div style={{ marginBottom: '16px' }}>
-                  <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, marginBottom: '4px' }}>Role Template *</label>
-                  <select
-                    value={bulkRoleId}
-                    onChange={(e) => setBulkRoleId(e.target.value)}
-                    required
-                    style={{ width: '100%', padding: '8px 12px', border: '1px solid #e0e0e0', borderRadius: '4px', fontSize: '14px', boxSizing: 'border-box' }}
-                  >
-                    <option value="">-- Select Role --</option>
-                    {roleTemplates.map((r) => <option key={r.Id} value={r.Id}>{r.Name}</option>)}
-                  </select>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '16px' }}>
-                  <button type="button" className="e-btn e-flat" onClick={() => setShowBulkModal(false)}>Cancel</button>
-                  <button type="submit" className="e-btn e-primary" disabled={bulkInviting}>
-                    <span className="e-btn-icon e-icons e-people" style={{ marginRight: 4 }} />
-                    {bulkInviting ? 'Inviting...' : 'Invite All'}
-                  </button>
-                </div>
-              </form>
+  function makeIntSelectEdit(options) {
+    let selectEl = null;
+    return {
+      create: () => {
+        selectEl = document.createElement('select');
+        selectEl.style.cssText = 'width:100%;padding:6px 8px;border:1px solid #e0e0e0;border-radius:4px;font-size:13px;background:#fff;';
+        options.forEach((opt) => {
+          const o = document.createElement('option');
+          o.value = String(opt.Id);
+          o.textContent = opt.Label;
+          selectEl.appendChild(o);
+        });
+        return selectEl;
+      },
+      read: () => { const v = selectEl.value; return v ? parseInt(v, 10) : null; },
+      destroy: () => { selectEl = null; },
+      write: (args) => { selectEl.value = args.rowData[args.column.field] != null ? String(args.rowData[args.column.field]) : ''; },
+    };
+  }
+
+  const memberEdit = makeIntSelectEdit(memberDropdown);
+  const roleEdit = makeIntSelectEdit(roleDropdown);
+
+  return (
+    <div>
+      {notification && (
+        <div className={`notification-banner ${notification.type}`}>
+          <span>{notification.message}</span>
+          <button className="close-btn" onClick={() => setNotification(null)}>&times;</button>
+        </div>
+      )}
+      {!dropdownsReady ? (
+        <div style={{ textAlign: 'center', padding: '40px 0', color: '#666' }}>Loading project team data...</div>
+      ) : (
+        <>
+          <GridComponent
+            ref={gridRef}
+            dataSource={assignments}
+            height='100%'
+            allowSorting={true}
+            editSettings={editSettings}
+            allowFiltering={true}
+            filterSettings={filterSettings}
+            toolbar={toolbar}
+            toolbarClick={handleToolbarClick}
+            actionBegin={handleActionBegin}
+            actionComplete={handleActionComplete}
+            allowResizing={true}
+            allowSelection={true}
+            selectionSettings={{ type: 'Single' }}
+          >
+            <ColumnsDirective>
+              <ColumnDirective field='Id' headerText='ID' width='70' isPrimaryKey={true} visible={false} />
+              <ColumnDirective
+                field='MemberId' headerText='Member' width='250'
+                template={(props) => {
+                  const m = memberDropdown.find((d) => d.Id === props.MemberId);
+                  return m ? m.Label : (props.MemberName || props.MemberId);
+                }}
+                edit={memberEdit}
+              />
+              <ColumnDirective
+                field='RoleTemplateId' headerText='Role' width='180'
+                template={(props) => {
+                  const r = roleDropdown.find((d) => d.Id === props.RoleTemplateId);
+                  return r ? r.Label : (props.RoleName || props.RoleTemplateId);
+                }}
+                edit={roleEdit}
+              />
+              <ColumnDirective field='AddedBy' headerText='Added By' width='160' allowEditing={false} />
+              <ColumnDirective field='AddedAt' headerText='Added' width='170' type='dateTime' format='MM/dd/yyyy hh:mm a' allowEditing={false} />
+            </ColumnsDirective>
+            <Inject services={[Sort, Toolbar, Filter, Edit, Resize, Selection]} />
+          </GridComponent>
+
+          {showBulkModal && (
+            <div className="subscription-modal-overlay" onClick={() => setShowBulkModal(false)}>
+              <div className="subscription-modal" onClick={(e) => e.stopPropagation()}>
+                <h3>Bulk Invite Members</h3>
+                <form onSubmit={handleBulkInvite}>
+                  <div style={{ marginBottom: '12px' }}>
+                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, marginBottom: '4px' }}>
+                      Email addresses (one per line or comma-separated) *
+                    </label>
+                    <textarea
+                      value={bulkEmails}
+                      onChange={(e) => setBulkEmails(e.target.value)}
+                      rows={5}
+                      required
+                      placeholder="user1@example.com&#10;user2@example.com"
+                      style={{ width: '100%', padding: '8px 12px', border: '1px solid #e0e0e0', borderRadius: '4px', fontSize: '14px', boxSizing: 'border-box', resize: 'vertical' }}
+                    />
+                  </div>
+                  <div style={{ marginBottom: '16px' }}>
+                    <label style={{ display: 'block', fontSize: '13px', fontWeight: 500, marginBottom: '4px' }}>Role Template *</label>
+                    <select
+                      value={bulkRoleId}
+                      onChange={(e) => setBulkRoleId(e.target.value)}
+                      required
+                      style={{ width: '100%', padding: '8px 12px', border: '1px solid #e0e0e0', borderRadius: '4px', fontSize: '14px', boxSizing: 'border-box' }}
+                    >
+                      <option value="">-- Select Role --</option>
+                      {roleTemplates.map((r) => <option key={r.Id} value={r.Id}>{r.Name}</option>)}
+                    </select>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '16px' }}>
+                    <button type="button" className="e-btn e-flat" onClick={() => setShowBulkModal(false)}>Cancel</button>
+                    <button type="submit" className="e-btn e-primary" disabled={bulkInviting}>
+                      <span className="e-btn-icon e-icons e-people" style={{ marginRight: 4 }} />
+                      {bulkInviting ? 'Inviting...' : 'Invite All'}
+                    </button>
+                  </div>
+                </form>
+              </div>
             </div>
-          </div>
-        )}
-      </div>
+          )}
+        </>
+      )}
     </div>
   );
 }

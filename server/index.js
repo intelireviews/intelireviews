@@ -42,7 +42,6 @@ const documentsRouter = require('./routes/documents');
 const documentStatusRouter = require('./routes/documentStatus');
 const submittalDocumentsRouter = require('./routes/submittalDocuments');
 const companiesRouter = require('./routes/companies');
-const usersRouter = require('./routes/users');
 const taskTypesRouter = require('./routes/taskTypes');
 const tasksRouter = require('./routes/tasks');
 const scheduleRouter = require('./routes/schedule');
@@ -50,6 +49,9 @@ const lettersRouter = require('./routes/letters');
 const letterStatusesRouter = require('./routes/letterStatuses');
 const ecrsRouter = require('./routes/ecrs');
 const ecrStatusRouter = require('./routes/ecrStatus');
+const workflowsRouter = require('./routes/workflows');
+const notificationsRouter = require('./routes/notifications');
+const actionItemsRouter = require('./routes/actionItems');
 const webhooksRouter = require('./routes/webhooks');
 const monitoringRouter = require('./routes/monitoring');
 const marketplaceRouter = require('./routes/marketplace');
@@ -183,16 +185,14 @@ app.get('/api/auth/me', (req, res) => {
   res.json({ user: req.user });
 });
 
-// Current user's company. Checks Members first, falls back to legacy Users.
+// Current user's company (resolved via Members table).
 app.get('/api/me/company', async (req, res) => {
   try {
     if (!req.user) return res.status(401).json({ error: 'Not authenticated' });
     const { getPool, sql } = require('./db');
     const pool = await getPool();
 
-    const membersExist = (await pool.request().query("SELECT OBJECT_ID('dbo.Members', 'U') AS tid")).recordset[0].tid != null;
-
-    if (membersExist && req.user.oid) {
+    if (req.user.oid) {
       const memberRow = await pool.request()
         .input('oid', sql.NVarChar(100), req.user.oid)
         .query(`
@@ -205,20 +205,21 @@ app.get('/api/me/company', async (req, res) => {
       }
     }
 
-    // Fallback: legacy Users table
-    const emailOrUsername = (req.user.username || req.user.email || '').trim();
-    if (!emailOrUsername) return res.json({ companyId: null, companyName: null });
-    const userRow = await pool.request()
-      .input('email', sql.NVarChar(256), emailOrUsername.toLowerCase())
-      .query(`
-        SELECT u.CompanyId, c.CompanyName
-        FROM dbo.Users u
-        LEFT JOIN dbo.Companies c ON u.CompanyId = c.Id
-        WHERE LOWER(u.Username) = LOWER(@email) OR LOWER(u.Email) = LOWER(@email)
-      `);
-    const row = userRow.recordset && userRow.recordset[0];
-    if (!row || row.CompanyId == null) return res.json({ companyId: null, companyName: null });
-    res.json({ companyId: row.CompanyId, companyName: row.CompanyName || null });
+    const emailOrUsername = req.user.username || req.user.email || '';
+    if (!req.user.oid && emailOrUsername) {
+      const memberRow = await pool.request()
+        .input('email', sql.NVarChar(200), emailOrUsername)
+        .query(`
+          SELECT m.CompanyId, c.CompanyName
+          FROM dbo.Members m LEFT JOIN dbo.Companies c ON m.CompanyId = c.Id
+          WHERE m.Email = @email
+        `);
+      if (memberRow.recordset.length > 0 && memberRow.recordset[0].CompanyId != null) {
+        return res.json({ companyId: memberRow.recordset[0].CompanyId, companyName: memberRow.recordset[0].CompanyName || null });
+      }
+    }
+
+    res.json({ companyId: null, companyName: null });
   } catch (err) {
     console.error('GET /api/me/company error:', err);
     res.status(500).json({ error: 'Failed to resolve company' });
@@ -241,6 +242,14 @@ app.get('/api/auth/subscription-status', async (req, res) => {
     const membersExist = (await pool.request().query("SELECT OBJECT_ID('dbo.Members', 'U') AS tid")).recordset[0].tid != null;
     const appAdminExist = (await pool.request().query("SELECT OBJECT_ID('dbo.AppAdmin', 'U') AS tid")).recordset[0].tid != null;
 
+    // Check APP_ADMIN_EMAIL for dev mode admin bypass
+    const emailOrUsername = req.user.username || req.user.email || '';
+    const adminEmails = (process.env.APP_ADMIN_EMAIL || '')
+      .split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
+    if (adminEmails.length && emailOrUsername && adminEmails.includes(emailOrUsername.toLowerCase())) {
+      return res.json({ allowed: true });
+    }
+
     // Account admins bypass
     if (req.user.oid) {
       const parts = [];
@@ -255,23 +264,7 @@ app.get('/api/auth/subscription-status', async (req, res) => {
       }
     }
 
-    // Fallback admin check via legacy Users table
-    if (!membersExist) {
-      const emailOrUsername = (req.user.username || req.user.email || '').trim();
-      if (emailOrUsername) {
-        const legacyAdmin = await pool.request()
-          .input('email', sql.NVarChar(256), emailOrUsername.toLowerCase())
-          .query(`
-            SELECT TOP 1 IsAdmin FROM dbo.Users
-            WHERE LOWER(Username) = LOWER(@email) OR LOWER(Email) = LOWER(@email)
-          `);
-        if (legacyAdmin.recordset.length > 0 && legacyAdmin.recordset[0].IsAdmin) {
-          return res.json({ allowed: true });
-        }
-      }
-    }
-
-    // Resolve company via Members table (preferred) or legacy Users table
+    // Resolve company via Members table
     let companyId = null;
     if (membersExist && req.user.oid) {
       const memberRow = await pool.request()
@@ -279,17 +272,11 @@ app.get('/api/auth/subscription-status', async (req, res) => {
         .query('SELECT CompanyId FROM dbo.Members WHERE AzureAdOid = @oid');
       if (memberRow.recordset.length > 0) companyId = memberRow.recordset[0].CompanyId;
     }
-    if (companyId == null) {
-      const emailOrUsername = (req.user.username || req.user.email || '').trim();
-      if (emailOrUsername) {
-        const userRow = await pool.request()
-          .input('email', sql.NVarChar(256), emailOrUsername.toLowerCase())
-          .query(`
-            SELECT TOP 1 CompanyId FROM dbo.Users
-            WHERE LOWER(Username) = LOWER(@email) OR LOWER(Email) = LOWER(@email)
-          `);
-        if (userRow.recordset.length > 0) companyId = userRow.recordset[0].CompanyId;
-      }
+    if (companyId == null && membersExist && emailOrUsername) {
+      const memberRow = await pool.request()
+        .input('email', sql.NVarChar(200), emailOrUsername)
+        .query('SELECT CompanyId FROM dbo.Members WHERE Email = @email');
+      if (memberRow.recordset.length > 0) companyId = memberRow.recordset[0].CompanyId;
     }
 
     if (companyId == null) return res.json({ allowed: true });
@@ -354,7 +341,6 @@ app.use('/api/documents', documentsRouter);
 app.use('/api/document-status', documentStatusRouter);
 app.use('/api/submittal-documents', submittalDocumentsRouter);
 app.use('/api/companies', companiesRouter);
-app.use('/api/users', usersRouter);
 if (guestUsersRouter) app.use('/api/guest-users', guestUsersRouter);
 app.use('/api/task-types', taskTypesRouter);
 app.use('/api/tasks', tasksRouter);
@@ -363,6 +349,9 @@ app.use('/api/letters', lettersRouter);
 app.use('/api/letter-statuses', letterStatusesRouter);
 app.use('/api/ecrs', ecrsRouter);
 app.use('/api/ecr-status', ecrStatusRouter);
+app.use('/api/workflows', workflowsRouter);
+app.use('/api/notifications', notificationsRouter);
+app.use('/api/action-items', actionItemsRouter);
 app.use('/api/monitoring', monitoringRouter);
 if (membersRouter) app.use('/api/members', membersRouter);
 if (roleTemplatesRouter) app.use('/api/role-templates', roleTemplatesRouter);
@@ -391,7 +380,7 @@ if (process.env.NODE_ENV === 'production') {
 }
 
 // Start server
-app.listen(PORT, async () => {
+const server = app.listen(PORT, async () => {
   console.log(`InteliPlanning API server running on http://localhost:${PORT}`);
   try {
     const { getPool } = require('./db');
@@ -413,4 +402,12 @@ app.listen(PORT, async () => {
   } catch (err) {
     console.warn('[DirectorySync] Could not start:', err.message);
   }
+});
+
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`\n[FATAL] Port ${PORT} is already in use. Kill the existing process and retry.\n`);
+    process.exit(1);
+  }
+  throw err;
 });

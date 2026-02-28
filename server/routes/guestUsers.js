@@ -215,13 +215,23 @@ async function isAdmin(req) {
   if (adminEmails.length && emailOrUsername && adminEmails.includes(emailOrUsername.toLowerCase())) {
     return true;
   }
+  await ensureTablesOnce();
+  const pool = await getPool();
   const oid = req.user && req.user.oid;
   if (oid) {
-    await ensureTablesOnce();
-    const pool = await getPool();
     const r = await pool.request()
       .input('oid', sql.NVarChar(100), oid)
       .query('SELECT 1 FROM dbo.AppAdmin WHERE AzureAdOid = @oid');
+    if (r.recordset.length > 0) return true;
+    const memberAdmin = await pool.request()
+      .input('oid', sql.NVarChar(100), oid)
+      .query("SELECT 1 FROM dbo.Members WHERE AzureAdOid = @oid AND AccountRole = 'account_admin'");
+    if (memberAdmin.recordset.length > 0) return true;
+  }
+  if (emailOrUsername) {
+    const r = await pool.request()
+      .input('email', sql.NVarChar(200), emailOrUsername)
+      .query("SELECT 1 FROM dbo.Members WHERE Email = @email AND AccountRole = 'account_admin'");
     if (r.recordset.length > 0) return true;
   }
   return false;

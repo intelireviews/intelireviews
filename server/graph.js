@@ -60,16 +60,32 @@ async function graphRequest(method, path, body = null) {
   return data;
 }
 
-async function inviteGuest(email, redirectUrl, customMessage = null) {
+async function inviteGuest(email, redirectUrl, customMessage = null, { resetRedemption = false } = {}) {
   const body = {
     invitedUserEmailAddress: email,
     inviteRedirectUrl: redirectUrl,
-    sendInvitationMessage: true,
+    sendInvitationMessage: false,
   };
-  if (customMessage) {
-    body.invitedUserMessageInfo = { customizedMessageBody: customMessage };
+  if (resetRedemption) {
+    body.resetRedemption = true;
   }
   return graphRequest('POST', '/invitations', body);
+}
+
+/**
+ * Send an email via Graph API using a tenant mailbox.
+ * Requires Mail.Send application permission with admin consent.
+ */
+async function sendMail(fromUserOidOrUpn, toEmail, subject, htmlBody) {
+  const body = {
+    message: {
+      subject,
+      body: { contentType: 'HTML', content: htmlBody },
+      toRecipients: [{ emailAddress: { address: toEmail } }],
+    },
+    saveToSentItems: false,
+  };
+  return graphRequest('POST', `/users/${fromUserOidOrUpn}/sendMail`, body);
 }
 
 async function listGuests() {
@@ -121,15 +137,73 @@ async function getUserByOid(oid) {
   return graphRequest('GET', `/users/${oid}?$select=id,displayName,mail,userPrincipalName,externalUserState`);
 }
 
-/** Resolve email or UPN to user (id). For internal users only; guests may not be findable. */
+async function getUserPhoto(oid) {
+  const token = await getAccessToken();
+  const url = `${GRAPH_BASE}/users/${oid}/photo/$value`;
+  const res = await fetch(url, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return null;
+  const buffer = await res.arrayBuffer();
+  const contentType = res.headers.get('content-type') || 'image/jpeg';
+  const base64 = Buffer.from(buffer).toString('base64');
+  return `data:${contentType};base64,${base64}`;
+}
+
+/** Resolve email or UPN to user (id). Searches mail, UPN, otherMails, and guest #EXT# UPN. */
 async function getUserByEmailOrUpn(emailOrUpn) {
   if (!emailOrUpn || !emailOrUpn.trim()) return null;
   const raw = emailOrUpn.trim();
   const v = raw.replace(/'/g, "''");
-  const path = `/users?$filter=mail eq '${v}' or userPrincipalName eq '${v}'&$select=id,displayName,mail,userPrincipalName`;
-  const data = await graphRequest('GET', path);
-  const list = data.value || [];
-  return list.length ? list[0] : null;
+
+  const selectFields = 'id,displayName,mail,userPrincipalName,userType,externalUserState';
+
+  // Try mail or UPN first (works for internal users)
+  try {
+    const path = `/users?$filter=mail eq '${v}' or userPrincipalName eq '${v}'&$select=${selectFields}`;
+    const data = await graphRequest('GET', path);
+    if (data.value && data.value.length > 0) return data.value[0];
+  } catch (_) {}
+
+  // Try guest UPN pattern: user_domain.com#EXT#@tenant.onmicrosoft.com
+  try {
+    const extUpn = raw.replace('@', '_') + '#EXT#@';
+    const path = `/users?$filter=startswith(userPrincipalName,'${extUpn.replace(/'/g, "''")}')&$select=${selectFields}`;
+    const data = await graphRequest('GET', path);
+    if (data.value && data.value.length > 0) return data.value[0];
+  } catch (_) {}
+
+  // Try otherMails contains
+  try {
+    const path = `/users?$filter=otherMails/any(m:m eq '${v}')&$select=${selectFields}`;
+    const data = await graphRequest('GET', path);
+    if (data.value && data.value.length > 0) return data.value[0];
+  } catch (_) {}
+
+  return null;
+}
+
+async function deleteUser(userOid) {
+  await graphRequest('DELETE', `/users/${userOid}`);
+}
+
+async function getUserGroupMemberships(userOid) {
+  const data = await graphRequest('GET', `/users/${userOid}/memberOf?$select=id,displayName,groupTypes`);
+  return (data.value || []).filter(o => o['@odata.type'] === '#microsoft.graph.group');
+}
+
+async function removeUserFromAllGroups(userOid) {
+  const groups = await getUserGroupMemberships(userOid);
+  const results = [];
+  for (const g of groups) {
+    try {
+      await removeMemberFromGroup(g.id, userOid);
+      results.push({ groupId: g.id, name: g.displayName, removed: true });
+    } catch (e) {
+      results.push({ groupId: g.id, name: g.displayName, removed: false, error: e.message });
+    }
+  }
+  return results;
 }
 
 function isGraphConfigured() {
@@ -157,6 +231,11 @@ module.exports = {
   removeMemberFromGroup,
   getUserByOid,
   getUserByEmailOrUpn,
+  getUserPhoto,
+  deleteUser,
+  getUserGroupMemberships,
+  removeUserFromAllGroups,
+  sendMail,
   isGraphConfigured,
   getGroupOwnerOid: () => groupOwnerOid,
   getApplicationOwnerOids,

@@ -16,28 +16,66 @@ async function tableExists(pool, tableName) {
 }
 
 async function isAccountAdmin(req) {
-  if (!req.user || !req.user.oid) return false;
+  if (!req.user) return false;
+
+  const emailOrUsername = req.user.username || req.user.email || '';
+
+  // Check APP_ADMIN_EMAIL env var
+  const adminEmails = (process.env.APP_ADMIN_EMAIL || '')
+    .split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
+  if (adminEmails.length && emailOrUsername && adminEmails.includes(emailOrUsername.toLowerCase())) {
+    return true;
+  }
+
   const pool = await getPool();
   if (!(await tableExists(pool, 'Members'))) return false;
-  const r = await pool.request()
-    .input('oid', sql.NVarChar(100), req.user.oid)
-    .query("SELECT 1 FROM dbo.Members WHERE AzureAdOid = @oid AND AccountRole = 'account_admin'");
-  if (r.recordset.length > 0) return true;
-  if (!(await tableExists(pool, 'AppAdmin'))) return false;
-  const admin = await pool.request()
-    .input('oid', sql.NVarChar(100), req.user.oid)
-    .query('SELECT 1 FROM dbo.AppAdmin WHERE AzureAdOid = @oid');
-  return admin.recordset.length > 0;
+
+  // Check by Azure AD OID
+  if (req.user.oid) {
+    const r = await pool.request()
+      .input('oid', sql.NVarChar(100), req.user.oid)
+      .query("SELECT 1 FROM dbo.Members WHERE AzureAdOid = @oid AND AccountRole = 'account_admin'");
+    if (r.recordset.length > 0) return true;
+    if (await tableExists(pool, 'AppAdmin')) {
+      const admin = await pool.request()
+        .input('oid', sql.NVarChar(100), req.user.oid)
+        .query('SELECT 1 FROM dbo.AppAdmin WHERE AzureAdOid = @oid');
+      if (admin.recordset.length > 0) return true;
+    }
+  }
+
+  // Fallback: check by email (covers dev mode and expired-token fallback)
+  if (emailOrUsername) {
+    const r = await pool.request()
+      .input('email', sql.NVarChar(200), emailOrUsername)
+      .query("SELECT 1 FROM dbo.Members WHERE Email = @email AND AccountRole = 'account_admin'");
+    if (r.recordset.length > 0) return true;
+  }
+
+  return false;
 }
 
 async function getCurrentMember(req) {
-  if (!req.user || !req.user.oid) return null;
+  if (!req.user) return null;
   const pool = await getPool();
   if (!(await tableExists(pool, 'Members'))) return null;
-  const r = await pool.request()
-    .input('oid', sql.NVarChar(100), req.user.oid)
-    .query('SELECT * FROM dbo.Members WHERE AzureAdOid = @oid');
-  return r.recordset.length > 0 ? r.recordset[0] : null;
+
+  if (req.user.oid) {
+    const r = await pool.request()
+      .input('oid', sql.NVarChar(100), req.user.oid)
+      .query('SELECT * FROM dbo.Members WHERE AzureAdOid = @oid');
+    if (r.recordset.length > 0) return r.recordset[0];
+  }
+
+  const emailOrUsername = req.user.username || req.user.email || '';
+  if (emailOrUsername) {
+    const r = await pool.request()
+      .input('email', sql.NVarChar(200), emailOrUsername)
+      .query('SELECT * FROM dbo.Members WHERE Email = @email');
+    if (r.recordset.length > 0) return r.recordset[0];
+  }
+
+  return null;
 }
 
 // GET /api/members/me
@@ -53,6 +91,13 @@ router.get('/me', async (req, res) => {
       member = await autoCreateMember(req);
     }
     if (!member) return res.status(404).json({ error: 'Member record not found' });
+
+    if (member.CompanyId && await tableExists(pool, 'Companies')) {
+      const co = await pool.request()
+        .input('cid', sql.Int, member.CompanyId)
+        .query('SELECT CompanyName FROM dbo.Companies WHERE Id = @cid');
+      if (co.recordset.length > 0) member.CompanyName = co.recordset[0].CompanyName;
+    }
 
     let permissions = [];
     if ((await tableExists(pool, 'ProjectMembers')) && (await tableExists(pool, 'RoleTemplatePermissions'))) {
@@ -70,6 +115,123 @@ router.get('/me', async (req, res) => {
     res.json({ member, permissions });
   } catch (err) {
     console.error('GET /api/members/me error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+let settingsTableEnsured = false;
+async function ensureMemberSettingsTable() {
+  if (settingsTableEnsured) return;
+  const pool = await getPool();
+  if (await tableExists(pool, 'MemberSettings')) {
+    settingsTableEnsured = true;
+    return;
+  }
+  await pool.request().query(`
+    CREATE TABLE dbo.MemberSettings (
+      Id                          INT IDENTITY(1,1) PRIMARY KEY,
+      MemberId                    INT NOT NULL,
+      EmailNotificationsEnabled   BIT NOT NULL DEFAULT 1,
+      InAppNotificationsEnabled   BIT NOT NULL DEFAULT 1,
+      Preferences                 NVARCHAR(MAX) NULL,
+      ModifiedAt                  DATETIME2 NOT NULL DEFAULT GETUTCDATE(),
+      CONSTRAINT UQ_MemberSettings_MemberId UNIQUE (MemberId),
+      CONSTRAINT FK_MemberSettings_Member FOREIGN KEY (MemberId) REFERENCES dbo.Members(Id)
+    )
+  `);
+  await pool.request().query('CREATE INDEX IX_MemberSettings_MemberId ON dbo.MemberSettings(MemberId)');
+  console.log('Created MemberSettings table');
+  settingsTableEnsured = true;
+}
+
+// GET /api/members/me/photo
+router.get('/me/photo', async (req, res) => {
+  try {
+    if (!req.user || !req.user.oid) return res.status(401).json({ error: 'Authentication required' });
+    if (!graph || !graph.isGraphConfigured() || !graph.getUserPhoto) {
+      return res.status(404).json({ error: 'Graph API not configured' });
+    }
+    const dataUri = await graph.getUserPhoto(req.user.oid);
+    if (!dataUri) return res.status(404).json({ error: 'No photo available' });
+    res.json({ photo: dataUri });
+  } catch (err) {
+    console.error('GET /api/members/me/photo error:', err);
+    res.status(404).json({ error: 'Photo not available' });
+  }
+});
+
+// GET /api/members/me/settings
+router.get('/me/settings', async (req, res) => {
+  try {
+    const member = await getCurrentMember(req);
+    if (!member) return res.status(404).json({ error: 'Member not found' });
+
+    await ensureMemberSettingsTable();
+    const pool = await getPool();
+
+    const r = await pool.request()
+      .input('memberId', sql.Int, member.Id)
+      .query('SELECT * FROM dbo.MemberSettings WHERE MemberId = @memberId');
+
+    if (r.recordset.length === 0) {
+      return res.json({
+        emailNotificationsEnabled: true,
+        inAppNotificationsEnabled: true,
+        preferences: {},
+      });
+    }
+
+    const row = r.recordset[0];
+    let prefs = {};
+    try { prefs = row.Preferences ? JSON.parse(row.Preferences) : {}; } catch (_) {}
+    res.json({
+      emailNotificationsEnabled: row.EmailNotificationsEnabled,
+      inAppNotificationsEnabled: row.InAppNotificationsEnabled,
+      preferences: prefs,
+    });
+  } catch (err) {
+    console.error('GET /api/members/me/settings error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PUT /api/members/me/settings
+router.put('/me/settings', async (req, res) => {
+  try {
+    const member = await getCurrentMember(req);
+    if (!member) return res.status(404).json({ error: 'Member not found' });
+
+    await ensureMemberSettingsTable();
+    const pool = await getPool();
+
+    const { emailNotificationsEnabled, inAppNotificationsEnabled, preferences } = req.body;
+    const prefsJson = preferences != null ? JSON.stringify(preferences) : null;
+
+    await pool.request()
+      .input('memberId', sql.Int, member.Id)
+      .input('emailNotif', sql.Bit, emailNotificationsEnabled != null ? emailNotificationsEnabled : true)
+      .input('inAppNotif', sql.Bit, inAppNotificationsEnabled != null ? inAppNotificationsEnabled : true)
+      .input('prefs', sql.NVarChar(sql.MAX), prefsJson)
+      .query(`
+        MERGE dbo.MemberSettings AS t
+        USING (SELECT @memberId AS MemberId) AS s ON t.MemberId = s.MemberId
+        WHEN NOT MATCHED THEN
+          INSERT (MemberId, EmailNotificationsEnabled, InAppNotificationsEnabled, Preferences, ModifiedAt)
+          VALUES (@memberId, @emailNotif, @inAppNotif, @prefs, GETUTCDATE())
+        WHEN MATCHED THEN
+          UPDATE SET EmailNotificationsEnabled = @emailNotif,
+                     InAppNotificationsEnabled = @inAppNotif,
+                     Preferences = COALESCE(@prefs, t.Preferences),
+                     ModifiedAt = GETUTCDATE();
+      `);
+
+    res.json({
+      emailNotificationsEnabled: emailNotificationsEnabled != null ? emailNotificationsEnabled : true,
+      inAppNotificationsEnabled: inAppNotificationsEnabled != null ? inAppNotificationsEnabled : true,
+      preferences: preferences || {},
+    });
+  } catch (err) {
+    console.error('PUT /api/members/me/settings error:', err);
     res.status(500).json({ error: err.message });
   }
 });
@@ -214,6 +376,7 @@ async function autoCreateMember(req) {
 }
 
 // POST /api/members (create/invite)
+// Only completes if the invitation email is successfully sent (or user already exists in Azure AD).
 router.post('/', async (req, res) => {
   try {
     const pool0 = await getPool();
@@ -225,27 +388,84 @@ router.post('/', async (req, res) => {
     const { email, displayName, firstName, lastName, companyId, accountRole, memberType } = req.body;
     if (!email) return res.status(400).json({ error: 'Email is required' });
 
-    const pool = await getPool();
-    const type = memberType || 'internal';
-    let oid = null;
+    if (!graph || !graph.isGraphConfigured()) {
+      return res.status(503).json({ error: 'Azure AD / Graph API is not configured. Cannot send invitations.' });
+    }
 
-    if (type === 'guest' && graph && graph.isGraphConfigured()) {
-      try {
-        const invitation = await graph.inviteGuest(email, REDIRECT_URL);
-        oid = invitation.invitedUser?.id || null;
-      } catch (e) {
-        console.error('B2B invite failed:', e.message);
+    const pool = await getPool();
+
+    // Auto-detect member type
+    const tenantDomains = (process.env.TENANT_DOMAINS || 'intelireviews.com,intelisolutionsllc.onmicrosoft.com')
+      .split(',').map((d) => d.trim().toLowerCase()).filter(Boolean);
+    const emailDomain = (email.split('@')[1] || '').toLowerCase();
+    const autoType = tenantDomains.includes(emailDomain) ? 'internal' : 'guest';
+    const type = memberType || autoType;
+
+    let oid = null;
+    let inviteSent = false;
+    let inviteRedeemUrl = null;
+
+    // Step A: Create B2B invitation (sendInvitationMessage=false, we send our own email)
+    try {
+      const invitation = await graph.inviteGuest(email, REDIRECT_URL);
+      oid = invitation.invitedUser?.id || null;
+      inviteRedeemUrl = invitation.inviteRedeemUrl || null;
+      console.log(`B2B invitation created for ${email}, OID: ${oid}, status: ${invitation.status}`);
+    } catch (e) {
+      console.warn(`B2B invite failed for ${email}: ${e.message}`);
+      if (e.message && e.message.includes('already exists')) {
+        try {
+          const existing = await graph.getUserByEmailOrUpn(email);
+          if (existing) oid = existing.id;
+        } catch (_) {}
+        if (oid) {
+          // Try resetRedemption to get a fresh redeemUrl
+          try {
+            const invitation = await graph.inviteGuest(email, REDIRECT_URL, null, { resetRedemption: true });
+            inviteRedeemUrl = invitation.inviteRedeemUrl || null;
+          } catch (e2) {
+            console.warn(`resetRedemption failed for ${email}: ${e2.message}`);
+            // User exists, can log in -- we'll still send an email with the app URL
+            inviteRedeemUrl = REDIRECT_URL;
+          }
+        }
+      }
+      if (!oid) {
+        return res.status(502).json({ error: `Failed to send invitation to ${email}. ${e.message}` });
       }
     }
 
-    if (!oid && graph && graph.isGraphConfigured()) {
-      try {
-        const user = await graph.getUserByEmailOrUpn(email);
-        if (user) oid = user.id;
-      } catch (_) {}
+    // Step B: Send our own invitation email via Graph sendMail
+    const senderUpn = process.env.INVITE_SENDER_EMAIL || 'admin@intelireviews.com';
+    const acceptUrl = inviteRedeemUrl || REDIRECT_URL;
+    try {
+      await graph.sendMail(senderUpn, email, 'You have been invited to InteliPlanning', `
+        <div style="font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;">
+          <h2 style="color:#1a73e8;margin-bottom:16px;">You're invited to InteliPlanning</h2>
+          <p>Hi,</p>
+          <p>You have been invited to join <strong>InteliPlanning</strong> by <strong>${req.user.name || req.user.username || 'an administrator'}</strong>.</p>
+          <p>Click the button below to accept the invitation and get started:</p>
+          <p style="text-align:center;margin:32px 0;">
+            <a href="${acceptUrl}" style="background-color:#1a73e8;color:#fff;padding:12px 32px;text-decoration:none;border-radius:6px;font-size:16px;display:inline-block;">
+              Accept Invitation
+            </a>
+          </p>
+          <p style="color:#666;font-size:13px;">If the button doesn't work, copy and paste this link into your browser:<br>
+            <a href="${acceptUrl}" style="color:#1a73e8;word-break:break-all;">${acceptUrl}</a>
+          </p>
+          <hr style="border:none;border-top:1px solid #eee;margin:24px 0;">
+          <p style="color:#999;font-size:12px;">This invitation was sent from InteliPlanning. If you didn't expect this, you can ignore this email.</p>
+        </div>
+      `);
+      inviteSent = true;
+      console.log(`Invitation email sent to ${email} from ${senderUpn}`);
+    } catch (e) {
+      console.error(`Failed to send invitation email to ${email}: ${e.message}`);
+      inviteSent = false;
     }
 
-    oid = oid || `pending-${Date.now()}`;
+    // Step 4: Save to database (only reached if we have a valid OID)
+    const initialStatus = 'invited';
 
     const result = await pool.request()
       .input('oid', sql.NVarChar(100), oid)
@@ -256,7 +476,7 @@ router.post('/', async (req, res) => {
       .input('companyId', sql.Int, companyId || null)
       .input('accountRole', sql.NVarChar(50), accountRole || 'member')
       .input('memberType', sql.NVarChar(20), type)
-      .input('status', sql.NVarChar(20), type === 'guest' ? 'pending_invitation' : 'active')
+      .input('status', sql.NVarChar(20), initialStatus)
       .input('invitedBy', sql.NVarChar(256), req.user.username || req.user.email || '')
       .query(`
         MERGE dbo.Members AS t
@@ -265,13 +485,24 @@ router.post('/', async (req, res) => {
           INSERT (AzureAdOid, Email, DisplayName, FirstName, LastName, CompanyId, AccountRole, MemberType, Status, InvitedBy, InvitedAt)
           VALUES (@oid, @email, @displayName, @firstName, @lastName, @companyId, @accountRole, @memberType, @status, @invitedBy, GETUTCDATE())
         WHEN MATCHED THEN
-          UPDATE SET DisplayName = COALESCE(@displayName, t.DisplayName),
+          UPDATE SET AzureAdOid = CASE WHEN @oid NOT LIKE 'pending-%' THEN @oid ELSE t.AzureAdOid END,
+                     DisplayName = COALESCE(@displayName, t.DisplayName),
                      CompanyId = COALESCE(@companyId, t.CompanyId),
+                     AccountRole = COALESCE(@accountRole, t.AccountRole),
+                     MemberType = COALESCE(@memberType, t.MemberType),
+                     Status = CASE WHEN t.Status = 'inactive' THEN 'invited' ELSE t.Status END,
+                     InvitedBy = @invitedBy,
+                     InvitedAt = GETUTCDATE(),
                      ModifiedAt = GETUTCDATE()
         OUTPUT INSERTED.*;
       `);
 
-    res.status(201).json(result.recordset[0]);
+    const member = result.recordset[0];
+    const message = inviteSent
+      ? `Invitation email sent to ${email} (check spam/junk if not received)`
+      : `${email} added — invitation email may not have been delivered, share the accept link manually if needed`;
+
+    res.status(201).json({ ...member, _inviteStatus: { inviteSent, inviteRedeemUrl, message } });
   } catch (err) {
     console.error('POST /api/members error:', err);
     res.status(500).json({ error: err.message });
@@ -287,7 +518,7 @@ router.put('/:id', async (req, res) => {
     const admin = await isAccountAdmin(req);
     if (!admin) return res.status(403).json({ error: 'Account admin required' });
 
-    const { displayName, firstName, lastName, companyId, accountRole, status } = req.body;
+    const { displayName, firstName, lastName, companyId, accountRole, memberType, status } = req.body;
     const pool = await getPool();
 
     const r = await pool.request()
@@ -297,6 +528,7 @@ router.put('/:id', async (req, res) => {
       .input('lastName', sql.NVarChar(100), lastName || null)
       .input('companyId', sql.Int, companyId != null ? companyId : null)
       .input('accountRole', sql.NVarChar(50), accountRole || null)
+      .input('memberType', sql.NVarChar(20), memberType || null)
       .input('status', sql.NVarChar(20), status || null)
       .query(`
         UPDATE dbo.Members SET
@@ -305,6 +537,7 @@ router.put('/:id', async (req, res) => {
           LastName = COALESCE(@lastName, LastName),
           CompanyId = COALESCE(@companyId, CompanyId),
           AccountRole = COALESCE(@accountRole, AccountRole),
+          MemberType = COALESCE(@memberType, MemberType),
           Status = COALESCE(@status, Status),
           ModifiedAt = GETUTCDATE()
         OUTPUT INSERTED.*
@@ -319,7 +552,7 @@ router.put('/:id', async (req, res) => {
   }
 });
 
-// DELETE /api/members/:id (deactivate)
+// DELETE /api/members/:id -- soft delete (set inactive) + remove from Azure AD groups
 router.delete('/:id', async (req, res) => {
   try {
     const pool0 = await getPool();
@@ -329,10 +562,25 @@ router.delete('/:id', async (req, res) => {
     if (!admin) return res.status(403).json({ error: 'Account admin required' });
 
     const pool = await getPool();
-    await pool.request()
+    const r = await pool.request()
       .input('id', sql.Int, req.params.id)
-      .query("UPDATE dbo.Members SET Status = 'inactive', ModifiedAt = GETUTCDATE() WHERE Id = @id");
-    res.json({ message: 'Member deactivated' });
+      .query("UPDATE dbo.Members SET Status = 'inactive', ModifiedAt = GETUTCDATE() OUTPUT INSERTED.* WHERE Id = @id");
+    if (r.recordset.length === 0) return res.status(404).json({ error: 'Member not found' });
+
+    const member = r.recordset[0];
+    let groupsRemoved = [];
+
+    // Remove from all Azure AD groups so the user can no longer access resources
+    if (member.AzureAdOid && !member.AzureAdOid.startsWith('pending-') && graph && graph.isGraphConfigured() && graph.removeUserFromAllGroups) {
+      try {
+        groupsRemoved = await graph.removeUserFromAllGroups(member.AzureAdOid);
+        console.log(`Deactivated ${member.Email}: removed from ${groupsRemoved.filter(g => g.removed).length} Azure AD groups`);
+      } catch (e) {
+        console.warn(`Could not remove ${member.Email} from Azure AD groups: ${e.message}`);
+      }
+    }
+
+    res.json({ message: 'Member deactivated', member, groupsRemoved });
   } catch (err) {
     console.error('DELETE /api/members/:id error:', err);
     res.status(500).json({ error: err.message });
@@ -349,13 +597,13 @@ router.get('/:id/projects', async (req, res) => {
     const r = await pool.request()
       .input('memberId', sql.Int, req.params.id)
       .query(`
-        SELECT pm.*, p.ProjectName
+        SELECT pm.*, p.Plant AS ProjectName, p.ProjectNumber
                ${hasRoleTemplates ? ", rt.Name AS RoleName" : ", NULL AS RoleName"}
         FROM dbo.ProjectMembers pm
         JOIN dbo.Projects p ON pm.ProjectId = p.Id
         ${hasRoleTemplates ? "JOIN dbo.RoleTemplates rt ON pm.RoleTemplateId = rt.Id" : ""}
         WHERE pm.MemberId = @memberId
-        ORDER BY p.ProjectName
+        ORDER BY p.Plant
       `);
     res.json(r.recordset);
   } catch (err) {

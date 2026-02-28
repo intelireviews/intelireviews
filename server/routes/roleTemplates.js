@@ -12,18 +12,39 @@ async function tableExists(pool, tableName) {
 }
 
 async function isAdmin(req) {
-  if (!req.user || !req.user.oid) return false;
+  if (!req.user) return false;
+
+  const emailOrUsername = req.user.username || req.user.email || '';
+  const adminEmails = (process.env.APP_ADMIN_EMAIL || '')
+    .split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
+  if (adminEmails.length && emailOrUsername && adminEmails.includes(emailOrUsername.toLowerCase())) {
+    return true;
+  }
+
   const pool = await getPool();
   if (!(await tableExists(pool, 'Members'))) return false;
-  const r = await pool.request()
-    .input('oid', sql.NVarChar(100), req.user.oid)
-    .query("SELECT 1 FROM dbo.Members WHERE AzureAdOid = @oid AND AccountRole = 'account_admin'");
-  if (r.recordset.length > 0) return true;
-  if (!(await tableExists(pool, 'AppAdmin'))) return false;
-  const admin = await pool.request()
-    .input('oid', sql.NVarChar(100), req.user.oid)
-    .query('SELECT 1 FROM dbo.AppAdmin WHERE AzureAdOid = @oid');
-  return admin.recordset.length > 0;
+
+  if (req.user.oid) {
+    const r = await pool.request()
+      .input('oid', sql.NVarChar(100), req.user.oid)
+      .query("SELECT 1 FROM dbo.Members WHERE AzureAdOid = @oid AND AccountRole = 'account_admin'");
+    if (r.recordset.length > 0) return true;
+    if (await tableExists(pool, 'AppAdmin')) {
+      const admin = await pool.request()
+        .input('oid', sql.NVarChar(100), req.user.oid)
+        .query('SELECT 1 FROM dbo.AppAdmin WHERE AzureAdOid = @oid');
+      if (admin.recordset.length > 0) return true;
+    }
+  }
+
+  if (emailOrUsername) {
+    const r = await pool.request()
+      .input('email', sql.NVarChar(200), emailOrUsername)
+      .query("SELECT 1 FROM dbo.Members WHERE Email = @email AND AccountRole = 'account_admin'");
+    if (r.recordset.length > 0) return true;
+  }
+
+  return false;
 }
 
 // GET /api/role-templates

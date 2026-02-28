@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { GridComponent, ColumnsDirective, ColumnDirective, Inject, Edit, Toolbar } from '@syncfusion/ej2-react-grids';
-import { DropDownList } from '@syncfusion/ej2-dropdowns';
 import API_BASE_URL from '../config/api';
 import { getAuthHeaders } from '../utils/auth';
 
@@ -74,24 +73,25 @@ export default function PermissionMatrixEditor({ roleTemplateId, onSaved }) {
 
   useEffect(() => { fetchPermissions(); }, [fetchPermissions]);
 
-  const accessLevelEdit = {
-    create: () => document.createElement('input'),
-    read: (el) => {
-      if (el?.ej2_instances?.[0]) return el.ej2_instances[0].value;
-      return 'none';
-    },
-    destroy: (el) => { if (el?.ej2_instances?.[0]) el.ej2_instances[0].destroy(); },
-    write: (args) => {
-      new DropDownList({
-        dataSource: ACCESS_LEVEL_DATA,
-        fields: { text: 'text', value: 'value' },
-        value: args.rowData[args.column.field] || 'none',
-        placeholder: 'Select Level',
-        floatLabelType: 'Never',
-        popupHeight: '200px',
-      }).appendTo(args.element);
-    }
-  };
+  const accessLevelEdit = (() => {
+    let selectEl = null;
+    return {
+      create: () => {
+        selectEl = document.createElement('select');
+        selectEl.style.cssText = 'width:100%;padding:6px 8px;border:1px solid #e0e0e0;border-radius:4px;font-size:13px;background:#fff;';
+        ACCESS_LEVEL_DATA.forEach((opt) => {
+          const o = document.createElement('option');
+          o.value = opt.value;
+          o.textContent = opt.text;
+          selectEl.appendChild(o);
+        });
+        return selectEl;
+      },
+      read: () => selectEl.value,
+      destroy: () => { selectEl = null; },
+      write: (args) => { selectEl.value = args.rowData[args.column.field] || 'none'; },
+    };
+  })();
 
   const levelTemplate = (props) => {
     const level = props.AccessLevel;

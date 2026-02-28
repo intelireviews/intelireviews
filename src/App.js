@@ -26,23 +26,22 @@ import SubmittalStatusMgmt from './components/SubmittalStatusMgmt';
 import DocumentStatusMgmt from './components/DocumentStatusMgmt';
 import EcrStatusMgmt from './components/EcrStatusMgmt';
 import TaskTypeMgmt from './components/TaskTypeMgmt';
-import Companies from './components/Companies';
-import Users from './components/Users';
-import UserControl from './components/UserControl';
-import MemberDirectory from './components/MemberDirectory';
-import MemberManagement from './components/MemberManagement';
-import ProjectMemberAssignment from './components/ProjectMemberAssignment';
-import SubscriptionManagement from './components/SubscriptionManagement';
+import CompanyManagement from './components/CompanyManagement';
+import Members from './components/Members';
 import Letters from './components/Letters';
 import EngineeringChangeRequest from './components/EngineeringChangeRequest';
 import LetterStatusMgmt from './components/LetterStatusMgmt';
 import LetterKPIs from './components/LetterKPIs';
 import DocumentRevisionKPIs from './components/DocumentRevisionKPIs';
 import ECRKPIs from './components/ECRKPIs';
+import NotificationBell from './components/NotificationBell';
+import ActionItemsList from './components/ActionItemsList';
 import SubscriptionGate from './components/SubscriptionGate';
 import SystemMonitor from './components/SystemMonitor';
 import { MsalProvider, AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
 import LoginButton from './components/LoginButton';
+import { AppBarComponent } from '@syncfusion/ej2-react-navigations';
+import { ButtonComponent } from '@syncfusion/ej2-react-buttons';
 import { BarChart2, Calendar, TrendingUp, Network, Activity } from 'lucide-react';
 
 /**
@@ -279,14 +278,23 @@ function App({ instance }) {
       <AuthenticatedTemplate>
       <SubscriptionGate>
       <div className="app">
-        <div className="top-bar">
-          <button className="toggle-btn" onClick={toggleSidebar}>
-            ☰
-          </button>
+        <AppBarComponent colorMode="Light" cssClass="custom-appbar">
+          <ButtonComponent cssClass="e-inherit" iconCss="e-icons e-menu" onClick={toggleSidebar} />
           <img src={`${process.env.PUBLIC_URL}/logo-icon.png`} alt="Inteli" className="top-bar-logo" />
-          <h1 className="top-bar-title">Inteli Management System</h1>
+          <span className="regular top-bar-title">Inteli Management System</span>
+          <div className="e-appbar-spacer"></div>
+          <NotificationBell onNavigateToEntity={(entityType, entityId) => {
+            if (entityType === 'ECR') {
+              setEcrFilterDocId(null);
+              setEcrAutoEditId(entityId);
+              setActiveTab('ecr');
+            }
+          }} />
+          <div className="e-appbar-separator"></div>
+          <ButtonComponent cssClass="e-inherit" iconCss="e-icons e-circle-info" title="Help" />
+          <div className="e-appbar-separator"></div>
           <LoginButton />
-        </div>
+        </AppBarComponent>
       <div className="main-layout">
         {sidebarVisible && (
           <div className="sidebar" style={{ width: `${sidebarWidth}px` }}>
@@ -350,6 +358,16 @@ function App({ instance }) {
             <div className="sidebar-divider" style={{ margin: '0 15px' }}></div>
             <div className="sidebar-nav">
                   <div className="nav-section">
+                    {/* My Tasks - always visible at top */}
+                    <button
+                      className={`nav-item ${activeTab === 'mytasks' ? 'active' : ''}`}
+                      onClick={() => setActiveTab('mytasks')}
+                      style={{ marginBottom: '4px' }}
+                    >
+                      <span className="e-icons e-check-box nav-sf-icon"></span>
+                      <span className="nav-label">My Tasks</span>
+                    </button>
+
                     {/* Work Content Section */}
                     <div className="nav-dropdown-section">
                       <button 
@@ -684,49 +702,14 @@ function App({ instance }) {
                             onClick={() => setActiveTab('companies')}
                           >
                             <span className="e-icons e-organisation-chart nav-sf-icon"></span>
-                            <span className="nav-label">Company Directory</span>
+                            <span className="nav-label">Companies</span>
                           </button>
                           <button 
-                            className={`nav-item ${activeTab === 'memberdirectory' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('memberdirectory')}
+                            className={`nav-item ${activeTab === 'members' ? 'active' : ''}`}
+                            onClick={() => setActiveTab('members')}
                           >
                             <span className="e-icons e-people nav-sf-icon"></span>
-                            <span className="nav-label">Member Directory</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'membermanagement' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('membermanagement')}
-                          >
-                            <span className="e-icons e-user nav-sf-icon"></span>
-                            <span className="nav-label">Member Management</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'projectmembers' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('projectmembers')}
-                          >
-                            <span className="e-icons e-group nav-sf-icon"></span>
-                            <span className="nav-label">Project Members</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'users' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('users')}
-                          >
-                            <span className="e-icons e-people nav-sf-icon"></span>
-                            <span className="nav-label">Users (Legacy)</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'usercontrol' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('usercontrol')}
-                          >
-                            <span className="e-icons e-user nav-sf-icon"></span>
-                            <span className="nav-label">User Control (Legacy)</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'subscriptions' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('subscriptions')}
-                          >
-                            <span className="e-icons e-receipt nav-sf-icon"></span>
-                            <span className="nav-label">Subscriptions</span>
+                            <span className="nav-label">Members</span>
                           </button>
                         </div>
                       )}
@@ -778,6 +761,7 @@ function App({ instance }) {
                   {activeTab === 'ecrkpis' && 'ECR KPIs'}
                   {activeTab === 'submittalstatuses' && 'Submittal Return Status'}
                   {activeTab === 'tasks' && 'Project Tasks'}
+                  {activeTab === 'mytasks' && 'My Tasks'}
                   {activeTab === 'ecr' && 'Engineering Change Requests'}
                   {activeTab === 'projects' && 'Projects'}
                   {activeTab === 'documenttype' && 'Document Type'}
@@ -791,13 +775,10 @@ function App({ instance }) {
                   {activeTab === 'submittalstatusmgmt' && 'Submittal Status'}
                   {activeTab === 'documentstatusmgmt' && 'Document Status'}
                   {activeTab === 'ecrstatusmgmt' && 'ECR Status'}
-                  {activeTab === 'companies' && 'Company Directory'}
-                  {activeTab === 'memberdirectory' && 'Member Directory'}
-                  {activeTab === 'membermanagement' && 'Member Management'}
-                  {activeTab === 'projectmembers' && 'Project Members'}
+                  {activeTab === 'companies' && 'Companies'}
+                  {activeTab === 'members' && 'Members'}
                   {activeTab === 'users' && 'Users (Legacy)'}
                   {activeTab === 'usercontrol' && 'User Control (Legacy)'}
-                  {activeTab === 'subscriptions' && 'Subscriptions'}
                   {activeTab === 'systemmonitor' && 'System Status'}
                 </h1>
           </div>
@@ -819,6 +800,13 @@ function App({ instance }) {
             {activeTab === 'ecrkpis' && <ECRKPIs projectId={selectedProject} onOpenEcr={handleOpenEcrFromKpis} />}
             {activeTab === 'submittalstatuses' && <SubmittalStatuses key={selectedProject} projectId={selectedProject} />}
             {activeTab === 'tasks' && <Tasks projectId={selectedProject} />}
+            {activeTab === 'mytasks' && <ActionItemsList onNavigateToEntity={(entityType, entityId) => {
+              if (entityType === 'ECR') {
+                setEcrFilterDocId(null);
+                setEcrAutoEditId(entityId);
+                setActiveTab('ecr');
+              }
+            }} />}
             {activeTab === 'ecr' && <EngineeringChangeRequest projectId={selectedProject} filterDocId={ecrFilterDocId} autoEditEcrId={ecrAutoEditId} onClearFilter={handleClearEcrFilter} onAutoEditConsumed={handleEcrAutoEditConsumed} />}
             {activeTab === 'projects' && <Projects />}
             {activeTab === 'documenttype' && <DocumentType />}
@@ -832,13 +820,8 @@ function App({ instance }) {
             {activeTab === 'submittalstatusmgmt' && <SubmittalStatusMgmt />}
             {activeTab === 'documentstatusmgmt' && <DocumentStatusMgmt />}
             {activeTab === 'ecrstatusmgmt' && <EcrStatusMgmt />}
-            {activeTab === 'companies' && <Companies />}
-            {activeTab === 'memberdirectory' && <MemberDirectory />}
-            {activeTab === 'membermanagement' && <MemberManagement />}
-            {activeTab === 'projectmembers' && <ProjectMemberAssignment projectId={selectedProject} />}
-            {activeTab === 'users' && <Users />}
-            {activeTab === 'usercontrol' && <UserControl />}
-            {activeTab === 'subscriptions' && <SubscriptionManagement />}
+            {activeTab === 'companies' && <CompanyManagement />}
+            {activeTab === 'members' && <Members projectId={selectedProject} />}
             {activeTab === 'systemmonitor' && <SystemMonitor />}
           </div>
         </div>

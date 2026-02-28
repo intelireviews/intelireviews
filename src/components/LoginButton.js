@@ -1,18 +1,19 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { useMsal } from '@azure/msal-react';
+import API_BASE_URL from '../config/api';
+import { getAuthHeaders } from '../utils/auth';
+import UserSettings from './UserSettings';
 
-/** Timeout after which we re-enable the button if MSAL appears stuck */
 const IN_PROGRESS_TIMEOUT_MS = 8000;
 
-/**
- * Renders sign-in/sign-out for Microsoft Entra ID (Azure AD).
- * Uses popup flow for reliability; falls back to redirect if popup is blocked.
- */
 const LoginButton = () => {
     const { instance, accounts, inProgress } = useMsal();
     const [stuckOverride, setStuckOverride] = useState(false);
+    const [dropdownOpen, setDropdownOpen] = useState(false);
+    const [settingsOpen, setSettingsOpen] = useState(false);
+    const [photo, setPhoto] = useState(null);
+    const dropdownRef = useRef(null);
 
-    // Re-enable button if inProgress is stuck (e.g. redirect callback never completes)
     useEffect(() => {
         if (inProgress && inProgress !== 'none') {
             const t = setTimeout(() => setStuckOverride(true), IN_PROGRESS_TIMEOUT_MS);
@@ -20,6 +21,34 @@ const LoginButton = () => {
         }
         setStuckOverride(false);
     }, [inProgress]);
+
+    const fetchPhoto = useCallback(async () => {
+        try {
+            const res = await fetch(`${API_BASE_URL}/api/members/me/photo`, {
+                headers: await getAuthHeaders(),
+            });
+            if (res.ok) {
+                const data = await res.json();
+                if (data.photo) setPhoto(data.photo);
+            }
+        } catch (_) {}
+    }, []);
+
+    useEffect(() => {
+        if (accounts.length > 0) fetchPhoto();
+    }, [accounts, fetchPhoto]);
+
+    useEffect(() => {
+        const handleClickOutside = (e) => {
+            if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+                setDropdownOpen(false);
+            }
+        };
+        if (dropdownOpen) {
+            document.addEventListener('mousedown', handleClickOutside);
+            return () => document.removeEventListener('mousedown', handleClickOutside);
+        }
+    }, [dropdownOpen]);
 
     const isDisabled = (inProgress && inProgress !== 'none') && !stuckOverride;
 
@@ -39,36 +68,15 @@ const LoginButton = () => {
 
     const handleLogout = async () => {
         try {
-            await instance.logoutRedirect({
-                postLogoutRedirectUri: '/',
-            });
+            await instance.logoutRedirect({ postLogoutRedirectUri: '/' });
         } catch (err) {
-            console.warn('Logout popup failed:', err?.message);
+            console.warn('Logout failed:', err?.message);
         }
     };
 
-    return (
-        <div className="login-container">
-            {accounts.length > 0 ? (
-                <div className="user-info">
-                    <div className="user-details">
-                        <span className="user-name">
-                            {accounts[0].name || accounts[0].username}
-                        </span>
-                        <span className="user-email">
-                            {accounts[0].username}
-                        </span>
-                    </div>
-                    <button
-                        className="logout-btn"
-                        onClick={handleLogout}
-                        disabled={isDisabled}
-                        type="button"
-                    >
-                        Sign Out
-                    </button>
-                </div>
-            ) : (
+    if (accounts.length === 0) {
+        return (
+            <div className="login-container">
                 <button
                     className="login-btn"
                     onClick={handleLogin}
@@ -77,6 +85,79 @@ const LoginButton = () => {
                 >
                     Sign In with Microsoft
                 </button>
+            </div>
+        );
+    }
+
+    const account = accounts[0];
+    const displayName = account.name || account.username;
+    const email = account.username;
+    const initials = (displayName || '')
+        .split(' ')
+        .map((n) => n[0])
+        .join('')
+        .toUpperCase()
+        .slice(0, 2) || '?';
+
+    return (
+        <div className="login-container" ref={dropdownRef}>
+            <button
+                className="user-profile-trigger"
+                onClick={() => setDropdownOpen(!dropdownOpen)}
+                type="button"
+            >
+                <div className="user-details">
+                    <span className="user-name">{displayName}</span>
+                    <span className="user-email">{email}</span>
+                </div>
+                <div className="user-avatar">
+                    {photo ? (
+                        <img src={photo} alt={displayName} />
+                    ) : (
+                        <span>{initials}</span>
+                    )}
+                </div>
+            </button>
+
+            {dropdownOpen && (
+                <div className="user-dropdown">
+                    <div className="user-dropdown-header">
+                        <div className="user-dropdown-avatar">
+                            {photo ? (
+                                <img src={photo} alt={displayName} />
+                            ) : (
+                                <span>{initials}</span>
+                            )}
+                        </div>
+                        <div className="user-dropdown-info">
+                            <span className="user-dropdown-name">{displayName}</span>
+                            <span className="user-dropdown-email">{email}</span>
+                        </div>
+                    </div>
+                    <div className="user-dropdown-divider" />
+                    <button
+                        className="user-dropdown-item"
+                        onClick={() => { setDropdownOpen(false); setSettingsOpen(true); }}
+                        type="button"
+                    >
+                        <span className="e-icons e-settings user-dropdown-icon"></span>
+                        Settings
+                    </button>
+                    <div className="user-dropdown-divider" />
+                    <button
+                        className="user-dropdown-item user-dropdown-signout"
+                        onClick={handleLogout}
+                        disabled={isDisabled}
+                        type="button"
+                    >
+                        <span className="e-icons e-export user-dropdown-icon"></span>
+                        Sign Out
+                    </button>
+                </div>
+            )}
+
+            {settingsOpen && (
+                <UserSettings onClose={() => setSettingsOpen(false)} photo={photo} />
             )}
         </div>
     );
