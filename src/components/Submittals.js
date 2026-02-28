@@ -655,24 +655,26 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
     }, 400);
   }, []);
   
+  useEffect(() => {
+    if (initialSubmittalId) {
+      expandedSubmittalIdRef.current = null;
+    }
+  }, [initialSubmittalId]);
+
   // Initial expansion when data loads - ONLY when initialSubmittalId is passed (from URL param)
   useEffect(() => {
-    // Only proceed if we have a valid initialSubmittalId (not null, not undefined, not 0)
     if (!initialSubmittalId || initialSubmittalId <= 0) return;
     if (!gridRef.current || itemsData.length === 0) return;
     
-    // Skip if we already expanded this submittal
     if (expandedSubmittalIdRef.current === initialSubmittalId) return;
     expandedSubmittalIdRef.current = initialSubmittalId;
     
-    // Enable navigation mode and store the target
     navigationModeRef.current = true;
     targetSubmittalIdRef.current = initialSubmittalId;
     
     setTimeout(() => {
       expandTargetSubmittal();
       
-      // Highlight the row after expansion
       setTimeout(() => {
         if (!gridRef.current) return;
         const rows = gridRef.current.getRows();
@@ -689,7 +691,9 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
         }
       }, 800);
     }, 300);
-  }, [initialSubmittalId, itemsData, expandTargetSubmittal]);
+
+    if (onSubmittalOpened) onSubmittalOpened();
+  }, [initialSubmittalId, itemsData, expandTargetSubmittal, onSubmittalOpened]);
 
   const submittalTypeEdit = {
     create: () => document.createElement('input'),

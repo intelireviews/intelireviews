@@ -13,7 +13,7 @@ const ECR_STATUS_API = `${API_BASE_URL}/api/ecr-status`;
 
 const CHANGE_TYPE_OPTIONS = ['Material', 'Tolerance', 'Manufacturing Method', 'Installation Method'];
 const REQUESTER_TYPE_OPTIONS = ['Internal', 'Vendor', 'Customer'];
-const ECR_STATUS_OPTIONS = ['Draft', 'Requested', 'Pending Approval', 'Approved', 'Rejected'];
+const ECR_STATUS_OPTIONS = ['Draft', 'Pending Response', 'Approved', 'Rejected'];
 
 const ECR_ICON_OPTIONS = [
   { value: 'draft', iconClass: 'e-edit' },
@@ -52,7 +52,6 @@ const DEFAULT_ECR_FORM = {
   RequesterType: '',
   RequestedByPerson: '',
   RequestDate: new Date().toISOString().split('T')[0],
-  DueDate: '',
   Status: 'Draft',
   ApproverEmail: '',
   ResubmittalRequired: false,
@@ -196,6 +195,8 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
   const [modalMaximized, setModalMaximized] = useState(false);
   const [ecrStatuses, setEcrStatuses] = useState([]);
   const [showWorkflowDialog, setShowWorkflowDialog] = useState(false);
+  const [auditTrail, setAuditTrail] = useState([]);
+  const [auditLoading, setAuditLoading] = useState(false);
   const autoEditConsumedRef = useRef(false);
 
   const fetchEcrStatuses = useCallback(async () => {
@@ -213,6 +214,26 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
   useEffect(() => {
     fetchEcrStatuses();
   }, [fetchEcrStatuses]);
+
+  const fetchAuditTrail = useCallback(async (ecrId) => {
+    if (!ecrId) return;
+    setAuditLoading(true);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch(`${ECRS_API}/${ecrId}/audit`, { headers });
+      if (res.ok) {
+        const data = await res.json();
+        setAuditTrail(Array.isArray(data) ? data : []);
+      } else {
+        setAuditTrail([]);
+      }
+    } catch (err) {
+      console.error('fetchAuditTrail error:', err);
+      setAuditTrail([]);
+    } finally {
+      setAuditLoading(false);
+    }
+  }, []);
 
   const fetchEcrs = useCallback(async () => {
     if (!projectId) return;
@@ -246,6 +267,12 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
     autoEditConsumedRef.current = false;
     fetchEcrs();
   }, [fetchEcrs]);
+
+  useEffect(() => {
+    if (autoEditEcrId) {
+      autoEditConsumedRef.current = false;
+    }
+  }, [autoEditEcrId]);
 
   useEffect(() => {
     if (autoEditEcrId && ecrList.length > 0 && !autoEditConsumedRef.current) {
@@ -291,7 +318,6 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
       RequesterType: ecr.RequesterType || '',
       RequestedByPerson: ecr.RequestedByPerson || '',
       RequestDate: ecr.RequestDate ? ecr.RequestDate.split('T')[0] : new Date().toISOString().split('T')[0],
-      DueDate: ecr.DueDate ? ecr.DueDate.split('T')[0] : '',
       Status: ecr.Status || 'Draft',
       ApproverEmail: ecr.ApproverEmail || '',
       ResubmittalRequired: !!(ecr.ResubmittalRequired),
@@ -311,6 +337,7 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
     setModalTab('requestor');
     setSelectedAttachment(null);
     setModalMaximized(false);
+    setAuditTrail([]);
   };
 
   const formatDate = (dateStr) => {
@@ -331,10 +358,6 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
     }
     if (!(formData.RequestedByPerson || '').trim()) {
       showNotif('Requested By and Person Requesting are required.', 'error');
-      return;
-    }
-    if (!(formData.DueDate || '').trim()) {
-      showNotif('Due Date is required.', 'error');
       return;
     }
     const docType = (editingEcr.DocType || '').toLowerCase();
@@ -359,45 +382,10 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
       showNotif('Engineering Change Request updated.', 'success');
       await fetchEcrs();
       if (closeAfterSave) closeModal();
-      else setEditingEcr(result);
-    } catch (err) {
-      showNotif(err.message, 'error');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleSubmit = async () => {
-    if (!editingEcr) return;
-    if (!(formData.ChangeType || '').trim()) {
-      showNotif('Change Type is required to submit.', 'error');
-      return;
-    }
-    if (!(formData.RequesterType || '').trim() || !(formData.RequestedByPerson || '').trim()) {
-      showNotif('Requested By and Person Requesting are required to submit.', 'error');
-      return;
-    }
-    if (!(formData.DueDate || '').trim()) {
-      showNotif('Due Date is required to submit.', 'error');
-      return;
-    }
-    setSaving(true);
-    try {
-      const headers = await getAuthHeaders();
-      const response = await fetch(`${ECRS_API}/${editingEcr.Id}/submit`, {
-        method: 'POST',
-        headers: { ...headers, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ApproverEmail: (formData.ApproverEmail || '').trim() || undefined })
-      });
-      const result = await parseResponse(response);
-      if (!response.ok) {
-        const msg = workflowErrorMessage(result, 'Failed to submit ECR');
-        throw new Error(msg);
+      else {
+        setEditingEcr(result);
+        if (modalTab === 'audit') fetchAuditTrail(editingEcr.Id);
       }
-      showNotif('ECR submitted for review.', 'success');
-      await fetchEcrs();
-      setFormData(prev => ({ ...prev, Status: 'Requested', ApproverEmail: result.ApproverEmail || prev.ApproverEmail }));
-      setEditingEcr(result);
     } catch (err) {
       showNotif(err.message, 'error');
     } finally {
@@ -420,6 +408,7 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
       await fetchEcrs();
       setFormData(prev => ({ ...prev, Status: 'Approved' }));
       setEditingEcr(result);
+      if (modalTab === 'audit') fetchAuditTrail(editingEcr.Id);
     } catch (err) {
       showNotif(err.message, 'error');
     } finally {
@@ -442,6 +431,7 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
       await fetchEcrs();
       setFormData(prev => ({ ...prev, Status: 'Rejected' }));
       setEditingEcr(result);
+      if (modalTab === 'audit') fetchAuditTrail(editingEcr.Id);
     } catch (err) {
       showNotif(err.message, 'error');
     } finally {
@@ -560,24 +550,21 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
     );
   };
 
-  const statusTemplate = (props) => {
+  const statusTemplate = useCallback((props) => {
     const statusName = props.Status;
     const config = ecrStatuses.find(s => (s.StatusName || '').trim() === (statusName || '').trim());
-    const color = config?.Color || { Draft: '#757575', Requested: '#1976d2', 'Pending Approval': '#f57c00', Approved: '#388e3c', Rejected: '#c62828' }[statusName] || '#333';
-    const iconOpt = config?.Icon ? ECR_ICON_OPTIONS.find(o => o.value === config.Icon) : null;
-    if (!iconOpt) return <span title={statusName || '—'}>—</span>;
+    if (!config) return <span title={statusName || '—'}>—</span>;
+    const color = config.Color || '#333';
+    const iconOpt = config.Icon ? ECR_ICON_OPTIONS.find(o => o.value === config.Icon) : null;
+    if (!iconOpt) return <span style={{ color }} title={statusName}>{statusName}</span>;
     return (
       <span className={`e-icons ${iconOpt.iconClass}`} style={{ fontSize: '16px', color, lineHeight: 1 }} title={statusName} />
     );
-  };
+  }, [ecrStatuses]);
 
   const dateTemplate = (props) => {
     if (!props.RequestDate) return '—';
     return new Date(props.RequestDate).toLocaleDateString();
-  };
-  const dueDateTemplate = (props) => {
-    if (!props.DueDate) return '—';
-    return new Date(props.DueDate).toLocaleDateString();
   };
 
   const handleDataBound = useCallback(() => {
@@ -666,7 +653,6 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
             <ColumnDirective field="RequesterType" headerText="Requested By" width="120" clipMode="EllipsisWithTooltip" />
             <ColumnDirective field="RequestedByPerson" headerText="Person" width="140" clipMode="EllipsisWithTooltip" />
             <ColumnDirective field="RequestDate" headerText="Request Date" width="120" template={dateTemplate} />
-            <ColumnDirective field="DueDate" headerText="Due Date" width="120" template={dueDateTemplate} />
           </ColumnsDirective>
           <Inject services={[Sort, Toolbar, Filter, Resize, Selection, DetailRow, Group]} />
         </GridComponent>
@@ -755,9 +741,15 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
                 onClick={() => setModalTab('workflow')}>
                 Approval Workflow
               </button>
+              {editingEcr?.Id && (
+                <button className={`tab-btn ${modalTab === 'audit' ? 'active' : ''}`}
+                  onClick={() => { setModalTab('audit'); fetchAuditTrail(editingEcr.Id); }}>
+                  Audit Trail
+                </button>
+              )}
             </div>
 
-            <div style={{ padding: '20px 24px', minHeight: '300px' }}>
+            <div style={{ padding: '20px 24px', flex: 1, overflowY: 'auto', minHeight: 0 }}>
               {modalTab === 'requestor' && (
                 <>
                   <div style={{ marginBottom: '16px' }}>
@@ -833,14 +825,6 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
                         readOnly
                         tabIndex={-1}
                         style={{ width: '100%', padding: '6px 8px', fontSize: '13px', border: '1px solid #ccc', borderRadius: '4px', boxSizing: 'border-box', background: '#f5f5f5', color: '#555' }} />
-                    </div>
-                  </div>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '16px' }}>
-                    <div>
-                      <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '4px' }}>Due Date <span style={{ color: '#c62828', fontSize: '11px' }}>(required)</span></label>
-                      <input type="date" value={formData.DueDate || ''}
-                        onChange={(e) => setFormData(prev => ({ ...prev, DueDate: e.target.value || '' }))}
-                        style={{ width: '100%', padding: '6px 8px', fontSize: '13px', border: `1px solid ${!(formData.DueDate || '').trim() ? '#e57373' : '#ccc'}`, borderRadius: '4px', boxSizing: 'border-box' }} />
                     </div>
                   </div>
 
@@ -938,6 +922,117 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
                   Save the ECR first to use the approval workflow.
                 </div>
               )}
+
+              {modalTab === 'audit' && editingEcr?.Id && (
+                <div style={{ padding: '0' }}>
+                  <div style={{
+                    display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                    padding: '10px 14px', background: '#f8f9fa', borderRadius: '6px', marginBottom: '12px',
+                    border: '1px solid #e0e0e0',
+                  }}>
+                    <div style={{ fontSize: '13px', fontWeight: 600, color: '#333' }}>
+                      Activity History
+                      <span style={{ marginLeft: '8px', fontSize: '11px', fontWeight: 400, color: '#999' }}>
+                        ({auditTrail.length} {auditTrail.length === 1 ? 'entry' : 'entries'})
+                      </span>
+                    </div>
+                    <button
+                      onClick={() => fetchAuditTrail(editingEcr.Id)}
+                      style={{
+                        padding: '4px 10px', fontSize: '11px', borderRadius: '4px', cursor: 'pointer',
+                        border: '1px solid #ccc', background: '#fff', color: '#555', fontWeight: 500,
+                      }}
+                    >
+                      Refresh
+                    </button>
+                  </div>
+
+                  {auditLoading && (
+                    <div style={{ padding: '20px', textAlign: 'center', color: '#999', fontSize: '13px' }}>
+                      Loading audit trail...
+                    </div>
+                  )}
+
+                  {!auditLoading && auditTrail.length === 0 && (
+                    <div style={{ padding: '20px', textAlign: 'center', color: '#999', fontSize: '13px', fontStyle: 'italic' }}>
+                      No audit entries recorded yet.
+                    </div>
+                  )}
+
+                  {!auditLoading && auditTrail.length > 0 && (
+                    <div style={{ maxHeight: '400px', overflowY: 'auto' }}>
+                      {auditTrail.map((entry, idx) => {
+                        const actionColors = {
+                          Created: '#388e3c', Updated: '#1976d2', Submitted: '#1565c0',
+                          Approved: '#388e3c', Rejected: '#c62828', Deleted: '#d32f2f',
+                          WorkflowStarted: '#1565c0', WorkflowApproved: '#388e3c',
+                          WorkflowRejected: '#c62828', WorkflowCancelled: '#757575',
+                          StepApproved: '#388e3c', StepRejected: '#c62828',
+                        };
+                        const actionColor = actionColors[entry.Action] || '#555';
+                        return (
+                          <div key={entry.Id} style={{
+                            padding: '10px 14px',
+                            borderBottom: idx < auditTrail.length - 1 ? '1px solid #f0f0f0' : 'none',
+                            fontSize: '13px',
+                          }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                              <span style={{
+                                fontSize: '11px', fontWeight: 600, padding: '2px 8px',
+                                borderRadius: '10px', color: '#fff', background: actionColor,
+                                textTransform: 'uppercase', letterSpacing: '0.3px',
+                              }}>
+                                {entry.Action}
+                              </span>
+                              {entry.Source === 'Workflow' && (
+                                <span style={{
+                                  fontSize: '10px', padding: '1px 5px', borderRadius: '3px',
+                                  background: '#e3f2fd', color: '#1565c0', fontWeight: 500,
+                                }}>
+                                  Workflow
+                                </span>
+                              )}
+                              <span style={{ fontSize: '12px', color: '#555', fontWeight: 500 }}>
+                                {entry.PerformedBy}
+                              </span>
+                              <span style={{ fontSize: '11px', color: '#aaa', marginLeft: 'auto' }}>
+                                {new Date(entry.CreatedDate).toLocaleString()}
+                              </span>
+                            </div>
+                            {entry.Details && (
+                              <div style={{ fontSize: '12px', color: '#666', marginTop: '2px', lineHeight: '1.4' }}>
+                                {entry.Details}
+                              </div>
+                            )}
+                            {entry.FieldChanges && entry.FieldChanges.length > 0 && (
+                              <div style={{ marginTop: '6px' }}>
+                                <table style={{ width: '100%', fontSize: '11px', borderCollapse: 'collapse' }}>
+                                  <thead>
+                                    <tr style={{ background: '#f5f7fa' }}>
+                                      <th style={{ padding: '4px 8px', textAlign: 'left', fontWeight: 600, color: '#555', borderBottom: '1px solid #e0e0e0' }}>Field</th>
+                                      <th style={{ padding: '4px 8px', textAlign: 'left', fontWeight: 600, color: '#555', borderBottom: '1px solid #e0e0e0' }}>From</th>
+                                      <th style={{ padding: '4px 8px', textAlign: 'left', fontWeight: 600, color: '#555', borderBottom: '1px solid #e0e0e0' }}>To</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {entry.FieldChanges.map((fc, i) => (
+                                      <tr key={i} style={{ background: i % 2 === 0 ? '#fff' : '#fafbfc' }}>
+                                        <td style={{ padding: '3px 8px', color: '#333', fontWeight: 500 }}>{fc.field}</td>
+                                        <td style={{ padding: '3px 8px', color: '#c62828', maxWidth: '180px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{String(fc.from)}</td>
+                                        <td style={{ padding: '3px 8px', color: '#388e3c', maxWidth: '180px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{String(fc.to)}</td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             {editingEcr?.Id && (
@@ -957,33 +1052,16 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
 
             <div className="rfi-modal-footer">
               <div className="ecr-workflow-group">
-                {(formData.Status || 'Draft') === 'Draft' && editingEcr?.Id && (
-                  <button type="button" className="save-btn" onClick={() => setShowWorkflowDialog(true)} disabled={saving}
-                    style={{ background: '#1565c0' }}>
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                {(formData.Status || 'Draft') !== 'Pending Response' && editingEcr?.Id && (
+                  <button type="button" className="save-btn" onClick={() => setShowWorkflowDialog(true)} disabled={saving}>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                       <line x1="22" y1="2" x2="11" y2="13"></line>
                       <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
                     </svg>
                     Submit for Approval
                   </button>
                 )}
-                {(formData.Status || 'Draft') === 'Draft' && (
-                  <button type="button" className="save-btn" onClick={handleSubmit} disabled={saving}
-                    style={{ background: '#546e7a' }}>
-                    {saving ? (
-                      'Submitting...'
-                    ) : (
-                      <>
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <line x1="22" y1="2" x2="11" y2="13"></line>
-                          <polygon points="22 2 15 22 11 13 2 9 22 2"></polygon>
-                        </svg>
-                        Quick Request
-                      </>
-                    )}
-                  </button>
-                )}
-                {(formData.Status || '') === 'Requested' && modalTab === 'responder' && (
+                {(formData.Status || '') === 'Pending Response' && modalTab === 'responder' && (
                   <>
                     <button type="button" className="save-btn ecr-btn-approve" onClick={handleApprove} disabled={saving}>
                       {saving ? (
@@ -1071,7 +1149,7 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
           return `${ecrNum}${docs} — ${editingEcr.ChangeType || 'No type'}`;
         })() : ''}
         onWorkflowStarted={() => {
-          setFormData(prev => ({ ...prev, Status: 'Pending Approval' }));
+          setFormData(prev => ({ ...prev, Status: 'Pending Response' }));
           fetchEcrs();
           setModalTab('workflow');
           showNotif('Approval workflow started. Approvers have been notified.', 'success');

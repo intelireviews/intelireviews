@@ -589,8 +589,9 @@
 
 /* When maximized, give text previews more room */
 .rfi-modal-maximized .rte-preview-box {
-  min-height: 160px;
-  max-height: 350px;
+  min-height: 200px;
+  max-height: none;
+  flex: 1;
 }
 
 /* Rich text area placeholder */

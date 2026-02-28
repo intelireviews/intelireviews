@@ -13,8 +13,7 @@ const PRIORITY_COLORS = {
 };
 
 const ACTION_TYPE_CONFIG = {
-  PendingApproval: { label: 'Pending Approval', icon: Clock, color: '#1976d2' },
-  ReviseAndResubmit: { label: 'Revise & Resubmit', icon: AlertTriangle, color: '#e65100' },
+  PendingResponse: { label: 'Pending Response', icon: Clock, color: '#1976d2' },
   ReviewRequired: { label: 'Review Required', icon: ClipboardList, color: '#7b1fa2' },
   Overdue: { label: 'Overdue', icon: AlertTriangle, color: '#c62828' },
 };
@@ -133,7 +132,7 @@ function ActionItemsList({ onNavigateToEntity }) {
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
         {items.map(item => {
-          const config = ACTION_TYPE_CONFIG[item.ActionType] || ACTION_TYPE_CONFIG.PendingApproval;
+          const config = ACTION_TYPE_CONFIG[item.ActionType] || ACTION_TYPE_CONFIG.PendingResponse;
           const IconComp = config.icon;
           const overdue = item.Status === 'Open' && isOverdue(item.DueDate);
           const priorityColor = PRIORITY_COLORS[item.Priority] || PRIORITY_COLORS.Normal;

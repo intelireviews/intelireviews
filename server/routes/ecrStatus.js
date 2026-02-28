@@ -9,7 +9,7 @@ function getUsername(req) {
 
 const DEFAULT_STATUSES = [
   { name: 'Draft', description: 'ECR is in draft', color: '#757575', icon: 'draft' },
-  { name: 'Requested', description: 'ECR has been requested', color: '#1976d2', icon: 'waiting' },
+  { name: 'Pending Response', description: 'ECR is pending response', color: '#1976d2', icon: 'waiting' },
   { name: 'Approved', description: 'ECR has been approved', color: '#388e3c', icon: 'check' },
   { name: 'Rejected', description: 'ECR has been rejected', color: '#c62828', icon: 'rejected' },
 ];

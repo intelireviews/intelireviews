@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
-const { requirePermission } = require('../middleware/permissions');
+
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
@@ -151,24 +151,28 @@ async function getCurrentMember(pool, oid) {
 }
 
 async function createNotification(pool, { recipientMemberId, recipientOid, projectId, type, entityType, entityId, workflowId, stepId, title, message, actionUrl }) {
-  await pool.request()
-    .input('recipientMemberId', sql.Int, recipientMemberId)
-    .input('recipientOid', sql.NVarChar(100), recipientOid || null)
-    .input('projectId', sql.Int, projectId || null)
-    .input('type', sql.NVarChar(50), type)
-    .input('entityType', sql.NVarChar(50), entityType || null)
-    .input('entityId', sql.Int, entityId || null)
-    .input('workflowId', sql.Int, workflowId || null)
-    .input('stepId', sql.Int, stepId || null)
-    .input('title', sql.NVarChar(500), title)
-    .input('message', sql.NVarChar(sql.MAX), message || null)
-    .input('actionUrl', sql.NVarChar(500), actionUrl || null)
-    .query(`
-      INSERT INTO dbo.Notifications
-        (RecipientMemberId, RecipientOid, ProjectId, NotificationType, EntityType, EntityId, WorkflowId, WorkflowStepId, Title, Message, ActionUrl)
-      VALUES
-        (@recipientMemberId, @recipientOid, @projectId, @type, @entityType, @entityId, @workflowId, @stepId, @title, @message, @actionUrl)
-    `);
+  try {
+    await pool.request()
+      .input('recipientMemberId', sql.Int, recipientMemberId)
+      .input('recipientOid', sql.NVarChar(100), recipientOid || null)
+      .input('projectId', sql.Int, projectId || null)
+      .input('type', sql.NVarChar(50), type)
+      .input('entityType', sql.NVarChar(50), entityType || null)
+      .input('entityId', sql.Int, entityId || null)
+      .input('workflowId', sql.Int, workflowId || null)
+      .input('stepId', sql.Int, stepId || null)
+      .input('title', sql.NVarChar(500), title)
+      .input('message', sql.NVarChar(sql.MAX), message || null)
+      .input('actionUrl', sql.NVarChar(500), actionUrl || null)
+      .query(`
+        INSERT INTO dbo.Notifications
+          (RecipientMemberId, RecipientOid, ProjectId, NotificationType, EntityType, EntityId, WorkflowId, WorkflowStepId, Title, Message, ActionUrl)
+        VALUES
+          (@recipientMemberId, @recipientOid, @projectId, @type, @entityType, @entityId, @workflowId, @stepId, @title, @message, @actionUrl)
+      `);
+  } catch (err) {
+    console.error('createNotification error:', err, { recipientMemberId, projectId, type, entityType, entityId, title });
+  }
 }
 
 async function createActionItem(pool, { assigneeMemberId, assigneeOid, projectId, entityType, entityId, workflowId, stepId, actionType, title, description, dueDate, priority }) {
@@ -377,7 +381,7 @@ router.post('/', async (req, res) => {
           entityId,
           workflowId: workflow.Id,
           stepId: createdStep.Id,
-          actionType: 'PendingApproval',
+          actionType: 'PendingResponse',
           title: `Approve ${entityType} #${entityId}`,
           description: `${initiatorName} has submitted this for your approval.`,
           dueDate: dueDate || null,
@@ -393,14 +397,14 @@ router.post('/', async (req, res) => {
       details: `Workflow started with ${steps.length} step(s).`
     });
 
-    // Update the ECR status to 'Pending Approval'
+    // Update the ECR status to 'Pending Response'
     if (entityType === 'ECR') {
       await pool.request()
         .input('entityId', sql.Int, entityId)
         .input('username', sql.NVarChar(100), username)
         .query(`
           UPDATE dbo.EngineeringChangeRequests
-          SET Status = 'Pending Approval', ModifiedBy = @username, ModifiedDate = GETDATE()
+          SET Status = 'Pending Response', ModifiedBy = @username, ModifiedDate = GETDATE()
           WHERE Id = @entityId
         `);
     }
@@ -428,8 +432,8 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
     const { id, stepId } = req.params;
     const { decision, comments } = req.body;
 
-    if (!decision || !['Approved', 'Rejected', 'ReviseAndResubmit'].includes(decision)) {
-      return res.status(400).json({ error: 'decision must be Approved, Rejected, or ReviseAndResubmit' });
+    if (!decision || !['Approved', 'Rejected'].includes(decision)) {
+      return res.status(400).json({ error: 'decision must be Approved or Rejected' });
     }
 
     const currentMember = await getCurrentMember(pool, oid);
@@ -529,7 +533,7 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
             entityId: workflow.EntityId,
             workflowId: workflow.Id,
             stepId: ns.Id,
-            actionType: 'PendingApproval',
+            actionType: 'PendingResponse',
             title: `Approve ${workflow.EntityType} #${workflow.EntityId}`,
             dueDate: workflow.DueDate,
             priority: 'Normal'
@@ -583,15 +587,13 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
         });
       }
     } else {
-      // Rejected or ReviseAndResubmit — workflow ends
-      const finalStatus = decision === 'Rejected' ? 'Rejected' : 'Rejected';
+      // Rejected — workflow ends
       await pool.request()
         .input('id', sql.Int, workflow.Id)
-        .input('status', sql.NVarChar(50), finalStatus)
         .input('username', sql.NVarChar(100), username)
         .query(`
           UPDATE dbo.ApprovalWorkflows
-          SET Status = @status, CompletedDate = GETDATE(), ModifiedBy = @username, ModifiedDate = GETDATE()
+          SET Status = 'Rejected', CompletedDate = GETDATE(), ModifiedBy = @username, ModifiedDate = GETDATE()
           WHERE Id = @id
         `);
 
@@ -615,7 +617,7 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
           `);
       }
 
-      // Notify initiator
+      // Notify initiator (notification only, no task)
       if (workflow.InitiatedByMemberId) {
         const initiatorResult = await pool.request()
           .input('memberId', sql.Int, workflow.InitiatedByMemberId)
@@ -629,30 +631,14 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
           entityType: workflow.EntityType,
           entityId: workflow.EntityId,
           workflowId: workflow.Id,
-          title: `${workflow.EntityType} #${workflow.EntityId} has been ${decision === 'Rejected' ? 'rejected' : 'returned for revision'}`,
+          title: `${workflow.EntityType} #${workflow.EntityId} has been rejected`,
           message: `${deciderName}: ${comments || 'No comments provided.'}`
         });
-
-        if (decision === 'ReviseAndResubmit') {
-          await createActionItem(pool, {
-            assigneeMemberId: workflow.InitiatedByMemberId,
-            assigneeOid: initiatorResult.recordset[0]?.AzureAdOid,
-            projectId: workflow.ProjectId,
-            entityType: workflow.EntityType,
-            entityId: workflow.EntityId,
-            workflowId: workflow.Id,
-            actionType: 'ReviseAndResubmit',
-            title: `Revise and resubmit ${workflow.EntityType} #${workflow.EntityId}`,
-            description: `${deciderName}: ${comments || ''}`,
-            dueDate: workflow.DueDate,
-            priority: 'High'
-          });
-        }
       }
 
       await logAudit(pool, {
         workflowId: workflow.Id,
-        action: `Workflow${decision}`,
+        action: 'WorkflowRejected',
         performedBy: deciderName,
         details: comments || null
       });

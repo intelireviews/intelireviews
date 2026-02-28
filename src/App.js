@@ -283,11 +283,24 @@ function App({ instance }) {
           <img src={`${process.env.PUBLIC_URL}/logo-icon.png`} alt="Inteli" className="top-bar-logo" />
           <span className="regular top-bar-title">Inteli Management System</span>
           <div className="e-appbar-spacer"></div>
-          <NotificationBell onNavigateToEntity={(entityType, entityId) => {
+          <NotificationBell selectedProject={selectedProject} onNavigateToEntity={(entityType, entityId, projectId) => {
+            if (projectId && projectId !== selectedProject) {
+              setSelectedProject(projectId);
+            }
             if (entityType === 'ECR') {
               setEcrFilterDocId(null);
               setEcrAutoEditId(entityId);
               setActiveTab('ecr');
+            } else if (entityType === 'RFI') {
+              setInitialRfiId(entityId);
+              setActiveTab('rfis');
+            } else if (entityType === 'Submittal') {
+              setInitialSubmittalId(entityId);
+              setActiveTab('submittals');
+            } else if (entityType === 'Document') {
+              setActiveTab('documents');
+            } else if (entityType === 'Letter') {
+              setActiveTab('letters');
             }
           }} />
           <div className="e-appbar-separator"></div>

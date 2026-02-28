@@ -4,7 +4,7 @@
  * Requires: backend running on http://localhost:5000 (npm run dev:server)
  * Optional: API_PORT=5001 to use a different port.
  * Uses x-username header for dev auth.
- * Tests workflow: Draft -> POST submit -> Requested -> POST approve/reject -> Approved/Rejected.
+ * Tests workflow: Draft -> POST submit -> Pending Response -> POST approve/reject -> Approved/Rejected.
  * Manual UI checklist: see docs/local-dev.md "ECR workflow manual testing".
  */
 const port = process.env.API_PORT || process.env.PORT || 5000;
@@ -89,7 +89,7 @@ async function main() {
   const docLabel = created.Documents && created.Documents.length > 0 ? created.Documents[0].DocNumber : '—';
   console.log('OK: created ECR Id=', created.Id, 'Documents=', created.Documents?.length || 0, 'first DocNumber=', docLabel);
 
-  // 5) POST /api/ecrs/:id/submit (workflow: Draft -> Requested; POST used for compatibility)
+  // 5) POST /api/ecrs/:id/submit (workflow: Draft -> Pending Response; POST used for compatibility)
   console.log('\n--- POST /api/ecrs/' + created.Id + '/submit ---');
   const submitRes = await request('POST', `/api/ecrs/${created.Id}/submit`, { ApproverEmail: 'engineer@example.com' });
   if (!submitRes.ok) {
@@ -97,8 +97,8 @@ async function main() {
     process.exit(1);
   }
   const afterSubmit = submitRes.json;
-  if ((afterSubmit.Status || '').trim() !== 'Requested') {
-    console.error('FAIL: expected Status Requested, got', afterSubmit.Status);
+  if ((afterSubmit.Status || '').trim() !== 'Pending Response') {
+    console.error('FAIL: expected Status Pending Response, got', afterSubmit.Status);
     process.exit(1);
   }
   if ((afterSubmit.ApproverEmail || '').trim() !== 'engineer@example.com') {
@@ -107,7 +107,7 @@ async function main() {
   }
   console.log('OK: Status=', afterSubmit.Status, 'ApproverEmail=', afterSubmit.ApproverEmail);
 
-  // 6) POST /api/ecrs/:id/approve (workflow: Requested -> Approved)
+  // 6) POST /api/ecrs/:id/approve (workflow: Pending Response -> Approved)
   console.log('\n--- POST /api/ecrs/' + created.Id + '/approve ---');
   const approveRes = await request('POST', `/api/ecrs/${created.Id}/approve`);
   if (!approveRes.ok) {

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import API_BASE_URL from '../config/api';
 import { getAuthHeaders } from '../utils/auth';
-import { CheckCircle, XCircle, Clock, RotateCcw, AlertTriangle, User } from 'lucide-react';
+import { CheckCircle, XCircle, Clock, AlertTriangle, User } from 'lucide-react';
 
 const WORKFLOWS_API = `${API_BASE_URL}/api/workflows`;
 
@@ -10,7 +10,6 @@ const STEP_STATUS_CONFIG = {
   InProgress: { icon: Clock, color: '#1976d2', bg: '#e3f2fd', label: 'Awaiting Decision' },
   Approved: { icon: CheckCircle, color: '#388e3c', bg: '#e8f5e9', label: 'Approved' },
   Rejected: { icon: XCircle, color: '#c62828', bg: '#ffebee', label: 'Rejected' },
-  ReviseAndResubmit: { icon: RotateCcw, color: '#e65100', bg: '#fff3e0', label: 'Revise & Resubmit' },
   Skipped: { icon: AlertTriangle, color: '#9e9e9e', bg: '#f5f5f5', label: 'Skipped' },
 };
 
@@ -62,8 +61,8 @@ function ApprovalWorkflowPanel({ projectId, entityType, entityId, onStatusChange
   }, [fetchWorkflow]);
 
   const handleDecision = async (stepId, decision) => {
-    if (decision !== 'Approved' && !decisionComments.trim()) {
-      setError('Comments are required when rejecting or requesting revision.');
+    if (decision === 'Rejected' && !decisionComments.trim()) {
+      setError('Comments are required when rejecting.');
       return;
     }
     setDeciding(true);
@@ -247,7 +246,7 @@ function ApprovalWorkflowPanel({ projectId, entityType, entityId, onStatusChange
           <textarea
             value={decisionComments}
             onChange={(e) => setDecisionComments(e.target.value)}
-            placeholder="Add comments (required for reject/revise)..."
+            placeholder="Add comments (required for reject)..."
             rows={2}
             style={{
               width: '100%', padding: '8px 10px', fontSize: '13px',
@@ -278,41 +277,10 @@ function ApprovalWorkflowPanel({ projectId, entityType, entityId, onStatusChange
             >
               <XCircle size={14} /> Reject
             </button>
-            <button
-              onClick={() => handleDecision(activeStep.Id, 'ReviseAndResubmit')}
-              disabled={deciding}
-              style={{
-                padding: '6px 16px', fontSize: '13px', fontWeight: 600, borderRadius: '6px',
-                border: '1px solid #e65100', cursor: 'pointer', color: '#e65100', background: '#fff',
-                display: 'flex', alignItems: 'center', gap: '6px',
-              }}
-            >
-              <RotateCcw size={14} /> Revise & Resubmit
-            </button>
           </div>
         </div>
       )}
 
-      {/* Audit Log */}
-      {workflow.AuditLog && workflow.AuditLog.length > 0 && (
-        <details style={{ marginTop: '12px' }}>
-          <summary style={{ fontSize: '12px', color: '#999', cursor: 'pointer', userSelect: 'none' }}>
-            Audit Trail ({workflow.AuditLog.length} entries)
-          </summary>
-          <div style={{ marginTop: '6px', fontSize: '12px', color: '#666' }}>
-            {workflow.AuditLog.map(log => (
-              <div key={log.Id} style={{ padding: '4px 0', borderBottom: '1px solid #f5f5f5' }}>
-                <span style={{ color: '#999' }}>{new Date(log.CreatedDate).toLocaleString()}</span>
-                {' — '}
-                <span style={{ fontWeight: 500 }}>{log.Action}</span>
-                {' by '}
-                <span>{log.PerformedBy}</span>
-                {log.Details && <span style={{ color: '#999' }}> — {log.Details}</span>}
-              </div>
-            ))}
-          </div>
-        </details>
-      )}
     </div>
   );
 }

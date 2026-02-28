@@ -7,6 +7,76 @@ function getUsername(req) {
   return (req.user && req.user.username) || 'system';
 }
 
+function getOid(req) {
+  return req.user && req.user.oid;
+}
+
+async function sendNotification(pool, { recipientMemberId, recipientOid, projectId, type, entityType, entityId, title, message }) {
+  try {
+    const check = await pool.request().query(`SELECT OBJECT_ID('dbo.Notifications') AS tid`);
+    if (!check.recordset[0].tid) return;
+    await pool.request()
+      .input('recipientMemberId', sql.Int, recipientMemberId)
+      .input('recipientOid', sql.NVarChar(100), recipientOid || null)
+      .input('projectId', sql.Int, projectId || null)
+      .input('type', sql.NVarChar(50), type)
+      .input('entityType', sql.NVarChar(50), entityType || null)
+      .input('entityId', sql.Int, entityId || null)
+      .input('title', sql.NVarChar(500), title)
+      .input('message', sql.NVarChar(sql.MAX), message || null)
+      .query(`
+        INSERT INTO dbo.Notifications
+          (RecipientMemberId, RecipientOid, ProjectId, NotificationType, EntityType, EntityId, Title, Message)
+        VALUES
+          (@recipientMemberId, @recipientOid, @projectId, @type, @entityType, @entityId, @title, @message)
+      `);
+  } catch (err) {
+    console.error('sendNotification (ecrs) error:', err.message);
+  }
+}
+
+async function sendActionItem(pool, { assigneeMemberId, assigneeOid, projectId, entityType, entityId, actionType, title, description, dueDate, priority }) {
+  try {
+    const check = await pool.request().query(`SELECT OBJECT_ID('dbo.UserActionItems') AS tid`);
+    if (!check.recordset[0].tid) return;
+    await pool.request()
+      .input('assigneeMemberId', sql.Int, assigneeMemberId)
+      .input('assigneeOid', sql.NVarChar(100), assigneeOid || null)
+      .input('projectId', sql.Int, projectId || null)
+      .input('entityType', sql.NVarChar(50), entityType)
+      .input('entityId', sql.Int, entityId)
+      .input('actionType', sql.NVarChar(50), actionType)
+      .input('title', sql.NVarChar(500), title)
+      .input('description', sql.NVarChar(sql.MAX), description || null)
+      .input('dueDate', sql.Date, dueDate || null)
+      .input('priority', sql.NVarChar(20), priority || 'Normal')
+      .query(`
+        INSERT INTO dbo.UserActionItems
+          (AssigneeMemberId, AssigneeOid, ProjectId, EntityType, EntityId, ActionType, Title, Description, DueDate, Priority)
+        VALUES
+          (@assigneeMemberId, @assigneeOid, @projectId, @entityType, @entityId, @actionType, @title, @description, @dueDate, @priority)
+      `);
+  } catch (err) {
+    console.error('sendActionItem (ecrs) error:', err.message);
+  }
+}
+
+async function getCurrentMemberByOid(pool, oid) {
+  if (!oid) return null;
+  const r = await pool.request()
+    .input('oid', sql.NVarChar(100), oid)
+    .query('SELECT Id, DisplayName, Email, AzureAdOid FROM dbo.Members WHERE AzureAdOid = @oid');
+  return r.recordset.length > 0 ? r.recordset[0] : null;
+}
+
+async function getMemberByEmail(pool, email) {
+  if (!email) return null;
+  const r = await pool.request()
+    .input('email', sql.NVarChar(256), email)
+    .query('SELECT Id, DisplayName, Email, AzureAdOid FROM dbo.Members WHERE Email = @email');
+  return r.recordset.length > 0 ? r.recordset[0] : null;
+}
+
 let initialized = false;
 async function ensureTable(pool) {
   if (initialized) return;
@@ -164,7 +234,7 @@ async function ensureTable(pool) {
       }
     }
 
-    // Add ApproverEmail if missing (person to approve/reject when status is Requested)
+    // Add ApproverEmail if missing (person to approve/reject when status is Pending Response)
     const approverCol = await pool.request().query(`
       SELECT COUNT(*) AS cnt FROM sys.columns
       WHERE object_id = OBJECT_ID('dbo.EngineeringChangeRequests') AND name = 'ApproverEmail'
@@ -173,12 +243,66 @@ async function ensureTable(pool) {
       await pool.request().query(`ALTER TABLE dbo.EngineeringChangeRequests ADD ApproverEmail NVARCHAR(256) NULL`);
       console.log('EngineeringChangeRequests: added ApproverEmail column');
     }
+
+    // ECR Audit Log table
+    const auditCheck = await pool.request().query(`SELECT OBJECT_ID('dbo.ECRAuditLog') AS tid`);
+    if (!auditCheck.recordset[0].tid) {
+      await pool.request().query(`
+        CREATE TABLE dbo.ECRAuditLog (
+          Id INT IDENTITY(1,1) PRIMARY KEY,
+          EcrId INT NOT NULL,
+          Action NVARCHAR(100) NOT NULL,
+          PerformedBy NVARCHAR(200) NOT NULL,
+          Details NVARCHAR(MAX) NULL,
+          FieldChanges NVARCHAR(MAX) NULL,
+          CreatedDate DATETIME2 NOT NULL DEFAULT GETDATE(),
+          CONSTRAINT FK_ECRAudit_ECR FOREIGN KEY (EcrId) REFERENCES dbo.EngineeringChangeRequests(Id) ON DELETE CASCADE
+        )
+      `);
+      console.log('ECRAuditLog: created table');
+    }
   } catch (err) {
     if (err.message && !/already exists|Object name.*already exists/i.test(err.message)) {
       throw err;
     }
   }
   initialized = true;
+}
+
+async function logEcrAudit(pool, { ecrId, action, performedBy, details, fieldChanges }) {
+  await pool.request()
+    .input('ecrId', sql.Int, ecrId)
+    .input('action', sql.NVarChar(100), action)
+    .input('performedBy', sql.NVarChar(200), performedBy)
+    .input('details', sql.NVarChar(sql.MAX), details || null)
+    .input('fieldChanges', sql.NVarChar(sql.MAX), fieldChanges ? JSON.stringify(fieldChanges) : null)
+    .query(`
+      INSERT INTO dbo.ECRAuditLog (EcrId, Action, PerformedBy, Details, FieldChanges)
+      VALUES (@ecrId, @action, @performedBy, @details, @fieldChanges)
+    `);
+}
+
+const TRACKED_FIELDS = ['ChangeType', 'RequesterType', 'RequestedByPerson', 'RequestDate',
+  'DueDate', 'Status', 'ApproverEmail', 'ResubmittalRequired', 'AsBuiltRequired', 'Description', 'ResponderComments'];
+
+function diffFields(oldRow, newBody) {
+  const changes = [];
+  for (const field of TRACKED_FIELDS) {
+    const oldVal = oldRow[field] != null ? String(oldRow[field]).trim() : '';
+    let newVal = newBody[field];
+    if (newVal == null || newVal === undefined) newVal = '';
+    newVal = String(newVal).trim();
+    if (field === 'ResubmittalRequired' || field === 'AsBuiltRequired') {
+      const oldBool = !!(oldRow[field]);
+      const newBool = newBody[field] === true || newBody[field] === 1;
+      if (oldBool !== newBool) changes.push({ field, from: oldBool, to: newBool });
+    } else if (oldVal !== newVal) {
+      const from = oldVal.length > 200 ? oldVal.slice(0, 200) + '...' : oldVal;
+      const to = newVal.length > 200 ? newVal.slice(0, 200) + '...' : newVal;
+      changes.push({ field, from: from || '(empty)', to: to || '(empty)' });
+    }
+  }
+  return changes.length > 0 ? changes : null;
 }
 
 // Shared SELECT with JOIN through ECRDocuments → Documents → Groups (one row per ECR-document pair)
@@ -283,21 +407,62 @@ async function handleSubmit(req, res) {
     await ensureTable(pool);
     const current = await pool.request()
       .input('id', sql.Int, id)
-      .query('SELECT Id, Status FROM dbo.EngineeringChangeRequests WHERE Id = @id');
+      .query('SELECT Id, Status, ProjectId, EcrNumber, DueDate FROM dbo.EngineeringChangeRequests WHERE Id = @id');
     if (!current.recordset.length) return res.status(404).json({ error: 'ECR not found' });
     if ((current.recordset[0].Status || '').trim() !== 'Draft') {
       return res.status(400).json({ error: 'ECR can only be submitted when status is Draft' });
     }
+    const ecr = current.recordset[0];
     const username = getUsername(req);
+    const oid = getOid(req);
     await pool.request()
       .input('id', sql.Int, id)
       .input('ApproverEmail', sql.NVarChar(256), ApproverEmail && String(ApproverEmail).trim() ? String(ApproverEmail).trim() : null)
       .input('ModifiedBy', sql.NVarChar(100), username)
       .query(`
         UPDATE dbo.EngineeringChangeRequests
-        SET Status = 'Requested', ApproverEmail = @ApproverEmail, ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE()
+        SET Status = 'Pending Response', ApproverEmail = @ApproverEmail, ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE()
         WHERE Id = @id
       `);
+    await logEcrAudit(pool, {
+      ecrId: id,
+      action: 'Submitted',
+      performedBy: username,
+      details: `Status changed from Draft to Pending Response.${ApproverEmail ? ' Approver: ' + ApproverEmail : ''}`
+    });
+
+    const currentMember = await getCurrentMemberByOid(pool, oid);
+    const submitterName = currentMember ? currentMember.DisplayName : username;
+    const ecrLabel = `ECR ${String(ecr.EcrNumber).padStart(3, '0')}`;
+
+    if (ApproverEmail) {
+      const approver = await getMemberByEmail(pool, ApproverEmail.trim());
+      if (approver) {
+        await sendNotification(pool, {
+          recipientMemberId: approver.Id,
+          recipientOid: approver.AzureAdOid,
+          projectId: ecr.ProjectId,
+          type: 'ApprovalRequest',
+          entityType: 'ECR',
+          entityId: id,
+          title: `${ecrLabel} submitted for your approval`,
+          message: `${submitterName} has submitted ${ecrLabel} and is awaiting your review.`
+        });
+        await sendActionItem(pool, {
+          assigneeMemberId: approver.Id,
+          assigneeOid: approver.AzureAdOid,
+          projectId: ecr.ProjectId,
+          entityType: 'ECR',
+          entityId: id,
+          actionType: 'PendingResponse',
+          title: `Approve ${ecrLabel}`,
+          description: `${submitterName} has submitted ${ecrLabel} for your approval.`,
+          dueDate: ecr.DueDate || null,
+          priority: 'Normal'
+        });
+      }
+    }
+
     const updated = await pool.request().input('id', sql.Int, id).query(ECR_SELECT + ' WHERE e.Id = @id');
     res.json(aggregateEcrRows(updated.recordset)[0]);
   } catch (err) {
@@ -314,12 +479,14 @@ async function handleApprove(req, res) {
     await ensureTable(pool);
     const current = await pool.request()
       .input('id', sql.Int, id)
-      .query('SELECT Id, Status FROM dbo.EngineeringChangeRequests WHERE Id = @id');
+      .query('SELECT Id, Status, ProjectId, EcrNumber, CreatedBy, DueDate FROM dbo.EngineeringChangeRequests WHERE Id = @id');
     if (!current.recordset.length) return res.status(404).json({ error: 'ECR not found' });
-    if ((current.recordset[0].Status || '').trim() !== 'Requested') {
-      return res.status(400).json({ error: 'ECR can only be approved when status is Requested' });
+    if ((current.recordset[0].Status || '').trim() !== 'Pending Response') {
+      return res.status(400).json({ error: 'ECR can only be approved when status is Pending Response' });
     }
+    const ecr = current.recordset[0];
     const username = getUsername(req);
+    const oid = getOid(req);
     await pool.request()
       .input('id', sql.Int, id)
       .input('ModifiedBy', sql.NVarChar(100), username)
@@ -328,6 +495,30 @@ async function handleApprove(req, res) {
         SET Status = 'Approved', ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE()
         WHERE Id = @id
       `);
+    await logEcrAudit(pool, {
+      ecrId: id,
+      action: 'Approved',
+      performedBy: username,
+      details: 'Status changed from Pending Response to Approved.'
+    });
+
+    const approverMember = await getCurrentMemberByOid(pool, oid);
+    const approverName = approverMember ? approverMember.DisplayName : username;
+    const ecrLabel = `ECR ${String(ecr.EcrNumber).padStart(3, '0')}`;
+    const creator = await getMemberByEmail(pool, ecr.CreatedBy);
+    if (creator) {
+      await sendNotification(pool, {
+        recipientMemberId: creator.Id,
+        recipientOid: creator.AzureAdOid,
+        projectId: ecr.ProjectId,
+        type: 'ApprovalDecision',
+        entityType: 'ECR',
+        entityId: id,
+        title: `${ecrLabel} has been approved`,
+        message: `${approverName} approved ${ecrLabel}.`
+      });
+    }
+
     const updated = await pool.request().input('id', sql.Int, id).query(ECR_SELECT + ' WHERE e.Id = @id');
     res.json(aggregateEcrRows(updated.recordset)[0]);
   } catch (err) {
@@ -344,12 +535,14 @@ async function handleReject(req, res) {
     await ensureTable(pool);
     const current = await pool.request()
       .input('id', sql.Int, id)
-      .query('SELECT Id, Status FROM dbo.EngineeringChangeRequests WHERE Id = @id');
+      .query('SELECT Id, Status, ProjectId, EcrNumber, CreatedBy FROM dbo.EngineeringChangeRequests WHERE Id = @id');
     if (!current.recordset.length) return res.status(404).json({ error: 'ECR not found' });
-    if ((current.recordset[0].Status || '').trim() !== 'Requested') {
-      return res.status(400).json({ error: 'ECR can only be rejected when status is Requested' });
+    if ((current.recordset[0].Status || '').trim() !== 'Pending Response') {
+      return res.status(400).json({ error: 'ECR can only be rejected when status is Pending Response' });
     }
+    const ecr = current.recordset[0];
     const username = getUsername(req);
+    const oid = getOid(req);
     await pool.request()
       .input('id', sql.Int, id)
       .input('ModifiedBy', sql.NVarChar(100), username)
@@ -358,6 +551,31 @@ async function handleReject(req, res) {
         SET Status = 'Rejected', ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE()
         WHERE Id = @id
       `);
+    await logEcrAudit(pool, {
+      ecrId: id,
+      action: 'Rejected',
+      performedBy: username,
+      details: 'ECR rejected. Status changed from Pending Response to Rejected.'
+    });
+
+    const rejectorMember = await getCurrentMemberByOid(pool, oid);
+    const rejectorName = rejectorMember ? rejectorMember.DisplayName : username;
+    const ecrLabel = `ECR ${String(ecr.EcrNumber).padStart(3, '0')}`;
+    const creator = await getMemberByEmail(pool, ecr.CreatedBy);
+
+    if (creator) {
+      await sendNotification(pool, {
+        recipientMemberId: creator.Id,
+        recipientOid: creator.AzureAdOid,
+        projectId: ecr.ProjectId,
+        type: 'ApprovalDecision',
+        entityType: 'ECR',
+        entityId: id,
+        title: `${ecrLabel} has been rejected`,
+        message: `${rejectorName} rejected ${ecrLabel}. Please review and revise.`
+      });
+    }
+
     const updated = await pool.request().input('id', sql.Int, id).query(ECR_SELECT + ' WHERE e.Id = @id');
     res.json(aggregateEcrRows(updated.recordset)[0]);
   } catch (err) {
@@ -373,6 +591,62 @@ router.patch('/:id/approve', requirePermission('ecrs', 'edit'), handleApprove);
 router.post('/:id/approve', requirePermission('ecrs', 'edit'), handleApprove);
 router.patch('/:id/reject', requirePermission('ecrs', 'edit'), handleReject);
 router.post('/:id/reject', requirePermission('ecrs', 'edit'), handleReject);
+
+router.get('/:id/audit', requirePermission('ecrs', 'view'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    await ensureTable(pool);
+    const ecrId = parseInt(req.params.id, 10);
+
+    // ECR-level audit entries
+    const ecrAudit = await pool.request()
+      .input('ecrId', sql.Int, ecrId)
+      .query('SELECT * FROM dbo.ECRAuditLog WHERE EcrId = @ecrId');
+    const ecrEntries = ecrAudit.recordset.map(row => ({
+      Id: row.Id,
+      Source: 'ECR',
+      Action: row.Action,
+      PerformedBy: row.PerformedBy,
+      Details: row.Details,
+      FieldChanges: row.FieldChanges ? JSON.parse(row.FieldChanges) : null,
+      CreatedDate: row.CreatedDate,
+    }));
+
+    // Workflow audit entries linked to this ECR
+    let wfEntries = [];
+    try {
+      const wfCheck = await pool.request().query(`SELECT OBJECT_ID('dbo.WorkflowAuditLog') AS tid`);
+      if (wfCheck.recordset[0].tid) {
+        const wfAudit = await pool.request()
+          .input('entityType', sql.NVarChar(50), 'ECR')
+          .input('entityId', sql.Int, ecrId)
+          .query(`
+            SELECT wal.*, aw.EntityType, aw.EntityId
+            FROM dbo.WorkflowAuditLog wal
+            INNER JOIN dbo.ApprovalWorkflows aw ON wal.WorkflowId = aw.Id
+            WHERE aw.EntityType = @entityType AND aw.EntityId = @entityId
+          `);
+        wfEntries = wfAudit.recordset.map(row => ({
+          Id: row.Id + 1000000,
+          Source: 'Workflow',
+          Action: row.Action,
+          PerformedBy: row.PerformedBy,
+          Details: row.Details,
+          FieldChanges: null,
+          CreatedDate: row.CreatedDate,
+        }));
+      }
+    } catch (_) { /* WorkflowAuditLog may not exist */ }
+
+    const combined = [...ecrEntries, ...wfEntries]
+      .sort((a, b) => new Date(b.CreatedDate) - new Date(a.CreatedDate));
+
+    res.json(combined);
+  } catch (err) {
+    console.error('GET /api/ecrs/:id/audit error:', err);
+    res.status(500).json({ error: 'Failed to fetch audit trail' });
+  }
+});
 
 router.get('/:id', requirePermission('ecrs', 'view'), async (req, res) => {
   try {
@@ -458,7 +732,15 @@ router.post('/', requirePermission('ecrs', 'create'), async (req, res) => {
       .input('id', sql.Int, newEcr.Id)
       .query(ECR_SELECT + ' WHERE e.Id = @id');
 
-    res.status(201).json(aggregateEcrRows(fullResult.recordset)[0]);
+    const created = aggregateEcrRows(fullResult.recordset)[0];
+    await logEcrAudit(pool, {
+      ecrId: newEcr.Id,
+      action: 'Created',
+      performedBy: username,
+      details: `ECR ${String(newEcr.EcrNumber).padStart(3, '0')} created with ${rawIds.length} document(s). Status: ${Status || 'Draft'}.`
+    });
+
+    res.status(201).json(created);
   } catch (err) {
     console.error('POST /api/ecrs error:', err);
     res.status(500).json({ error: 'Failed to create ECR' });
@@ -476,6 +758,12 @@ router.put('/:id', requirePermission('ecrs', 'edit'), async (req, res) => {
 
     const pool = await getPool();
     await ensureTable(pool);
+
+    const oldResult = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('SELECT * FROM dbo.EngineeringChangeRequests WHERE Id = @id');
+    const oldRow = oldResult.recordset[0];
+    if (!oldRow) return res.status(404).json({ error: 'ECR not found' });
 
     const result = await pool.request()
       .input('id', sql.Int, req.params.id)
@@ -507,6 +795,18 @@ router.put('/:id', requirePermission('ecrs', 'edit'), async (req, res) => {
       return res.status(404).json({ error: 'ECR not found' });
     }
 
+    const fieldChanges = diffFields(oldRow, req.body);
+    const changeSummary = fieldChanges
+      ? fieldChanges.map(c => `${c.field}: "${c.from}" → "${c.to}"`).join('; ')
+      : 'No field changes detected';
+    await logEcrAudit(pool, {
+      ecrId: parseInt(req.params.id, 10),
+      action: 'Updated',
+      performedBy: username,
+      details: changeSummary,
+      fieldChanges
+    });
+
     const updated = await pool.request()
       .input('id', sql.Int, req.params.id)
       .query(ECR_SELECT + ' WHERE e.Id = @id');
@@ -521,14 +821,30 @@ router.delete('/:id', requirePermission('ecrs', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
     await ensureTable(pool);
+    const username = getUsername(req);
+    const ecrId = parseInt(req.params.id, 10);
 
-    // ECRDocuments cascade-deletes via FK, but be explicit for safety
+    const existing = await pool.request()
+      .input('id', sql.Int, ecrId)
+      .query('SELECT EcrNumber, Status FROM dbo.EngineeringChangeRequests WHERE Id = @id');
+    const ecrInfo = existing.recordset[0];
+
+    // Log before delete (cascade will remove audit too, but we log for the session)
+    if (ecrInfo) {
+      await logEcrAudit(pool, {
+        ecrId,
+        action: 'Deleted',
+        performedBy: username,
+        details: `ECR ${String(ecrInfo.EcrNumber).padStart(3, '0')} (Status: ${ecrInfo.Status}) deleted.`
+      });
+    }
+
     await pool.request()
-      .input('id', sql.Int, req.params.id)
+      .input('id', sql.Int, ecrId)
       .query('DELETE FROM dbo.ECRDocuments WHERE EcrId = @id');
 
     const result = await pool.request()
-      .input('id', sql.Int, req.params.id)
+      .input('id', sql.Int, ecrId)
       .query('DELETE FROM dbo.EngineeringChangeRequests WHERE Id = @id');
 
     if (result.rowsAffected[0] === 0) {

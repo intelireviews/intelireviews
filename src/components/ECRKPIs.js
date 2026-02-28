@@ -10,7 +10,7 @@ const ECR_STATUS_URL = `${API_BASE_URL}/api/ecr-status`;
 
 const CHANGE_TYPE_OPTIONS = ['Material', 'Tolerance', 'Manufacturing Method', 'Installation Method'];
 const REQUESTER_TYPE_OPTIONS = ['Internal', 'Vendor', 'Customer'];
-const ECR_STATUS_OPTIONS = ['Draft', 'Requested', 'Approved', 'Rejected'];
+const ECR_STATUS_OPTIONS = ['Draft', 'Pending Response', 'Approved', 'Rejected'];
 
 const CHART_COLOR_PALETTE = ['#1976d2', '#388e3c', '#f57c00', '#7b1fa2', '#c62828', '#00838f', '#558b2f', '#5e35b1'];
 
@@ -86,7 +86,7 @@ function ECRKPIs({ projectId = 1, onOpenEcr }) {
     const key = (label || '').toLowerCase();
     const styles = {
       draft: { background: '#f5f5f5', border: '#e0e0e0', color: '#616161' },
-      requested: { background: '#e3f2fd', border: '#bbdefb', color: '#1976d2' },
+      'pending response': { background: '#e3f2fd', border: '#bbdefb', color: '#1976d2' },
       approved: { background: '#e8f5e9', border: '#c8e6c9', color: '#388e3c' },
       rejected: { background: '#ffebee', border: '#ffcdd2', color: '#d32f2f' }
     };
@@ -138,8 +138,8 @@ function ECRKPIs({ projectId = 1, onOpenEcr }) {
     })).filter(d => d.count > 0);
   }, [filteredEcrs]);
 
-  const pendingApprovalList = useMemo(() => {
-    const list = filteredEcrs.filter(e => (e.Status || '').toLowerCase() === 'requested');
+  const pendingResponseList = useMemo(() => {
+    const list = filteredEcrs.filter(e => (e.Status || '').toLowerCase() === 'pending response');
     return list.map(e => {
       const dueRaw = e.DueDate;
       const due = dueRaw ? new Date(dueRaw) : null;
@@ -159,7 +159,7 @@ function ECRKPIs({ projectId = 1, onOpenEcr }) {
 
   const agingBuckets = useMemo(() => {
     const b = { '0-2 days': 0, '3-14 days': 0, '15-30 days': 0, '30+ days': 0 };
-    pendingApprovalList.forEach(e => {
+    pendingResponseList.forEach(e => {
       const days = e.daysOverdue === '' ? 0 : parseInt(e.daysOverdue, 10);
       if (days <= 0) return;
       if (days <= 2) b['0-2 days']++;
@@ -173,19 +173,19 @@ function ECRKPIs({ projectId = 1, onOpenEcr }) {
       { range: '15-30 days', count: b['15-30 days'], color: '#ff9800' },
       { range: '30+ days', count: b['30+ days'], color: '#f44336' }
     ];
-  }, [pendingApprovalList]);
+  }, [pendingResponseList]);
 
-  const overdueCount = useMemo(() => pendingApprovalList.filter(e => e.daysOverdue !== '').length, [pendingApprovalList]);
+  const overdueCount = useMemo(() => pendingResponseList.filter(e => e.daysOverdue !== '').length, [pendingResponseList]);
 
   const overdueOnlyList = useMemo(() => {
-    return pendingApprovalList
+    return pendingResponseList
       .filter(e => e.daysOverdue !== '')
       .map(e => {
         const rawTitle = (e.Description || '').replace(/<[^>]*>/g, '').trim();
         const title = rawTitle ? rawTitle.substring(0, 80) : '—';
         return { ...e, title };
       });
-  }, [pendingApprovalList]);
+  }, [pendingResponseList]);
 
   const responsePerformanceStats = useMemo(() => {
     const resolved = filteredEcrs.filter(e => {
@@ -271,7 +271,7 @@ function ECRKPIs({ projectId = 1, onOpenEcr }) {
 
   const exportPendingToExcel = () => {
     const headers = ['ECR Number', 'Change Type', 'Requester Type', 'Requested By', 'Request Date', 'Due Date', 'Days Overdue'];
-    const rows = pendingApprovalList.map(e => [
+    const rows = pendingResponseList.map(e => [
       formatEcrNumber(e.EcrNumber),
       e.ChangeType || '',
       e.RequesterType || '',
@@ -285,14 +285,14 @@ function ECRKPIs({ projectId = 1, onOpenEcr }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `ECRs_Pending_Approval_${new Date().toISOString().split('T')[0]}.csv`;
+    a.download = `ECRs_Pending_Response_${new Date().toISOString().split('T')[0]}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
   const copyPendingToClipboard = () => {
     const headers = ['ECR Number', 'Change Type', 'Requester Type', 'Requested By', 'Request Date', 'Due Date', 'Days Overdue'];
-    const rows = pendingApprovalList.map(e => [
+    const rows = pendingResponseList.map(e => [
       formatEcrNumber(e.EcrNumber),
       e.ChangeType || '',
       e.RequesterType || '',
@@ -306,7 +306,7 @@ function ECRKPIs({ projectId = 1, onOpenEcr }) {
   };
 
   const pendingResponseList = useMemo(() => {
-    return pendingApprovalList.map(e => {
+    return pendingResponseList.map(e => {
       const rawTitle = (e.Description || '').replace(/<[^>]*>/g, '').trim();
       const title = rawTitle ? rawTitle.substring(0, 80) : '—';
       return {
@@ -316,7 +316,7 @@ function ECRKPIs({ projectId = 1, onOpenEcr }) {
         isOverdue: e.daysOverdue !== ''
       };
     });
-  }, [pendingApprovalList]);
+  }, [pendingResponseList]);
 
   const exportPendingResponseToExcel = () => {
     const headers = ['ECR #', 'Title', 'Priority', 'Status', 'Due Date', 'Days Overdue'];
@@ -643,9 +643,9 @@ function ECRKPIs({ projectId = 1, onOpenEcr }) {
                 </div>
                 <div style={{ border: '1px solid #e9ecef', borderRadius: '6px', padding: '15px', background: '#fafafa' }}>
                   <h4 style={{ margin: '0 0 15px 0', fontSize: '14px', color: '#495057', textAlign: 'center' }}>
-                    Open ECR Aging ({pendingApprovalList.length} pending)
+                    Open ECR Aging ({pendingResponseList.length} pending)
                   </h4>
-                  {pendingApprovalList.length > 0 ? (
+                  {pendingResponseList.length > 0 ? (
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                       {agingBuckets.map(item => {
                         const totalOverdue = overdueCount;
@@ -666,7 +666,7 @@ function ECRKPIs({ projectId = 1, onOpenEcr }) {
                   ) : (
                     <div style={{ textAlign: 'center', padding: '40px', color: '#4caf50' }}>
                       <div style={{ fontSize: '40px', marginBottom: '10px' }}>✓</div>
-                      <div>No ECRs pending approval.</div>
+                      <div>No ECRs pending response.</div>
                     </div>
                   )}
                 </div>

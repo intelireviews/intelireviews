@@ -40,9 +40,9 @@ The React dev server proxies `/api/*` to `http://localhost:5000`, so the app tal
 After changing ECR workflow code, **restart the backend** so PATCH routes are loaded. Then:
 
 1. **Prereq:** Backend restarted; app open in browser; a project and at least one document exist.
-2. **Draft → Request:** Open an ECR in Draft. Optionally set "Approver email". Click **Request** in the footer. Expect: success message, status becomes Requested, Approve/Reject buttons appear in footer.
-3. **Requested → Approve:** Open the same (or another) ECR in Requested. Click **Approve**. Expect: success message, status becomes Approved, footer no longer shows Approve/Reject.
-4. **Requested → Reject:** Open another ECR in Requested (create one and submit if needed). Click **Reject**. Expect: success message, status becomes Rejected.
+2. **Draft → Pending Response:** Open an ECR in Draft. Click **Submit for Approval** in the footer. Expect: success message, status becomes Pending Response, Approve/Reject buttons appear in footer.
+3. **Pending Response → Approve:** Open the same (or another) ECR in Pending Response. Click **Approve**. Expect: success message, status becomes Approved, footer no longer shows Approve/Reject.
+4. **Pending Response → Reject:** Open another ECR in Pending Response (create one and submit if needed). Click **Reject**. Expect: success message, status becomes Rejected.
 5. **Save / Save & Close:** In Draft, change fields and click Save (or Save & Close). Expect: data persisted, no workflow change.
 6. **Error case:** With backend stopped (or an old backend without PATCH routes), click Request. Expect: friendly error message instead of raw HTML.
 

@@ -47,7 +47,6 @@ function ApprovalWorkflowDialog({ isOpen, onClose, projectId, entityType, entity
     try {
       const headers = await getAuthHeaders();
 
-      // Try by-project first (returns project-assigned members)
       let data = [];
       const res1 = await fetch(`${MEMBERS_API}/by-project/${projectId}`, { headers });
       if (res1.ok) {
@@ -55,26 +54,8 @@ function ApprovalWorkflowDialog({ isOpen, onClose, projectId, entityType, entity
         data = normalizeMembers(raw);
       }
 
-      // If no project members found, fall back to all company members eligible for this project
       if (data.length === 0) {
-        const res2 = await fetch(`${MEMBERS_API}/for-project/${projectId}`, { headers });
-        if (res2.ok) {
-          const raw = await res2.json();
-          data = normalizeMembers(raw);
-        }
-      }
-
-      // Last resort: fetch all members
-      if (data.length === 0) {
-        const res3 = await fetch(MEMBERS_API, { headers });
-        if (res3.ok) {
-          const raw = await res3.json();
-          data = normalizeMembers(raw);
-        }
-      }
-
-      if (data.length === 0) {
-        setFetchError('No members found. Ensure project members are assigned in Member Management.');
+        setFetchError('No project members found. Please assign members to this project first in Member Management → Project Team.');
       }
 
       setMembers(data);
@@ -103,9 +84,10 @@ function ApprovalWorkflowDialog({ isOpen, onClose, projectId, entityType, entity
     }
   }, [isOpen, loading]);
 
+  const MIN_SEARCH_CHARS = 2;
   const availableMembers = members.filter(m => {
     if (selectedApprovers.some(a => a.memberId === m.Id)) return false;
-    if (!searchTerm) return true;
+    if (!searchTerm || searchTerm.length < MIN_SEARCH_CHARS) return false;
     const term = searchTerm.toLowerCase();
     return (m.DisplayName || '').toLowerCase().includes(term) ||
            (m.Email || '').toLowerCase().includes(term);
@@ -140,6 +122,10 @@ function ApprovalWorkflowDialog({ isOpen, onClose, projectId, entityType, entity
   const handleSubmit = async () => {
     if (selectedApprovers.length === 0) {
       setError('Please select at least one approver.');
+      return;
+    }
+    if (!dueDate) {
+      setError('Due Date is required.');
       return;
     }
     setSubmitting(true);
@@ -343,9 +329,15 @@ function ApprovalWorkflowDialog({ isOpen, onClose, projectId, entityType, entity
                 </div>
               )}
 
-              {!loading && !fetchError && availableMembers.length === 0 && members.length > 0 && (
+              {!loading && !fetchError && members.length > 0 && searchTerm.length < MIN_SEARCH_CHARS && (
                 <div style={{ padding: '16px', textAlign: 'center', color: '#999', fontSize: '13px' }}>
-                  {searchTerm ? `No members matching "${searchTerm}"` : 'All members have been added as approvers.'}
+                  Type at least {MIN_SEARCH_CHARS} characters to search members...
+                </div>
+              )}
+
+              {!loading && !fetchError && availableMembers.length === 0 && members.length > 0 && searchTerm.length >= MIN_SEARCH_CHARS && (
+                <div style={{ padding: '16px', textAlign: 'center', color: '#999', fontSize: '13px' }}>
+                  {`No members matching "${searchTerm}"`}
                 </div>
               )}
 
@@ -394,7 +386,7 @@ function ApprovalWorkflowDialog({ isOpen, onClose, projectId, entityType, entity
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
             <div>
               <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '4px' }}>
-                Due Date <span style={{ fontSize: '11px', color: '#999', fontWeight: 400 }}>(optional)</span>
+                Due Date <span style={{ fontSize: '11px', color: '#c62828', fontWeight: 400 }}>(required)</span>
               </label>
               <input
                 type="date"
@@ -402,7 +394,7 @@ function ApprovalWorkflowDialog({ isOpen, onClose, projectId, entityType, entity
                 onChange={(e) => setDueDate(e.target.value)}
                 style={{
                   width: '100%', padding: '6px 8px', fontSize: '13px',
-                  border: '1px solid #ccc', borderRadius: '4px', boxSizing: 'border-box',
+                  border: `1px solid ${!dueDate ? '#e57373' : '#ccc'}`, borderRadius: '4px', boxSizing: 'border-box',
                 }}
               />
             </div>
