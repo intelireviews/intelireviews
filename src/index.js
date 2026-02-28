@@ -6,7 +6,7 @@ import React from 'react';
 import App from './App';
 import MarketplaceLanding from './components/MarketplaceLanding';
 import { PublicClientApplication, EventType } from '@azure/msal-browser';
-import { msalConfig } from './authConfig';
+import { msalConfig, loginRequest, apiTokenRequest } from './authConfig';
 import { setMsalInstance } from './utils/auth';
 
 const msalInstance = new PublicClientApplication(msalConfig);
@@ -41,6 +41,46 @@ msalInstance.initialize().then(() => {
       });
 
       setMsalInstance(msalInstance);
+
+      // Global fetch interceptor: retry once on 401 with a fresh token,
+      // then redirect to login if the refresh also fails.
+      const originalFetch = window.fetch.bind(window);
+      let redirecting = false;
+      window.fetch = async function patchedFetch(input, init) {
+        const response = await originalFetch(input, init);
+        if (response.status !== 401) return response;
+
+        const authHeader = (init && init.headers && (init.headers.Authorization || init.headers.authorization)) || '';
+        if (!authHeader) return response; // not an authenticated request
+
+        const accounts = msalInstance.getAllAccounts();
+        if (accounts.length === 0) return response;
+        const account = accounts[0];
+
+        let newToken = null;
+        try {
+          const r = await msalInstance.acquireTokenSilent({ ...loginRequest, account, forceRefresh: true });
+          if (r.idToken) newToken = r.idToken;
+        } catch { /* silent failed */ }
+        if (!newToken) {
+          try {
+            const r = await msalInstance.acquireTokenSilent({ ...apiTokenRequest, account, forceRefresh: true });
+            if (r.accessToken) newToken = r.accessToken;
+          } catch { /* silent failed */ }
+        }
+
+        if (newToken) {
+          const retryHeaders = Object.assign({}, init && init.headers, { Authorization: `Bearer ${newToken}` });
+          return originalFetch(input, { ...init, headers: retryHeaders });
+        }
+
+        // Could not refresh -- redirect to login (once)
+        if (!redirecting) {
+          redirecting = true;
+          msalInstance.acquireTokenRedirect({ ...loginRequest, account }).catch(() => {}).finally(() => { redirecting = false; });
+        }
+        return response;
+      };
 
       const root = createRoot(document.getElementById('sample'));
 
