@@ -205,7 +205,7 @@ app.get('/api/me/company', async (req, res) => {
       }
     }
 
-    const emailOrUsername = req.user.username || req.user.email || '';
+    const emailOrUsername = req.user.email || req.user.username || '';
     if (!req.user.oid && emailOrUsername) {
       const memberRow = await pool.request()
         .input('email', sql.NVarChar(200), emailOrUsername)
@@ -243,7 +243,7 @@ app.get('/api/auth/subscription-status', async (req, res) => {
     const appAdminExist = (await pool.request().query("SELECT OBJECT_ID('dbo.AppAdmin', 'U') AS tid")).recordset[0].tid != null;
 
     // Check APP_ADMIN_EMAIL for dev mode admin bypass
-    const emailOrUsername = req.user.username || req.user.email || '';
+    const emailOrUsername = req.user.email || req.user.username || '';
     const adminEmails = (process.env.APP_ADMIN_EMAIL || '')
       .split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
     if (adminEmails.length && emailOrUsername && adminEmails.includes(emailOrUsername.toLowerCase())) {

@@ -207,7 +207,7 @@ async function ensureTablesOnce() {
 }
 
 async function isAdmin(req) {
-  const emailOrUsername = (req.user && (req.user.username || req.user.email)) || '';
+  const emailOrUsername = (req.user && (req.user.email || req.user.username)) || '';
   const adminEmails = (process.env.APP_ADMIN_EMAIL || '')
     .split(',')
     .map((e) => e.trim().toLowerCase())

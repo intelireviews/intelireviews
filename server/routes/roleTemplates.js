@@ -14,7 +14,7 @@ async function tableExists(pool, tableName) {
 async function isAdmin(req) {
   if (!req.user) return false;
 
-  const emailOrUsername = req.user.username || req.user.email || '';
+  const emailOrUsername = req.user.email || req.user.username || '';
   const adminEmails = (process.env.APP_ADMIN_EMAIL || '')
     .split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
   if (adminEmails.length && emailOrUsername && adminEmails.includes(emailOrUsername.toLowerCase())) {

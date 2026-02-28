@@ -24,6 +24,24 @@ function getSigningKey(header, callback) {
 }
 
 /**
+ * Resolve the real email for Member lookups.
+ * For guests, preferred_username is the UPN (e.g. user_domain.com#EXT#@tenant).
+ * We need the actual email (user@domain.com) to match dbo.Members.Email.
+ */
+function resolveEmailForLookup(decoded) {
+  if (decoded.email || decoded.mail) return decoded.email || decoded.mail;
+  const upn = decoded.preferred_username || decoded.upn || '';
+  if (upn.includes('#EXT#')) {
+    const local = upn.split('#')[0];
+    const lastUnderscore = local.lastIndexOf('_');
+    if (lastUnderscore > 0) {
+      return local.slice(0, lastUnderscore) + '@' + local.slice(lastUnderscore + 1).replace(/_/g, '.');
+    }
+  }
+  return upn || '';
+}
+
+/**
  * Middleware that validates Azure AD / Microsoft Entra ID tokens.
  * Extracts user info from the validated token and attaches it to req.user.
  * Falls back to x-username header in development when no token is provided.
@@ -66,10 +84,11 @@ function authMiddleware(req, res, next) {
         }
         return res.status(401).json({ error: 'Invalid or expired token' });
       }
+      const emailForLookup = resolveEmailForLookup(decoded);
       req.user = {
         username: decoded.preferred_username || decoded.upn || decoded.email || 'unknown',
         name: decoded.name || '',
-        email: decoded.preferred_username || decoded.email || '',
+        email: emailForLookup || decoded.preferred_username || decoded.email || '',
         oid: decoded.oid,
         tid: decoded.tid || null,
         roles: decoded.roles || [],
@@ -81,7 +100,7 @@ function authMiddleware(req, res, next) {
           try {
             const { getPool: gp, sql: s } = require('../db');
             const p = await gp();
-            const email = decoded.preferred_username || decoded.email || '';
+            const email = emailForLookup || decoded.preferred_username || decoded.email || '';
 
             // Try by OID first
             const existing = await p.request()

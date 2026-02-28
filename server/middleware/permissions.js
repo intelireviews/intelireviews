@@ -38,7 +38,7 @@ function requirePermission(module, requiredLevel) {
       const hasMembersTable = membersExists.recordset[0].tid != null;
 
       if (hasMembersTable) {
-        const emailOrUsername = req.user.username || req.user.email || '';
+        const emailOrUsername = req.user.email || req.user.username || '';
 
         // Account admin bypasses all permission checks (by OID)
         const adminParts = ["SELECT 1 FROM dbo.Members WHERE AzureAdOid = @oid AND AccountRole = 'account_admin'"];
@@ -142,7 +142,7 @@ function requireCompanyAccess() {
       }
       // In development without a real token, resolve by email and check admin
       if (!req.user.oid && process.env.NODE_ENV !== 'production') {
-        const emailOrUsername = req.user.username || req.user.email || '';
+        const emailOrUsername = req.user.email || req.user.username || '';
         const adminEmails = (process.env.APP_ADMIN_EMAIL || '')
           .split(',').map((e) => e.trim().toLowerCase()).filter(Boolean);
         req.isAdmin = adminEmails.length > 0 && emailOrUsername
@@ -179,7 +179,7 @@ function requireCompanyAccess() {
       );
 
       if (membersExists.recordset[0].tid != null) {
-        const emailOrUsername = req.user.username || req.user.email || '';
+        const emailOrUsername = req.user.email || req.user.username || '';
 
         // Account admin / AppAdmin bypass (by OID)
         const adminParts = ["SELECT 1 FROM dbo.Members WHERE AzureAdOid = @oid AND AccountRole = 'account_admin'"];

@@ -18,7 +18,7 @@ async function tableExists(pool, tableName) {
 async function isAccountAdmin(req) {
   if (!req.user) return false;
 
-  const emailOrUsername = req.user.username || req.user.email || '';
+  const emailOrUsername = req.user.email || req.user.username || '';
 
   // Check APP_ADMIN_EMAIL env var
   const adminEmails = (process.env.APP_ADMIN_EMAIL || '')
@@ -67,7 +67,7 @@ async function getCurrentMember(req) {
     if (r.recordset.length > 0) return r.recordset[0];
   }
 
-  const emailOrUsername = req.user.username || req.user.email || '';
+  const emailOrUsername = req.user.email || req.user.username || '';
   if (emailOrUsername) {
     const r = await pool.request()
       .input('email', sql.NVarChar(200), emailOrUsername)
