@@ -148,11 +148,16 @@ function ECRKPIs({ projectId = 1, onOpenEcr }) {
       if (due && due.getTime() < today.getTime()) {
         daysOverdue = String(Math.ceil((today - due) / (1000 * 60 * 60 * 24)));
       }
+      const rawTitle = (e.Description || '').replace(/<[^>]*>/g, '').trim();
+      const title = rawTitle ? rawTitle.substring(0, 80) : '—';
       return {
         ...e,
         dueFormatted: due ? due.toLocaleDateString() : 'N/A',
         daysOverdue,
-        requestDateFormatted: e.RequestDate ? new Date(e.RequestDate).toLocaleDateString() : 'N/A'
+        requestDateFormatted: e.RequestDate ? new Date(e.RequestDate).toLocaleDateString() : 'N/A',
+        title,
+        priority: '—',
+        isOverdue: daysOverdue !== ''
       };
     });
   }, [filteredEcrs, today]);
@@ -304,19 +309,6 @@ function ECRKPIs({ projectId = 1, onOpenEcr }) {
     const tsv = [headers, ...rows].map(row => row.join('\t')).join('\n');
     navigator.clipboard.writeText(tsv).then(() => alert('Copied to clipboard! You can paste into Excel.')).catch(() => alert('Failed to copy.'));
   };
-
-  const pendingResponseList = useMemo(() => {
-    return pendingResponseList.map(e => {
-      const rawTitle = (e.Description || '').replace(/<[^>]*>/g, '').trim();
-      const title = rawTitle ? rawTitle.substring(0, 80) : '—';
-      return {
-        ...e,
-        title,
-        priority: '—',
-        isOverdue: e.daysOverdue !== ''
-      };
-    });
-  }, [pendingResponseList]);
 
   const exportPendingResponseToExcel = () => {
     const headers = ['ECR #', 'Title', 'Priority', 'Status', 'Due Date', 'Days Overdue'];
