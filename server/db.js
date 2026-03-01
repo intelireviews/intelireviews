@@ -1,17 +1,15 @@
 const sql = require('mssql');
 const path = require('path');
 
-// Load .env.azure when DB_TARGET=azure (for local dev against Azure SQL)
-if (process.env.DB_TARGET === 'azure') {
-  require('dotenv').config({ path: path.join(__dirname, '.env.azure') });
+require('dotenv').config({ path: path.join(__dirname, '.env.azure') });
+
+const server = process.env.DB_AZURE_SERVER;
+const database = process.env.DB_AZURE_NAME;
+
+if (!server || !database) {
+  console.error('[db] DB_AZURE_SERVER and DB_AZURE_NAME must be set in server/.env.azure');
+  process.exit(1);
 }
-
-const isProduction = process.env.NODE_ENV === 'production';
-const useAzureCredentials = process.env.DB_TARGET === 'azure' && !!process.env.DB_AZURE_SERVER;
-
-// Use Managed Identity / Azure CLI unless explicitly opting into password auth
-const usePasswordAuth = process.env.USE_SQL_PASSWORD === 'true';
-const useManagedIdentity = !usePasswordAuth && (isProduction || useAzureCredentials);
 
 let pool = null;
 let connectingPromise = null;
@@ -22,16 +20,10 @@ let connectingPromise = null;
  * azure-active-directory-default which handles token acquisition internally
  * via @azure/identity's DefaultAzureCredential.
  */
-function buildManagedIdentityConfig() {
-  // When DB_TARGET=azure and DB_AZURE_SERVER are set, always use Azure SQL (dev and prod)
-  const server = useAzureCredentials
-    ? process.env.DB_AZURE_SERVER
-    : (isProduction ? process.env.DB_SERVER : process.env.DB_AZURE_SERVER);
-  const database = useAzureCredentials
-    ? process.env.DB_AZURE_NAME
-    : (isProduction ? process.env.DB_NAME : process.env.DB_AZURE_NAME);
+function buildConfig() {
+  const usePasswordAuth = process.env.USE_SQL_PASSWORD === 'true';
 
-  return {
+  const base = {
     server,
     database,
     port: parseInt(process.env.DB_PORT, 10) || 1433,
@@ -40,45 +32,23 @@ function buildManagedIdentityConfig() {
       trustServerCertificate: false,
       enableArithAbort: true,
     },
-    authentication: {
-      type: 'azure-active-directory-default',
-    },
     pool: {
       max: 20,
       min: 0,
       idleTimeoutMillis: 30000,
     },
   };
+
+  if (usePasswordAuth) {
+    base.user = process.env.DB_AZURE_USER;
+    base.password = process.env.DB_AZURE_PASSWORD;
+  } else {
+    base.authentication = { type: 'azure-active-directory-default' };
+  }
+
+  return base;
 }
 
-/**
- * Build the mssql config for username/password auth (local dev fallback).
- */
-function buildPasswordConfig() {
-  const server = useAzureCredentials ? process.env.DB_AZURE_SERVER : process.env.DB_SERVER;
-  const database = useAzureCredentials ? process.env.DB_AZURE_NAME : process.env.DB_NAME;
-  const needsEncryption = isProduction || useAzureCredentials;
-
-  return {
-    user: useAzureCredentials ? process.env.DB_AZURE_USER : process.env.DB_USER,
-    password: useAzureCredentials ? process.env.DB_AZURE_PASSWORD : process.env.DB_PASSWORD,
-    server,
-    database,
-    port: parseInt(process.env.DB_PORT, 10) || 1433,
-    options: {
-      encrypt: Boolean(needsEncryption),
-      trustServerCertificate: !needsEncryption,
-      enableArithAbort: true,
-    },
-    pool: {
-      max: 10,
-      min: 0,
-      idleTimeoutMillis: 30000,
-    },
-  };
-}
-
-// Retry delays (ms) for Serverless cold start (DB resuming after auto-pause)
 const CONNECT_RETRY_DELAYS_MS = [5000, 15000, 30000];
 const MAX_CONNECT_ATTEMPTS = 1 + CONNECT_RETRY_DELAYS_MS.length;
 
@@ -119,19 +89,12 @@ async function connectWithRetry(config) {
 
 async function getPool() {
   if (pool) return pool;
-
-  // Prevent multiple concurrent callers from each creating their own connection
   if (connectingPromise) return connectingPromise;
 
   connectingPromise = (async () => {
-    let config;
-    if (useManagedIdentity) {
-      config = buildManagedIdentityConfig();
-      console.log(`Connecting to Azure SQL: ${config.server} (DefaultAzureCredential)`);
-    } else {
-      config = buildPasswordConfig();
-      console.log(`Connecting to SQL Server: ${config.server} (username/password)`);
-    }
+    const config = buildConfig();
+    const authLabel = config.authentication ? 'DefaultAzureCredential' : 'username/password';
+    console.log(`Connecting to Azure SQL: ${config.server} (${authLabel})`);
 
     try {
       pool = await connectWithRetry(config);
@@ -139,7 +102,7 @@ async function getPool() {
       connectingPromise = null;
       throw err;
     }
-    console.log('Connected to SQL Server successfully');
+    console.log('Connected to Azure SQL successfully');
 
     pool.on('error', (err) => {
       console.error('SQL pool error, clearing pool for reconnection:', err.message);

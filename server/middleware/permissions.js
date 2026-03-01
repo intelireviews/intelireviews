@@ -21,17 +21,13 @@ function requirePermission(module, requiredLevel) {
       if (!req.user) {
         return res.status(401).json({ error: 'Authentication required' });
       }
-      // Dev fallback: no oid means no real auth -- allow all
-      if (!req.user.oid && process.env.NODE_ENV !== 'production') {
-        return next();
-      }
       if (!req.user.oid) {
+        if (process.env.NODE_ENV !== 'production') return next();
         return res.status(401).json({ error: 'Authentication required' });
       }
 
       const pool = await getPool();
 
-      // Check if the Members table exists (RBAC schema may not be deployed yet)
       const membersExists = await pool.request().query(
         "SELECT OBJECT_ID('dbo.Members', 'U') AS tid"
       );
@@ -40,38 +36,21 @@ function requirePermission(module, requiredLevel) {
       if (hasMembersTable) {
         const emailOrUsername = req.user.email || req.user.username || '';
 
-        // Account admin bypasses all permission checks (by OID)
-        const adminParts = ["SELECT 1 FROM dbo.Members WHERE AzureAdOid = @oid AND AccountRole = 'account_admin'"];
-        const appAdminExists = await pool.request().query("SELECT OBJECT_ID('dbo.AppAdmin', 'U') AS tid");
-        if (appAdminExists.recordset[0].tid != null) {
-          adminParts.push("SELECT 1 FROM dbo.AppAdmin WHERE AzureAdOid = @oid");
-        }
-        const adminCheck = await pool.request()
-          .input('oid', sql.NVarChar(100), req.user.oid)
-          .query(adminParts.join(' UNION ALL '));
-        if (adminCheck.recordset.length > 0) return next();
-
-        // Account admin bypass by email (covers placeholder OIDs)
-        if (emailOrUsername) {
-          const emailAdmin = await pool.request()
-            .input('email', sql.NVarChar(200), emailOrUsername)
-            .query("SELECT 1 FROM dbo.Members WHERE Email = @email AND AccountRole = 'account_admin'");
-          if (emailAdmin.recordset.length > 0) return next();
+        // Account admin bypasses all permission checks
+        if (await isAccountAdminByOidOrEmail(pool, req.user.oid, emailOrUsername)) {
+          return next();
         }
 
-        // Resolve member ID for permission checks (by OID first, then email)
-        let memberId = null;
-        const memberByOid = await pool.request()
-          .input('oid', sql.NVarChar(100), req.user.oid)
-          .query('SELECT Id FROM dbo.Members WHERE AzureAdOid = @oid');
-        if (memberByOid.recordset.length > 0) {
-          memberId = memberByOid.recordset[0].Id;
-        } else if (emailOrUsername) {
-          const memberByEmail = await pool.request()
-            .input('email', sql.NVarChar(200), emailOrUsername)
-            .query('SELECT Id FROM dbo.Members WHERE Email = @email');
-          if (memberByEmail.recordset.length > 0) memberId = memberByEmail.recordset[0].Id;
+        // Users with accessible project IDs (from ProjectMembers / GuestProject)
+        // can view the project list without further checks.
+        if (module === 'projects' && requiredLevel === 'view' && req.accessibleProjectIds && req.accessibleProjectIds.length > 0) {
+          const projectId = req.query.projectId || req.params.projectId || req.params.id || req.body?.projectId || req.query.ProjectId;
+          if (!projectId) return next();
+          if (req.accessibleProjectIds.includes(parseInt(projectId, 10))) return next();
         }
+
+        // Resolve member ID for RBAC permission checks (by OID first, then email)
+        const memberId = await resolveMemberId(pool, req.user.oid, emailOrUsername);
 
         if (memberId) {
           const projectId = req.query.projectId || req.params.projectId || req.body?.projectId || req.query.ProjectId;
@@ -116,7 +95,6 @@ function requirePermission(module, requiredLevel) {
         }
       }
 
-      // If Members table doesn't exist yet, allow authenticated users through (schema not deployed)
       if (!hasMembersTable) {
         return next();
       }
@@ -129,10 +107,109 @@ function requirePermission(module, requiredLevel) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Helpers shared by requirePermission and requireCompanyAccess
+// ---------------------------------------------------------------------------
+
+/** Check if user is account admin by OID or email. */
+async function isAccountAdminByOidOrEmail(pool, oid, email) {
+  const adminParts = ["SELECT 1 FROM dbo.Members WHERE AzureAdOid = @oid AND AccountRole = 'account_admin'"];
+  const appAdminExists = await pool.request().query("SELECT OBJECT_ID('dbo.AppAdmin', 'U') AS tid");
+  if (appAdminExists.recordset[0].tid != null) {
+    adminParts.push("SELECT 1 FROM dbo.AppAdmin WHERE AzureAdOid = @oid");
+  }
+  const adminCheck = await pool.request()
+    .input('oid', sql.NVarChar(100), oid)
+    .query(adminParts.join(' UNION ALL '));
+  if (adminCheck.recordset.length > 0) return true;
+
+  if (email) {
+    const emailAdmin = await pool.request()
+      .input('email', sql.NVarChar(200), email)
+      .query("SELECT 1 FROM dbo.Members WHERE Email = @email AND AccountRole = 'account_admin'");
+    if (emailAdmin.recordset.length > 0) return true;
+  }
+  return false;
+}
+
+/** Resolve the Members.Id for RBAC lookups (OID first, then email). */
+async function resolveMemberId(pool, oid, email) {
+  if (oid) {
+    const r = await pool.request()
+      .input('oid', sql.NVarChar(100), oid)
+      .query('SELECT Id FROM dbo.Members WHERE AzureAdOid = @oid');
+    if (r.recordset.length > 0) return r.recordset[0].Id;
+  }
+  if (email) {
+    const r = await pool.request()
+      .input('email', sql.NVarChar(200), email)
+      .query('SELECT Id FROM dbo.Members WHERE Email = @email');
+    if (r.recordset.length > 0) return r.recordset[0].Id;
+  }
+  return null;
+}
+
+/**
+ * Populate req.accessibleProjectIds from GuestProject entries (by OID or email).
+ * This covers the legacy guest-invite flow.
+ */
+async function addGuestProjectIds(pool, req, ids) {
+  const guestProjExists = await pool.request().query("SELECT OBJECT_ID('dbo.GuestProject', 'U') AS tid");
+  if (guestProjExists.recordset[0].tid == null) return;
+  const emailOrUsername = req.user.email || req.user.username || '';
+  if (req.user.oid) {
+    const r = await pool.request().input('oid', sql.NVarChar(100), req.user.oid)
+      .query('SELECT ProjectId FROM dbo.GuestProject WHERE AzureAdOid = @oid');
+    for (const row of r.recordset) ids.add(row.ProjectId);
+  }
+  if (emailOrUsername) {
+    const r = await pool.request().input('email', sql.NVarChar(256), emailOrUsername)
+      .query('SELECT ProjectId FROM dbo.GuestProject WHERE LOWER(Email) = LOWER(@email)');
+    for (const row of r.recordset) ids.add(row.ProjectId);
+  }
+}
+
+/**
+ * Populate req.accessibleProjectIds from ProjectMembers entries.
+ * This covers users who have been added to a project team.
+ */
+async function addMemberProjectIds(pool, memberId, ids) {
+  const pmExists = await pool.request().query("SELECT OBJECT_ID('dbo.ProjectMembers', 'U') AS tid");
+  if (pmExists.recordset[0].tid == null) return;
+  const r = await pool.request()
+    .input('memberId', sql.Int, memberId)
+    .query('SELECT DISTINCT ProjectId FROM dbo.ProjectMembers WHERE MemberId = @memberId');
+  for (const row of r.recordset) ids.add(row.ProjectId);
+}
+
+/**
+ * For a given member, build the full set of accessible project IDs
+ * (union of GuestProject + ProjectMembers).
+ */
+async function resolveAccessibleProjectIds(pool, req, memberId) {
+  const ids = new Set();
+  await addGuestProjectIds(pool, req, ids);
+  if (memberId) {
+    await addMemberProjectIds(pool, memberId, ids);
+  }
+  if (ids.size > 0) {
+    req.accessibleProjectIds = [...ids];
+    req.guestProjectIds = req.accessibleProjectIds; // backward compat
+  }
+}
+
+// ---------------------------------------------------------------------------
+// requireCompanyAccess
+// ---------------------------------------------------------------------------
+
 /**
  * Middleware that resolves the user's CompanyId and validates project ownership.
- * Sets req.companyId and req.isAdmin for downstream use.
+ * Sets req.companyId, req.isAdmin, and req.accessibleProjectIds for downstream use.
  * Account admins / AppAdmins bypass company checks.
+ *
+ * For users in the Members table WITHOUT a CompanyId (e.g. external guests added
+ * to a project team), access is granted based on their ProjectMembers / GuestProject
+ * entries.
  */
 function requireCompanyAccess() {
   return async (req, res, next) => {
@@ -140,7 +217,8 @@ function requireCompanyAccess() {
       if (!req.user) {
         return res.status(401).json({ error: 'Authentication required' });
       }
-      // In development without a real token, resolve by email and check admin
+
+      // Dev mode without real token: resolve by email, best-effort
       if (!req.user.oid && process.env.NODE_ENV !== 'production') {
         const emailOrUsername = req.user.email || req.user.username || '';
         const adminEmails = (process.env.APP_ADMIN_EMAIL || '')
@@ -167,13 +245,13 @@ function requireCompanyAccess() {
         if (!req.companyId) req.companyId = null;
         return next();
       }
+
       if (!req.user.oid) {
         return res.status(401).json({ error: 'Authentication required' });
       }
 
       const pool = await getPool();
 
-      // Check if the Members table exists (RBAC schema may not be deployed yet)
       const membersExists = await pool.request().query(
         "SELECT OBJECT_ID('dbo.Members', 'U') AS tid"
       );
@@ -181,17 +259,10 @@ function requireCompanyAccess() {
       if (membersExists.recordset[0].tid != null) {
         const emailOrUsername = req.user.email || req.user.username || '';
 
-        // Account admin / AppAdmin bypass (by OID)
-        const adminParts = ["SELECT 1 FROM dbo.Members WHERE AzureAdOid = @oid AND AccountRole = 'account_admin'"];
-        const appAdminExists = await pool.request().query("SELECT OBJECT_ID('dbo.AppAdmin', 'U') AS tid");
-        if (appAdminExists.recordset[0].tid != null) {
-          adminParts.push("SELECT 1 FROM dbo.AppAdmin WHERE AzureAdOid = @oid");
-        }
-        const adminCheck = await pool.request()
-          .input('oid', sql.NVarChar(100), req.user.oid)
-          .query(adminParts.join(' UNION ALL '));
-        if (adminCheck.recordset.length > 0) {
+        // Account admin / AppAdmin bypass (by OID then email)
+        if (await isAccountAdminByOidOrEmail(pool, req.user.oid, emailOrUsername)) {
           req.isAdmin = true;
+          // Resolve companyId for admin so routes can filter by company
           const adminMember = await pool.request()
             .input('oid', sql.NVarChar(100), req.user.oid)
             .query('SELECT CompanyId FROM dbo.Members WHERE AzureAdOid = @oid');
@@ -201,80 +272,78 @@ function requireCompanyAccess() {
           return next();
         }
 
-        // Account admin bypass by email (covers placeholder OIDs)
-        if (emailOrUsername) {
-          const emailAdmin = await pool.request()
+        // Resolve member by OID
+        let memberRow = null;
+        const byOid = await pool.request()
+          .input('oid', sql.NVarChar(100), req.user.oid)
+          .query('SELECT Id, CompanyId FROM dbo.Members WHERE AzureAdOid = @oid');
+        if (byOid.recordset.length > 0) {
+          memberRow = byOid.recordset[0];
+        }
+
+        // Fallback: resolve by email (covers invited members with placeholder OIDs)
+        if (!memberRow && emailOrUsername) {
+          const byEmail = await pool.request()
             .input('email', sql.NVarChar(200), emailOrUsername)
-            .query("SELECT Id, CompanyId, AzureAdOid FROM dbo.Members WHERE Email = @email AND AccountRole = 'account_admin'");
-          if (emailAdmin.recordset.length > 0) {
-            req.isAdmin = true;
-            req.companyId = emailAdmin.recordset[0].CompanyId;
-            // Patch placeholder OID so future lookups use the real one
-            const storedOid = emailAdmin.recordset[0].AzureAdOid || '';
+            .query('SELECT Id, CompanyId, AzureAdOid FROM dbo.Members WHERE Email = @email');
+          if (byEmail.recordset.length > 0) {
+            memberRow = byEmail.recordset[0];
+            // Patch placeholder OID so future lookups are faster
+            const storedOid = memberRow.AzureAdOid || '';
             if (storedOid.startsWith('pending-') && req.user.oid) {
               pool.request()
                 .input('oid', sql.NVarChar(100), req.user.oid)
-                .input('id', sql.Int, emailAdmin.recordset[0].Id)
+                .input('id', sql.Int, memberRow.Id)
                 .query('UPDATE dbo.Members SET AzureAdOid = @oid WHERE Id = @id')
                 .catch(() => {});
             }
-            return next();
           }
         }
 
-        // Resolve user's company by OID
-        const member = await pool.request()
-          .input('oid', sql.NVarChar(100), req.user.oid)
-          .query('SELECT CompanyId FROM dbo.Members WHERE AzureAdOid = @oid');
-        if (member.recordset.length > 0 && member.recordset[0].CompanyId) {
-          req.companyId = member.recordset[0].CompanyId;
+        if (memberRow) {
+          req.companyId = memberRow.CompanyId || null;
           req.isAdmin = false;
 
+          // Populate accessible project IDs from ProjectMembers + GuestProject
+          await resolveAccessibleProjectIds(pool, req, memberRow.Id);
+
+          // Validate project-level access if a projectId is in the request
           const projectId = req.query.projectId || req.query.ProjectId
             || req.params.projectId || req.body?.ProjectId || req.body?.projectId;
+
           if (projectId) {
-            const project = await pool.request()
-              .input('pid', sql.Int, parseInt(projectId, 10))
-              .input('cid', sql.Int, req.companyId)
-              .query('SELECT 1 FROM dbo.Projects WHERE Id = @pid AND CompanyId = @cid');
-            if (project.recordset.length === 0) {
+            const pid = parseInt(projectId, 10);
+            let allowed = false;
+
+            if (req.companyId) {
+              const project = await pool.request()
+                .input('pid', sql.Int, pid)
+                .input('cid', sql.Int, req.companyId)
+                .query('SELECT 1 FROM dbo.Projects WHERE Id = @pid AND CompanyId = @cid');
+              if (project.recordset.length > 0) allowed = true;
+            }
+
+            if (!allowed && req.accessibleProjectIds && req.accessibleProjectIds.includes(pid)) {
+              allowed = true;
+            }
+
+            if (!allowed) {
               return res.status(403).json({ error: 'Access denied to this project' });
             }
           }
+
           return next();
         }
 
-        // Fallback: resolve by email
-        if (emailOrUsername) {
-          const emailMember = await pool.request()
-            .input('email', sql.NVarChar(200), emailOrUsername)
-            .query('SELECT Id, CompanyId, AzureAdOid FROM dbo.Members WHERE Email = @email');
-          if (emailMember.recordset.length > 0 && emailMember.recordset[0].CompanyId) {
-            req.companyId = emailMember.recordset[0].CompanyId;
-            req.isAdmin = false;
-            // Patch placeholder OID
-            const storedOid = emailMember.recordset[0].AzureAdOid || '';
-            if (storedOid.startsWith('pending-') && req.user.oid) {
-              pool.request()
-                .input('oid', sql.NVarChar(100), req.user.oid)
-                .input('id', sql.Int, emailMember.recordset[0].Id)
-                .query('UPDATE dbo.Members SET AzureAdOid = @oid WHERE Id = @id')
-                .catch(() => {});
-            }
-
-            const projectId = req.query.projectId || req.query.ProjectId
-              || req.params.projectId || req.body?.ProjectId || req.body?.projectId;
-            if (projectId) {
-              const project = await pool.request()
-                .input('pid', sql.Int, parseInt(projectId, 10))
-                .input('cid', sql.Int, req.companyId)
-                .query('SELECT 1 FROM dbo.Projects WHERE Id = @pid AND CompanyId = @cid');
-              if (project.recordset.length === 0) {
-                return res.status(403).json({ error: 'Access denied to this project' });
-              }
-            }
-            return next();
-          }
+        // User not in Members at all -- check GuestProject as last resort
+        const guestIds = new Set();
+        await addGuestProjectIds(pool, req, guestIds);
+        if (guestIds.size > 0) {
+          req.accessibleProjectIds = [...guestIds];
+          req.guestProjectIds = req.accessibleProjectIds;
+          req.isGuestWithProjectAccess = true;
+          req.companyId = null;
+          return next();
         }
       }
 
@@ -293,4 +362,28 @@ function requireCompanyAccess() {
   };
 }
 
-module.exports = { requirePermission, requireCompanyAccess, hasAccess, LEVEL_HIERARCHY };
+/**
+ * Utility for route handlers: when no explicit projectId is in the request,
+ * add a SQL condition that restricts rows to projects the user can access.
+ *
+ * @param {object} req      Express request (must have gone through requireCompanyAccess)
+ * @param {object} dbReq    mssql request object (for adding inputs)
+ * @param {string[]} conds  Array of SQL conditions to push into
+ * @param {string} col      The table-qualified ProjectId column, e.g. 'd.ProjectId'
+ */
+function addProjectScope(req, dbReq, conds, col) {
+  if (req.isAdmin) return;
+  const accessIds = req.accessibleProjectIds || req.guestProjectIds;
+  if (req.companyId) {
+    conds.push(`${col} IN (SELECT Id FROM dbo.Projects WHERE CompanyId = @_scopeCompanyId)`);
+    dbReq.input('_scopeCompanyId', sql.Int, req.companyId);
+  } else if (accessIds && accessIds.length > 0) {
+    const ph = accessIds.map((_, i) => `@_scopePid${i}`).join(',');
+    accessIds.forEach((id, i) => { dbReq.input(`_scopePid${i}`, sql.Int, id); });
+    conds.push(`${col} IN (${ph})`);
+  } else {
+    conds.push('1 = 0');
+  }
+}
+
+module.exports = { requirePermission, requireCompanyAccess, hasAccess, LEVEL_HIERARCHY, addProjectScope };

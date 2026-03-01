@@ -44,34 +44,54 @@ router.get('/', requirePermission('projects', 'view'), async (req, res) => {
   try {
     const pool = await getPool();
 
-    const projectsRequest = pool.request();
-    let projectsQuery = `SELECT p.Id, p.ProjectNumber, p.Plant, p.Engineer, p.Customer, p.State, p.Manager, p.ContractNumber, p.ResubmittalTime, p.ReviewTime, p.DocumentNumberPrefix, p.ProjectTypeId, p.CompanyId, p.ScheduleReplannedColor, p.ScheduleBaselineColor, pt.Name AS ProjectType, c.CompanyName AS Company, p.CreatedBy, p.ModifiedBy, p.CreatedDate, p.ModifiedDate 
-       FROM dbo.Projects p 
-       LEFT JOIN dbo.ProjectTypes pt ON p.ProjectTypeId = pt.Id 
+    const baseQuery = `SELECT p.Id, p.ProjectNumber, p.Plant, p.Engineer, p.Customer, p.State, p.Manager, p.ContractNumber, p.ResubmittalTime, p.ReviewTime, p.DocumentNumberPrefix, p.ProjectTypeId, p.CompanyId, p.ScheduleReplannedColor, p.ScheduleBaselineColor, pt.Name AS ProjectType, c.CompanyName AS Company, p.CreatedBy, p.ModifiedBy, p.CreatedDate, p.ModifiedDate
+       FROM dbo.Projects p
+       LEFT JOIN dbo.ProjectTypes pt ON p.ProjectTypeId = pt.Id
        LEFT JOIN dbo.Companies c ON p.CompanyId = c.Id`;
-    if (!req.isAdmin && req.companyId) {
-      projectsQuery += ' WHERE p.CompanyId = @companyId';
-      projectsRequest.input('companyId', sql.Int, req.companyId);
+
+    let projectsResult = { recordset: [] };
+
+    if (req.isAdmin) {
+      projectsResult = await pool.request().query(baseQuery + ' ORDER BY p.Id');
+    } else {
+      const seen = new Set();
+      projectsResult.recordset = [];
+
+      if (req.companyId) {
+        const r = await pool.request()
+          .input('companyId', sql.Int, req.companyId)
+          .query(baseQuery + ' WHERE p.CompanyId = @companyId ORDER BY p.Id');
+        for (const p of r.recordset || []) {
+          if (!seen.has(p.Id)) { seen.add(p.Id); projectsResult.recordset.push(p); }
+        }
+      }
+
+      const accessIds = req.accessibleProjectIds || req.guestProjectIds || [];
+      if (accessIds.length > 0) {
+        const placeholders = accessIds.map((_, i) => `@gid${i}`).join(',');
+        const req2 = pool.request();
+        accessIds.forEach((id, i) => { req2.input(`gid${i}`, sql.Int, id); });
+        const r = await req2.query(baseQuery + ` WHERE p.Id IN (${placeholders}) ORDER BY p.Id`);
+        for (const p of r.recordset || []) {
+          if (!seen.has(p.Id)) { seen.add(p.Id); projectsResult.recordset.push(p); }
+        }
+      }
+
+      projectsResult.recordset.sort((a, b) => a.Id - b.Id);
     }
-    projectsQuery += ' ORDER BY p.Id';
-    const projectsResult = await projectsRequest.query(projectsQuery);
 
     const projectIds = projectsResult.recordset.map(p => p.Id);
     let outagesResult = { recordset: [] };
     if (projectIds.length > 0) {
+      const placeholders = projectIds.map((_, i) => `@pid${i}`).join(',');
       const outagesRequest = pool.request();
-      if (!req.isAdmin && req.companyId) {
-        outagesRequest.input('companyId', sql.Int, req.companyId);
-        outagesResult = await outagesRequest.query(
-          `SELECT o.Id, o.ProjectId, o.OutageNumber, o.UnitNumber, o.BaselineStartDate, o.BaselineFinishDate, o.CurrentStartDate, o.CurrentFinishDate, o.Description, o.CreatedBy, o.ModifiedBy, o.CreatedDate, o.ModifiedDate
-           FROM dbo.Outages o JOIN dbo.Projects p ON o.ProjectId = p.Id
-           WHERE p.CompanyId = @companyId ORDER BY o.OutageNumber`
-        );
-      } else {
-        outagesResult = await outagesRequest.query(
-          'SELECT Id, ProjectId, OutageNumber, UnitNumber, BaselineStartDate, BaselineFinishDate, CurrentStartDate, CurrentFinishDate, Description, CreatedBy, ModifiedBy, CreatedDate, ModifiedDate FROM dbo.Outages ORDER BY OutageNumber'
-        );
-      }
+      projectIds.forEach((id, i) => { outagesRequest.input(`pid${i}`, sql.Int, id); });
+      outagesResult = await outagesRequest.query(
+        `SELECT o.Id, o.ProjectId, o.OutageNumber, o.UnitNumber, o.BaselineStartDate, o.BaselineFinishDate, o.CurrentStartDate, o.CurrentFinishDate, o.Description, o.CreatedBy, o.ModifiedBy, o.CreatedDate, o.ModifiedDate
+         FROM dbo.Outages o
+         WHERE o.ProjectId IN (${placeholders})
+         ORDER BY o.OutageNumber`
+      );
     }
 
     const outagesByProject = {};

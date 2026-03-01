@@ -1,5 +1,6 @@
 @import "../node_modules/@syncfusion/ej2-navigations/styles/material.css";
 @import "../node_modules/@syncfusion/ej2-notifications/styles/material.css";
+@import "../node_modules/@syncfusion/ej2-pdfviewer/styles/material.css";
 
 /* App Layout */
 .app {
@@ -1153,7 +1154,7 @@
   display: flex;
   flex-direction: column;
   animation: settingsSlideIn 0.25s ease-out;
-  overflow-y: auto;
+  overflow: hidden;
 }
 
 @keyframes settingsSlideIn {
@@ -1200,8 +1201,10 @@
 }
 
 .user-settings-content {
-  padding: 0;
+  padding: 0 0 24px 0;
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .user-settings-section {
@@ -1718,5 +1721,150 @@
 .e-gantt-chart .e-preventEdit .e-left-connectorpoint-outer-div,
 .e-gantt-chart .e-preventEdit .e-right-connectorpoint-outer-div {
   display: none;
+}
+
+/* PDF Viewer Page */
+.pdfviewer-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.pdfviewer-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 16px;
+  background: #f8f9fa;
+  border-bottom: 1px solid #e0e0e0;
+  flex-shrink: 0;
+}
+
+.pdfviewer-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #1976d2;
+  background: #fff;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.pdfviewer-back-btn:hover {
+  background: #e3f2fd;
+  border-color: #90caf9;
+}
+
+.pdfviewer-doc-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #333;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pdfviewer-container {
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+}
+
+.pdfviewer-container #pdfViewer {
+  height: 100% !important;
+  width: 100% !important;
+}
+
+.pdfviewer-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 200px;
+  font-size: 14px;
+  color: #666;
+}
+
+.pdfviewer-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px;
+  margin: 16px;
+  background: #ffebee;
+  color: #c62828;
+  border-radius: 6px;
+  font-size: 14px;
+}
+
+.pdfviewer-error button {
+  padding: 6px 16px;
+  font-size: 13px;
+  cursor: pointer;
+  border: 1px solid #c62828;
+  border-radius: 4px;
+  background: #fff;
+  color: #c62828;
+}
+
+.pdfviewer-error button:hover {
+  background: #ffcdd2;
+}
+
+/* User Settings: Radio Group for Document Viewer preference */
+.user-settings-radio-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.user-settings-radio-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.user-settings-radio-option:hover {
+  border-color: #90caf9;
+  background: #fafafa;
+}
+
+.user-settings-radio-option.selected {
+  border-color: #1976d2;
+  background: #e3f2fd;
+}
+
+.user-settings-radio-option input[type="radio"] {
+  margin-top: 3px;
+  accent-color: #1976d2;
+  flex-shrink: 0;
+}
+
+.user-settings-radio-content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.user-settings-radio-label {
+  font-size: 14px;
+  font-weight: 500;
+  color: #333;
+}
+
+.user-settings-radio-desc {
+  font-size: 12px;
+  color: #777;
 }
 

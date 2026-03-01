@@ -193,7 +193,8 @@ function NotificationBell({ onNavigateToEntity, selectedProject }) {
       setUnreadCount(prev => Math.max(0, prev - 1));
     }
     if (onNavigateToEntity && notif.EntityType && notif.EntityId) {
-      onNavigateToEntity(notif.EntityType, notif.EntityId, notif.ProjectId);
+      const options = notif.NotificationType === 'ApprovalDecision' && notif.EntityType === 'Document' ? { showRejection: true } : undefined;
+      onNavigateToEntity(notif.EntityType, notif.EntityId, notif.ProjectId, options);
     }
     setShowDropdown(false);
   };

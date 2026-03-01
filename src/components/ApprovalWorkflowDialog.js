@@ -28,7 +28,7 @@ function avatarColor(id) {
   return AVATAR_COLORS[(id || 0) % AVATAR_COLORS.length];
 }
 
-function ApprovalWorkflowDialog({ isOpen, onClose, projectId, entityType, entityId, entityLabel, onWorkflowStarted }) {
+function ApprovalWorkflowDialog({ isOpen, onClose, projectId, entityType, entityId, entityLabel, onWorkflowStarted, embedded, submitDisabled, submitDisabledMessage }) {
   const [members, setMembers] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedApprovers, setSelectedApprovers] = useState([]);
@@ -162,27 +162,33 @@ function ApprovalWorkflowDialog({ isOpen, onClose, projectId, entityType, entity
 
   if (!isOpen) return null;
 
-  return (
-    <div className="rfi-modal-overlay" onClick={onClose} style={{ zIndex: 10001 }}>
-      <div className="rfi-modal" style={{ width: '620px', maxWidth: '95vw', maxHeight: '92vh', display: 'flex', flexDirection: 'column' }} onClick={(e) => e.stopPropagation()}>
-        <div className="rfi-modal-window-btns">
-          <button className="rfi-modal-close" onClick={onClose}>&times;</button>
-        </div>
-
-        <div className="rfi-modal-header">
-          <span className="rfi-header-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <Users size={18} />
-            Submit for Approval
-          </span>
-        </div>
-
-        {entityLabel && (
-          <div style={{ margin: '8px 24px 0', padding: '8px 14px', background: '#f5f7fa', borderRadius: '6px', border: '1px solid #e0e0e0', fontSize: '13px', color: '#555' }}>
+  const content = (
+    <>
+        {!embedded && (
+          <>
+            <div className="rfi-modal-window-btns">
+              <button className="rfi-modal-close" onClick={onClose}>&times;</button>
+            </div>
+            <div className="rfi-modal-header">
+              <span className="rfi-header-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <Users size={18} />
+                Submit for Approval
+              </span>
+            </div>
+            {entityLabel && (
+              <div style={{ margin: '8px 24px 0', padding: '8px 14px', background: '#f5f7fa', borderRadius: '6px', border: '1px solid #e0e0e0', fontSize: '13px', color: '#555' }}>
+                {entityLabel}
+              </div>
+            )}
+          </>
+        )}
+        {embedded && entityLabel && (
+          <div style={{ marginBottom: '12px', padding: '8px 12px', background: '#f5f7fa', borderRadius: '6px', border: '1px solid #e0e0e0', fontSize: '13px', color: '#555' }}>
             {entityLabel}
           </div>
         )}
 
-        <div style={{ padding: '16px 24px', overflowY: 'auto', flex: 1 }}>
+        <div style={{ padding: embedded ? '0 0 16px 0' : '16px 24px', overflowY: 'auto', flex: 1 }}>
           {error && (
             <div style={{ padding: '8px 12px', background: '#ffebee', color: '#c62828', borderRadius: '4px', fontSize: '13px', marginBottom: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}>
               <span style={{ fontWeight: 600 }}>Error:</span> {error}
@@ -426,6 +432,11 @@ function ApprovalWorkflowDialog({ isOpen, onClose, projectId, entityType, entity
           </div>
         </div>
 
+        {(embedded && submitDisabledMessage) && (
+            <div style={{ padding: '8px 12px', marginBottom: '10px', background: '#fff3e0', color: '#e65100', borderRadius: '6px', fontSize: '13px' }}>
+              {submitDisabledMessage}
+            </div>
+          )}
         <div className="rfi-modal-footer">
           <button className="cancel-btn" onClick={onClose} disabled={submitting}>
             Cancel
@@ -433,10 +444,10 @@ function ApprovalWorkflowDialog({ isOpen, onClose, projectId, entityType, entity
           <button
             className="save-btn"
             onClick={handleSubmit}
-            disabled={submitting || selectedApprovers.length === 0}
+            disabled={submitting || selectedApprovers.length === 0 || submitDisabled}
             style={{
-              opacity: selectedApprovers.length === 0 ? 0.5 : 1,
-              background: selectedApprovers.length === 0 ? '#9e9e9e' : '#1565c0',
+              opacity: (selectedApprovers.length === 0 || submitDisabled) ? 0.5 : 1,
+              background: (selectedApprovers.length === 0 || submitDisabled) ? '#9e9e9e' : '#1565c0',
             }}
           >
             {submitting ? 'Submitting...' : (
@@ -450,6 +461,25 @@ function ApprovalWorkflowDialog({ isOpen, onClose, projectId, entityType, entity
             )}
           </button>
         </div>
+      </>
+  );
+
+  if (embedded) {
+    return (
+      <div style={{ borderTop: '1px solid #eee', marginTop: '16px', paddingTop: '16px' }}>
+        <div style={{ fontSize: '14px', fontWeight: 600, color: '#333', marginBottom: '12px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <Users size={16} />
+          Submit for Approval
+        </div>
+        {content}
+      </div>
+    );
+  }
+
+  return (
+    <div className="rfi-modal-overlay" onClick={onClose} style={{ zIndex: 10001 }}>
+      <div className="rfi-modal" style={{ width: '620px', maxWidth: '95vw', maxHeight: '92vh', display: 'flex', flexDirection: 'column' }} onClick={(e) => e.stopPropagation()}>
+        {content}
       </div>
     </div>
   );

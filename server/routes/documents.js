@@ -1,7 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
-const { requirePermission } = require('../middleware/permissions');
+const { requirePermission, addProjectScope } = require('../middleware/permissions');
+const { deleteFile } = require('../services/blobStorage');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
@@ -337,6 +338,53 @@ async function ensureTableExists() {
       }
     }
 
+    // Migration: add ReleaseDocVersionId column for blob versioning
+    const versionIdCheck = await pool.request().query(`
+      SELECT 1 AS found FROM sys.columns
+      WHERE object_id = OBJECT_ID('dbo.Documents') AND name = 'ReleaseDocVersionId'
+    `);
+    if (versionIdCheck.recordset.length === 0) {
+      await pool.request().query(`ALTER TABLE dbo.Documents ADD ReleaseDocVersionId NVARCHAR(100) NULL`);
+      console.log('Documents: added ReleaseDocVersionId column');
+    }
+
+    // Migration: add PendingApprovalDocLink and PendingApprovalVersionId for document approval workflow
+    for (const col of [
+      { name: 'PendingApprovalDocLink', def: 'NVARCHAR(500) NULL' },
+      { name: 'PendingApprovalVersionId', def: 'NVARCHAR(100) NULL' }
+    ]) {
+      const colCheck = await pool.request().query(`
+        SELECT 1 AS found FROM sys.columns
+        WHERE object_id = OBJECT_ID('dbo.Documents') AND name = '${col.name}'
+      `);
+      if (colCheck.recordset.length === 0) {
+        await pool.request().query(`ALTER TABLE dbo.Documents ADD ${col.name} ${col.def}`);
+        console.log('Documents: added', col.name, 'column');
+      }
+    }
+
+    // Ensure "Pending Approval" document status exists (for document approval workflow)
+    const pendingApprovalCheck = await pool.request()
+      .input('StatusName', sql.NVarChar(150), 'Pending Approval')
+      .query('SELECT Id FROM dbo.DocumentStatus WHERE StatusName = @StatusName');
+    if (pendingApprovalCheck.recordset.length === 0) {
+      const hasIcon = await pool.request().query(`
+        SELECT 1 AS found FROM sys.columns WHERE object_id = OBJECT_ID('dbo.DocumentStatus') AND name = 'Icon'
+      `);
+      if (hasIcon.recordset.length > 0 && hasIcon.recordset[0].found) {
+        await pool.request().query(`
+          INSERT INTO dbo.DocumentStatus (StatusName, Description, Color, State, CreatedBy, ModifiedBy, CreatedDate, ModifiedDate, Icon)
+          VALUES (N'Pending Approval', N'Document submitted for approval', N'#FFA500', N'Active', 'system', 'system', GETDATE(), GETDATE(), N'clock')
+        `);
+      } else {
+        await pool.request().query(`
+          INSERT INTO dbo.DocumentStatus (StatusName, Description, Color, State, CreatedBy, ModifiedBy, CreatedDate, ModifiedDate)
+          VALUES (N'Pending Approval', N'Document submitted for approval', N'#FFA500', N'Active', 'system', 'system', GETDATE(), GETDATE())
+        `);
+      }
+      console.log('Documents: added Pending Approval document status');
+    }
+
     // Ensure DocumentRevisionMetadata exists (for both new and existing DBs)
     const metaTableCheck2 = await pool.request().query(`SELECT OBJECT_ID('dbo.DocumentRevisionMetadata') AS tid`);
     if (!metaTableCheck2.recordset[0].tid) {
@@ -392,7 +440,8 @@ router.get('/', requirePermission('documents', 'view'), async (req, res) => {
              g.GroupNumber,
              p.DocumentNumberPrefix,
              d.DateReleased, d.DateRevised, d.ReleasedBy, d.RevisedBy,
-             d.ReleaseDocLink,
+             d.ReleaseDocLink, d.ReleaseDocVersionId,
+             d.PendingApprovalDocLink, d.PendingApprovalVersionId,
              d.PlannedHours,
              drm.RevisionType, drm.RevisionCause, drm.RevisionDocType, drm.RevisionDocNumber,
              drm.RevisionHours, drm.RevisionDescription,
@@ -423,9 +472,15 @@ router.get('/', requirePermission('documents', 'view'), async (req, res) => {
       LEFT JOIN dbo.SubmittalReturnStatus srs ON si.ReturnStatusId = srs.Id
     `;
     const request = pool.request();
+    const conditions = [];
     if (projectId) {
-      query += ' WHERE d.ProjectId = @ProjectId';
+      conditions.push('d.ProjectId = @ProjectId');
       request.input('ProjectId', sql.Int, projectId);
+    } else {
+      addProjectScope(req, request, conditions, 'd.ProjectId');
+    }
+    if (conditions.length > 0) {
+      query += ' WHERE ' + conditions.join(' AND ');
     }
     query += ' ORDER BY d.Id';
     const result = await request.query(query);
@@ -478,7 +533,7 @@ router.get('/:id/revisions', requirePermission('documents', 'view'), async (req,
       .input('originalId', sql.Int, originalId)
       .query(`
         SELECT d.Id, d.DocNumber, d.RevInternal, ds.StatusName AS DocumentStatus, ds.Color AS DocumentStatusColor, ds.Icon AS DocumentStatusIcon,
-               d.OriginalDocumentId, d.DateReleased, d.DateRevised, d.CreatedDate
+               d.OriginalDocumentId, d.ReleaseDocLink, d.ReleaseDocVersionId, d.DateReleased, d.DateRevised, d.CreatedDate
         FROM dbo.Documents d
         LEFT JOIN dbo.DocumentStatus ds ON d.DocumentStatusId = ds.Id
         WHERE d.Id = @originalId OR d.OriginalDocumentId = @originalId
@@ -1249,6 +1304,16 @@ router.post('/:id/cancel-revision', requirePermission('documents', 'edit'), asyn
 router.delete('/:id', requirePermission('documents', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
+
+    // Clean up blob storage if a release PDF exists
+    const docLookup = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('SELECT ReleaseDocLink FROM dbo.Documents WHERE Id = @id');
+    if (docLookup.recordset.length === 0) return res.status(404).json({ error: 'Document not found' });
+    if (docLookup.recordset[0].ReleaseDocLink) {
+      await deleteFile(docLookup.recordset[0].ReleaseDocLink);
+    }
+
     // Remove any submittal links first
     await pool.request().input('id', sql.Int, req.params.id)
       .query('DELETE FROM dbo.SubmittalDocuments WHERE DocumentId = @id');

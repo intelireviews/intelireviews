@@ -21,7 +21,7 @@ const WF_STATUS_CONFIG = {
   Pending: { color: '#f57c00', label: 'Pending' },
 };
 
-function ApprovalWorkflowPanel({ projectId, entityType, entityId, onStatusChange }) {
+function ApprovalWorkflowPanel({ projectId, entityType, entityId, onStatusChange, onOpenReview }) {
   const [workflow, setWorkflow] = useState(null);
   const [loading, setLoading] = useState(false);
   const [decisionComments, setDecisionComments] = useState('');
@@ -234,6 +234,28 @@ function ApprovalWorkflowPanel({ projectId, entityType, entityId, onStatusChange
         })}
       </div>
 
+      {/* View Markups link for completed workflows */}
+      {workflow.Status !== 'InProgress' && workflow.Status !== 'Pending' && onOpenReview && (
+        <div style={{ marginBottom: '12px' }}>
+          <button
+            type="button"
+            onClick={() => onOpenReview(workflow.Id)}
+            style={{
+              padding: '6px 14px', fontSize: '12px', fontWeight: 500, borderRadius: '6px',
+              border: '1px solid #7b1fa2', cursor: 'pointer', color: '#7b1fa2', background: '#f3e5f5',
+              display: 'inline-flex', alignItems: 'center', gap: '6px',
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" style={{ color: '#7b1fa2' }}>
+              <path d="M14 2H6C4.9 2 4 2.9 4 4V20C4 21.1 4.9 22 6 22H18C19.1 22 20 21.1 20 20V8L14 2Z" fill="currentColor" opacity="0.3"/>
+              <path d="M14 2V8H20" stroke="currentColor" strokeWidth="1.5"/>
+              <path d="M9 13H15M9 17H12" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+            </svg>
+            View Markups
+          </button>
+        </div>
+      )}
+
       {/* Decision Panel (for active step) */}
       {activeStep && workflow.Status === 'InProgress' && (
         <div style={{
@@ -254,6 +276,25 @@ function ApprovalWorkflowPanel({ projectId, entityType, entityId, onStatusChange
               resize: 'vertical', fontFamily: 'inherit', marginBottom: '10px',
             }}
           />
+          {onOpenReview && (
+            <div style={{ marginBottom: '10px' }}>
+              <button
+                type="button"
+                onClick={() => onOpenReview(workflow.Id)}
+                style={{
+                  padding: '6px 14px', fontSize: '12px', fontWeight: 500, borderRadius: '6px',
+                  border: '1px solid #7b1fa2', cursor: 'pointer', color: '#7b1fa2', background: '#f3e5f5',
+                  display: 'inline-flex', alignItems: 'center', gap: '6px',
+                }}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" style={{ color: '#7b1fa2' }}>
+                  <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25z" fill="currentColor" opacity="0.3"/>
+                  <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" fill="currentColor"/>
+                </svg>
+                Review &amp; Annotate PDF
+              </button>
+            </div>
+          )}
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <button
               onClick={() => handleDecision(activeStep.Id, 'Approved')}

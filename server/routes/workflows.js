@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
+const { uploadFile, downloadFileBuffer, deleteFile, streamFileToResponse } = require('../services/blobStorage');
 
 
 function getUsername(req) {
@@ -11,18 +12,32 @@ function getOid(req) {
   return req.user && req.user.oid;
 }
 
+async function getDocumentRollbackStatusId(pool, documentId) {
+  const docResult = await pool.request()
+    .input('docId', sql.Int, documentId)
+    .query('SELECT RevInternal FROM dbo.Documents WHERE Id = @docId');
+  const rev = (docResult.recordset[0]?.RevInternal || '').toUpperCase().trim();
+  const isRevision = rev.length > 0 && rev !== 'A';
+  const statusName = isRevision ? 'In Revision' : 'In Progress';
+  const statusResult = await pool.request()
+    .input('StatusName', sql.NVarChar(150), statusName)
+    .query('SELECT Id FROM dbo.DocumentStatus WHERE StatusName = @StatusName');
+  return statusResult.recordset.length > 0 ? statusResult.recordset[0].Id : null;
+}
+
 let initialized = false;
 async function ensureTables(pool) {
   if (initialized) return;
   try {
     const check = (name) => pool.request().query(`SELECT OBJECT_ID('dbo.${name}') AS tid`);
 
-    const [wf, ws, notif, ai, wal] = await Promise.all([
+    const [wf, ws, notif, ai, wal, wa] = await Promise.all([
       check('ApprovalWorkflows'),
       check('ApprovalWorkflowSteps'),
       check('Notifications'),
       check('UserActionItems'),
-      check('WorkflowAuditLog')
+      check('WorkflowAuditLog'),
+      check('WorkflowAnnotations')
     ]);
 
     if (!wf.recordset[0].tid) {
@@ -47,6 +62,21 @@ async function ensureTables(pool) {
         )
       `);
       console.log('ApprovalWorkflows: created table');
+    } else {
+      const wfColCheck = await pool.request().query(`
+        SELECT name FROM sys.columns WHERE object_id = OBJECT_ID('dbo.ApprovalWorkflows') AND name = 'PreviousDocumentStatusId'
+      `);
+      if ((wfColCheck.recordset || []).length === 0) {
+        await pool.request().query(`ALTER TABLE dbo.ApprovalWorkflows ADD PreviousDocumentStatusId INT NULL`);
+        console.log('ApprovalWorkflows: added PreviousDocumentStatusId column');
+      }
+      const snapColCheck = await pool.request().query(`
+        SELECT name FROM sys.columns WHERE object_id = OBJECT_ID('dbo.ApprovalWorkflows') AND name = 'SnapshotDocLink'
+      `);
+      if ((snapColCheck.recordset || []).length === 0) {
+        await pool.request().query(`ALTER TABLE dbo.ApprovalWorkflows ADD SnapshotDocLink NVARCHAR(500) NULL, SnapshotDocVersionId NVARCHAR(200) NULL`);
+        console.log('ApprovalWorkflows: added SnapshotDocLink, SnapshotDocVersionId columns');
+      }
     }
 
     if (!ws.recordset[0].tid) {
@@ -62,6 +92,11 @@ async function ensureTables(pool) {
           Decision NVARCHAR(50) NULL,
           DecisionDate DATETIME2 NULL,
           DecisionComments NVARCHAR(MAX) NULL,
+          RejectionMarkupJson NVARCHAR(MAX) NULL,
+          SignatureType NVARCHAR(50) NULL,
+          SignatureData NVARCHAR(MAX) NULL,
+          SignatureCertificate NVARCHAR(500) NULL,
+          SignedAt DATETIME2 NULL,
           DueDate DATE NULL,
           ReminderSent BIT NOT NULL DEFAULT 0,
           CreatedDate DATETIME2 NOT NULL DEFAULT GETDATE(),
@@ -70,6 +105,31 @@ async function ensureTables(pool) {
         )
       `);
       console.log('ApprovalWorkflowSteps: created table');
+    } else {
+      const colCheck = await pool.request().query(`
+        SELECT name FROM sys.columns WHERE object_id = OBJECT_ID('dbo.ApprovalWorkflowSteps') AND name IN ('RejectionMarkupJson','SignatureType','SignatureData','SignatureCertificate','SignedAt')
+      `);
+      const existing = (colCheck.recordset || []).map((r) => r.name);
+      if (!existing.includes('RejectionMarkupJson')) {
+        await pool.request().query(`ALTER TABLE dbo.ApprovalWorkflowSteps ADD RejectionMarkupJson NVARCHAR(MAX) NULL`);
+        console.log('ApprovalWorkflowSteps: added RejectionMarkupJson column');
+      }
+      if (!existing.includes('SignatureType')) {
+        await pool.request().query(`ALTER TABLE dbo.ApprovalWorkflowSteps ADD SignatureType NVARCHAR(50) NULL`);
+        console.log('ApprovalWorkflowSteps: added SignatureType column');
+      }
+      if (!existing.includes('SignatureData')) {
+        await pool.request().query(`ALTER TABLE dbo.ApprovalWorkflowSteps ADD SignatureData NVARCHAR(MAX) NULL`);
+        console.log('ApprovalWorkflowSteps: added SignatureData column');
+      }
+      if (!existing.includes('SignatureCertificate')) {
+        await pool.request().query(`ALTER TABLE dbo.ApprovalWorkflowSteps ADD SignatureCertificate NVARCHAR(500) NULL`);
+        console.log('ApprovalWorkflowSteps: added SignatureCertificate column');
+      }
+      if (!existing.includes('SignedAt')) {
+        await pool.request().query(`ALTER TABLE dbo.ApprovalWorkflowSteps ADD SignedAt DATETIME2 NULL`);
+        console.log('ApprovalWorkflowSteps: added SignedAt column');
+      }
     }
 
     if (!notif.recordset[0].tid) {
@@ -134,6 +194,23 @@ async function ensureTables(pool) {
         )
       `);
       console.log('WorkflowAuditLog: created table');
+    }
+
+    if (!wa.recordset[0].tid) {
+      await pool.request().query(`
+        CREATE TABLE dbo.WorkflowAnnotations (
+          Id INT IDENTITY(1,1) PRIMARY KEY,
+          WorkflowId INT NOT NULL,
+          DocumentId INT NOT NULL,
+          AnnotationBlobLink NVARCHAR(500) NOT NULL,
+          AnnotationBlobVersionId NVARCHAR(100) NULL,
+          CreatedDate DATETIME2 NOT NULL DEFAULT GETDATE(),
+          ModifiedDate DATETIME2 NOT NULL DEFAULT GETDATE(),
+          CONSTRAINT FK_WA_Workflow FOREIGN KEY (WorkflowId) REFERENCES dbo.ApprovalWorkflows(Id) ON DELETE CASCADE,
+          CONSTRAINT UQ_WA_WorkflowDoc UNIQUE (WorkflowId, DocumentId)
+        )
+      `);
+      console.log('WorkflowAnnotations: created table');
     }
 
     initialized = true;
@@ -261,7 +338,10 @@ router.get('/:id', async (req, res) => {
 
     const stepsResult = await pool.request()
       .input('id', sql.Int, parseInt(id, 10))
-      .query('SELECT * FROM dbo.ApprovalWorkflowSteps WHERE WorkflowId = @id ORDER BY StepOrder, Id');
+      .query(`SELECT s.*, m.Email AS ApproverEmail
+              FROM dbo.ApprovalWorkflowSteps s
+              LEFT JOIN dbo.Members m ON s.ApproverMemberId = m.Id
+              WHERE s.WorkflowId = @id ORDER BY s.StepOrder, s.Id`);
 
     const auditResult = await pool.request()
       .input('id', sql.Int, parseInt(id, 10))
@@ -294,11 +374,40 @@ router.post('/', async (req, res) => {
       return res.status(400).json({ error: 'At least one approval step is required' });
     }
 
+    // Document workflow: require a pending PDF and capture rollback status based on RevInternal
+    let previousDocumentStatusId = null;
+    let snapshotDocLink = null;
+    let snapshotDocVersionId = null;
+    if (entityType === 'Document') {
+      const docCheck = await pool.request()
+        .input('entityId', sql.Int, parseInt(entityId, 10))
+        .query('SELECT Id, PendingApprovalDocLink, PendingApprovalVersionId FROM dbo.Documents WHERE Id = @entityId');
+      if (docCheck.recordset.length === 0) {
+        return res.status(404).json({ error: 'Document not found' });
+      }
+      if (!docCheck.recordset[0].PendingApprovalDocLink) {
+        return res.status(400).json({ error: 'Document must have a pending PDF (upload for approval first)' });
+      }
+      snapshotDocLink = docCheck.recordset[0].PendingApprovalDocLink;
+      snapshotDocVersionId = docCheck.recordset[0].PendingApprovalVersionId || null;
+      previousDocumentStatusId = await getDocumentRollbackStatusId(pool, parseInt(entityId, 10));
+    }
+
     const currentMember = await getCurrentMember(pool, oid);
     const initiatorName = currentMember ? currentMember.DisplayName : username;
     const initiatorMemberId = currentMember ? currentMember.Id : null;
 
-    // Cancel any existing active workflow for this entity
+    // Cancel any existing active workflow for this entity (and clean up their annotation blobs)
+    const prevActiveWfs = await pool.request()
+      .input('entityType', sql.NVarChar(50), entityType)
+      .input('entityId', sql.Int, entityId)
+      .query(`
+        SELECT Id FROM dbo.ApprovalWorkflows
+        WHERE EntityType = @entityType AND EntityId = @entityId AND Status IN ('Pending', 'InProgress')
+      `);
+    for (const prevWf of prevActiveWfs.recordset) {
+      await cleanupAnnotationBlobs(pool, prevWf.Id);
+    }
     await pool.request()
       .input('entityType', sql.NVarChar(50), entityType)
       .input('entityId', sql.Int, entityId)
@@ -319,12 +428,15 @@ router.post('/', async (req, res) => {
       .input('dueDate', sql.Date, dueDate || null)
       .input('comments', sql.NVarChar(sql.MAX), comments || null)
       .input('username', sql.NVarChar(100), username)
+      .input('previousDocumentStatusId', sql.Int, previousDocumentStatusId)
+      .input('snapshotDocLink', sql.NVarChar(500), snapshotDocLink)
+      .input('snapshotDocVersionId', sql.NVarChar(200), snapshotDocVersionId)
       .query(`
         INSERT INTO dbo.ApprovalWorkflows
-          (ProjectId, EntityType, EntityId, Status, InitiatedByMemberId, InitiatedByName, DueDate, Comments, CreatedBy, ModifiedBy)
+          (ProjectId, EntityType, EntityId, Status, InitiatedByMemberId, InitiatedByName, DueDate, Comments, PreviousDocumentStatusId, SnapshotDocLink, SnapshotDocVersionId, CreatedBy, ModifiedBy)
         OUTPUT INSERTED.*
         VALUES
-          (@projectId, @entityType, @entityId, 'InProgress', @initiatorMemberId, @initiatorName, @dueDate, @comments, @username, @username)
+          (@projectId, @entityType, @entityId, 'InProgress', @initiatorMemberId, @initiatorName, @dueDate, @comments, @previousDocumentStatusId, @snapshotDocLink, @snapshotDocVersionId, @username, @username)
       `);
     const workflow = wfResult.recordset[0];
 
@@ -359,6 +471,7 @@ router.post('/', async (req, res) => {
       const createdStep = stepResult.recordset[0];
 
       if (isFirst) {
+        const actionUrl = entityType === 'Document' ? `/projects/${projectId}/documents?approveDoc=${entityId}` : null;
         await createNotification(pool, {
           recipientMemberId: approver.Id,
           recipientOid: approver.AzureAdOid,
@@ -368,9 +481,9 @@ router.post('/', async (req, res) => {
           entityId,
           workflowId: workflow.Id,
           stepId: createdStep.Id,
-          title: `Approval requested: ${entityType} #${entityId}`,
+          title: entityType === 'Document' ? `Document approval requested: #${entityId}` : `Approval requested: ${entityType} #${entityId}`,
           message: `${initiatorName} has requested your approval.`,
-          actionUrl: null
+          actionUrl
         });
 
         await createActionItem(pool, {
@@ -382,7 +495,7 @@ router.post('/', async (req, res) => {
           workflowId: workflow.Id,
           stepId: createdStep.Id,
           actionType: 'PendingResponse',
-          title: `Approve ${entityType} #${entityId}`,
+          title: entityType === 'Document' ? `Approve document #${entityId}` : `Approve ${entityType} #${entityId}`,
           description: `${initiatorName} has submitted this for your approval.`,
           dueDate: dueDate || null,
           priority: 'Normal'
@@ -409,10 +522,27 @@ router.post('/', async (req, res) => {
         `);
     }
 
+    // Document workflow: set document status to Pending Approval (already has pending PDF)
+    if (entityType === 'Document') {
+      const pendingStatusResult = await pool.request()
+        .input('StatusName', sql.NVarChar(150), 'Pending Approval')
+        .query('SELECT Id FROM dbo.DocumentStatus WHERE StatusName = @StatusName');
+      const pendingStatusId = pendingStatusResult.recordset.length > 0 ? pendingStatusResult.recordset[0].Id : null;
+      if (pendingStatusId != null) {
+        await pool.request()
+          .input('entityId', sql.Int, entityId)
+          .input('DocumentStatusId', sql.Int, pendingStatusId)
+          .query('UPDATE dbo.Documents SET DocumentStatusId = @DocumentStatusId, ModifiedDate = GETDATE() WHERE Id = @entityId');
+      }
+    }
+
     // Return full workflow with steps
     const fullResult = await pool.request()
       .input('id', sql.Int, workflow.Id)
-      .query('SELECT * FROM dbo.ApprovalWorkflowSteps WHERE WorkflowId = @id ORDER BY StepOrder, Id');
+      .query(`SELECT s.*, m.Email AS ApproverEmail
+              FROM dbo.ApprovalWorkflowSteps s
+              LEFT JOIN dbo.Members m ON s.ApproverMemberId = m.Id
+              WHERE s.WorkflowId = @id ORDER BY s.StepOrder, s.Id`);
     workflow.Steps = fullResult.recordset;
 
     res.status(201).json(workflow);
@@ -430,7 +560,7 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
     const username = getUsername(req);
     const oid = getOid(req);
     const { id, stepId } = req.params;
-    const { decision, comments } = req.body;
+    const { decision, comments, rejectionMarkup, signatureData, signatureType, signatureCertificate } = req.body;
 
     if (!decision || !['Approved', 'Rejected'].includes(decision)) {
       return res.status(400).json({ error: 'decision must be Approved or Rejected' });
@@ -451,15 +581,33 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
       return res.status(400).json({ error: 'This step is not currently active' });
     }
 
-    // Update the step
+    if (decision === 'Approved') {
+      const hasMarkups = await workflowHasAnnotations(pool, parseInt(id, 10));
+      if (hasMarkups) {
+        return res.status(400).json({ error: 'Cannot approve: document has reviewer markups. Please reject with comments.' });
+      }
+    }
+
+    // Update the step (store rejection markup when rejecting; store signature when approving)
+    const markupJson = decision === 'Rejected' && rejectionMarkup != null ? (typeof rejectionMarkup === 'string' ? rejectionMarkup : JSON.stringify(rejectionMarkup)) : null;
+    const sigType = decision === 'Approved' ? (signatureType || (signatureData ? 'SigningPad' : null)) : null;
+    const sigData = decision === 'Approved' && signatureData != null ? (typeof signatureData === 'string' ? signatureData : JSON.stringify(signatureData)) : null;
+    const sigCert = decision === 'Approved' ? (signatureCertificate || null) : null;
     await pool.request()
       .input('stepId', sql.Int, step.Id)
       .input('decision', sql.NVarChar(50), decision)
       .input('comments', sql.NVarChar(sql.MAX), comments || null)
+      .input('rejectionMarkupJson', sql.NVarChar(sql.MAX), markupJson)
+      .input('signatureType', sql.NVarChar(50), sigType)
+      .input('signatureData', sql.NVarChar(sql.MAX), sigData)
+      .input('signatureCertificate', sql.NVarChar(500), sigCert)
       .query(`
         UPDATE dbo.ApprovalWorkflowSteps
         SET Status = @decision, Decision = @decision, DecisionDate = GETDATE(),
-            DecisionComments = @comments, ModifiedDate = GETDATE()
+            DecisionComments = @comments, RejectionMarkupJson = @rejectionMarkupJson,
+            SignatureType = @signatureType, SignatureData = @signatureData, SignatureCertificate = @signatureCertificate,
+            SignedAt = CASE WHEN @decision = 'Approved' AND (@signatureType IS NOT NULL OR @signatureData IS NOT NULL) THEN GETDATE() ELSE SignedAt END,
+            ModifiedDate = GETDATE()
         WHERE Id = @stepId
       `);
 
@@ -561,6 +709,50 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
             `);
         }
 
+        if (workflow.EntityType === 'Document') {
+          const docRow = await pool.request()
+            .input('entityId', sql.Int, workflow.EntityId)
+            .query(`
+              SELECT d.PendingApprovalDocLink, d.PendingApprovalVersionId, d.DocNumber, d.DocTypeId, d.ProjectId,
+                     p.CompanyId, p.DocumentNumberPrefix, g.GroupNumber AS GroupVal
+              FROM dbo.Documents d
+              JOIN dbo.Projects p ON d.ProjectId = p.Id
+              LEFT JOIN dbo.Groups g ON d.GroupId = g.Id
+              WHERE d.Id = @entityId
+            `);
+          if (docRow.recordset.length > 0 && docRow.recordset[0].PendingApprovalDocLink) {
+            const doc = docRow.recordset[0];
+            const sanitize = (str) => (str || '').replace(/[^a-zA-Z0-9-]/g, '');
+            const releaseFileName = `${sanitize(doc.DocumentNumberPrefix)}-${sanitize(doc.GroupVal)}-${sanitize(doc.DocNumber)}-${sanitize(doc.DocTypeId)}.pdf`;
+            const folderPath = `companies/${doc.CompanyId}/projects/${doc.ProjectId}/documents`;
+            try {
+              const buffer = await downloadFileBuffer(doc.PendingApprovalDocLink, doc.PendingApprovalVersionId);
+              const uploadResult = await uploadFile(Buffer.from(buffer), releaseFileName, 'application/pdf', folderPath, true);
+              if (uploadResult.success) {
+                const releasedStatusResult = await pool.request()
+                  .input('StatusName', sql.NVarChar(150), 'Released')
+                  .query('SELECT Id FROM dbo.DocumentStatus WHERE StatusName = @StatusName');
+                const releasedStatusId = releasedStatusResult.recordset.length > 0 ? releasedStatusResult.recordset[0].Id : null;
+                await pool.request()
+                  .input('entityId', sql.Int, workflow.EntityId)
+                  .input('ReleaseDocLink', sql.NVarChar(500), uploadResult.url)
+                  .input('ReleaseDocVersionId', sql.NVarChar(100), uploadResult.versionId || null)
+                  .input('ReleasedBy', sql.NVarChar(100), username)
+                  .input('DocumentStatusId', sql.Int, releasedStatusId)
+                  .query(`
+                    UPDATE dbo.Documents
+                    SET ReleaseDocLink = @ReleaseDocLink, ReleaseDocVersionId = @ReleaseDocVersionId,
+                        DateReleased = GETDATE(), ReleasedBy = @ReleasedBy, DocumentStatusId = @DocumentStatusId,
+                        PendingApprovalDocLink = NULL, PendingApprovalVersionId = NULL, ModifiedDate = GETDATE()
+                    WHERE Id = @entityId
+                  `);
+              }
+            } catch (promoteErr) {
+              console.error('Document promote pending->released error:', promoteErr);
+            }
+          }
+        }
+
         // Notify initiator
         if (workflow.InitiatedByMemberId) {
           const initiatorResult = await pool.request()
@@ -617,11 +809,51 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
           `);
       }
 
+      if (workflow.EntityType === 'Document') {
+        let rollbackStatusId = workflow.PreviousDocumentStatusId;
+        if (rollbackStatusId == null) {
+          const inProgressStatusResult = await pool.request()
+            .input('StatusName', sql.NVarChar(150), 'In Progress')
+            .query('SELECT Id FROM dbo.DocumentStatus WHERE StatusName = @StatusName');
+          rollbackStatusId = inProgressStatusResult.recordset.length > 0 ? inProgressStatusResult.recordset[0].Id : null;
+        }
+        if (rollbackStatusId != null) {
+          await pool.request()
+            .input('entityId', sql.Int, workflow.EntityId)
+            .input('DocumentStatusId', sql.Int, rollbackStatusId)
+            .query('UPDATE dbo.Documents SET DocumentStatusId = @DocumentStatusId, PendingApprovalDocLink = NULL, PendingApprovalVersionId = NULL, ModifiedDate = GETDATE() WHERE Id = @entityId');
+        }
+        if (workflow.InitiatedByMemberId) {
+          const initiatorOidResult = await pool.request()
+            .input('memberId', sql.Int, workflow.InitiatedByMemberId)
+            .query('SELECT AzureAdOid FROM dbo.Members WHERE Id = @memberId');
+          const initiatorOid = initiatorOidResult.recordset[0]?.AzureAdOid || null;
+          await createActionItem(pool, {
+            assigneeMemberId: workflow.InitiatedByMemberId,
+            assigneeOid: initiatorOid,
+            projectId: workflow.ProjectId,
+            entityType: 'Document',
+            entityId: workflow.EntityId,
+            workflowId: workflow.Id,
+            stepId: null,
+            actionType: 'Resubmit',
+            title: `Document #${workflow.EntityId} was rejected — resubmit PDF`,
+            description: `${deciderName}: ${comments || 'No comments provided.'}`,
+            dueDate: null,
+            priority: 'Normal'
+          });
+        }
+      }
+
       // Notify initiator (notification only, no task)
       if (workflow.InitiatedByMemberId) {
         const initiatorResult = await pool.request()
           .input('memberId', sql.Int, workflow.InitiatedByMemberId)
           .query('SELECT AzureAdOid FROM dbo.Members WHERE Id = @memberId');
+
+        const rejectionActionUrl = workflow.EntityType === 'Document'
+          ? `/projects/${workflow.ProjectId}/documents?approveDoc=${workflow.EntityId}&showRejection=1`
+          : null;
 
         await createNotification(pool, {
           recipientMemberId: workflow.InitiatedByMemberId,
@@ -632,7 +864,8 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
           entityId: workflow.EntityId,
           workflowId: workflow.Id,
           title: `${workflow.EntityType} #${workflow.EntityId} has been rejected`,
-          message: `${deciderName}: ${comments || 'No comments provided.'}`
+          message: `${deciderName}: ${comments || 'No comments provided.'}`,
+          actionUrl: rejectionActionUrl
         });
       }
 
@@ -650,7 +883,10 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
       .query('SELECT * FROM dbo.ApprovalWorkflows WHERE Id = @id');
     const updatedSteps = await pool.request()
       .input('id', sql.Int, parseInt(id, 10))
-      .query('SELECT * FROM dbo.ApprovalWorkflowSteps WHERE WorkflowId = @id ORDER BY StepOrder, Id');
+      .query(`SELECT s.*, m.Email AS ApproverEmail
+              FROM dbo.ApprovalWorkflowSteps s
+              LEFT JOIN dbo.Members m ON s.ApproverMemberId = m.Id
+              WHERE s.WorkflowId = @id ORDER BY s.StepOrder, s.Id`);
     const result = updatedWf.recordset[0];
     result.Steps = updatedSteps.recordset;
 
@@ -698,7 +934,10 @@ router.post('/:id/cancel', async (req, res) => {
         WHERE WorkflowId = @workflowId AND Status = 'Open'
       `);
 
-    // Revert ECR status to Draft
+    // Clean up annotation blobs for cancelled workflow
+    await cleanupAnnotationBlobs(pool, parseInt(id, 10));
+
+    // Revert entity status: ECR -> Draft, Document -> In Progress
     const wfResult = await pool.request()
       .input('id', sql.Int, parseInt(id, 10))
       .query('SELECT * FROM dbo.ApprovalWorkflows WHERE Id = @id');
@@ -714,6 +953,16 @@ router.post('/:id/cancel', async (req, res) => {
             WHERE Id = @entityId
           `);
       }
+      if (wf.EntityType === 'Document') {
+        const rollbackStatusId = wf.PreviousDocumentStatusId
+          || await getDocumentRollbackStatusId(pool, wf.EntityId);
+        if (rollbackStatusId != null) {
+          await pool.request()
+            .input('entityId', sql.Int, wf.EntityId)
+            .input('DocumentStatusId', sql.Int, rollbackStatusId)
+            .query('UPDATE dbo.Documents SET DocumentStatusId = @DocumentStatusId, PendingApprovalDocLink = NULL, PendingApprovalVersionId = NULL, ModifiedDate = GETDATE() WHERE Id = @entityId');
+        }
+      }
     }
 
     await logAudit(pool, {
@@ -725,6 +974,261 @@ router.post('/:id/cancel', async (req, res) => {
     res.json({ success: true });
   } catch (err) {
     console.error('POST /api/workflows/:id/cancel error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── Annotation merge utility ───
+function mergeAnnotationsByAuthor(existing, incoming, authorName) {
+  const merged = { pdfAnnotation: {} };
+  const allPageKeys = new Set([
+    ...Object.keys(existing.pdfAnnotation || {}),
+    ...Object.keys(incoming.pdfAnnotation || {})
+  ]);
+  for (const pageKey of allPageKeys) {
+    const existingAnnots = existing.pdfAnnotation?.[pageKey]?.shapeAnnotation || [];
+    const incomingAnnots = incoming.pdfAnnotation?.[pageKey]?.shapeAnnotation || [];
+    const others = (Array.isArray(existingAnnots) ? existingAnnots : Object.values(existingAnnots))
+      .filter(a => a.title !== authorName);
+    const mine = (Array.isArray(incomingAnnots) ? incomingAnnots : Object.values(incomingAnnots))
+      .filter(a => a.title === authorName);
+    const combined = [...others, ...mine];
+    if (combined.length > 0) {
+      merged.pdfAnnotation[pageKey] = { shapeAnnotation: combined };
+    }
+  }
+  return merged;
+}
+
+// ─── Annotation blob cleanup helper ───
+async function cleanupAnnotationBlobs(pool, workflowId) {
+  try {
+    const rows = await pool.request()
+      .input('workflowId', sql.Int, workflowId)
+      .query('SELECT AnnotationBlobLink FROM dbo.WorkflowAnnotations WHERE WorkflowId = @workflowId');
+    for (const row of rows.recordset) {
+      if (row.AnnotationBlobLink) {
+        await deleteFile(row.AnnotationBlobLink).catch(err =>
+          console.error('cleanupAnnotationBlobs deleteFile error:', err.message)
+        );
+      }
+    }
+    await pool.request()
+      .input('workflowId', sql.Int, workflowId)
+      .query('DELETE FROM dbo.WorkflowAnnotations WHERE WorkflowId = @workflowId');
+  } catch (err) {
+    console.error('cleanupAnnotationBlobs error:', err);
+  }
+}
+
+// ─── Helper: check if a workflow has any non-empty annotations for any document ───
+async function workflowHasAnnotations(pool, workflowId) {
+  const rows = await pool.request()
+    .input('workflowId', sql.Int, workflowId)
+    .query('SELECT AnnotationBlobLink, AnnotationBlobVersionId FROM dbo.WorkflowAnnotations WHERE WorkflowId = @workflowId');
+  for (const row of rows.recordset) {
+    if (!row.AnnotationBlobLink) continue;
+    try {
+      const buf = await downloadFileBuffer(row.AnnotationBlobLink, row.AnnotationBlobVersionId);
+      const json = JSON.parse(buf.toString('utf-8'));
+      const pages = json?.pdfAnnotation;
+      if (pages && typeof pages === 'object') {
+        for (const pageKey of Object.keys(pages)) {
+          const annots = pages[pageKey]?.shapeAnnotation || pages[pageKey];
+          const arr = Array.isArray(annots) ? annots : (annots ? Object.values(annots) : []);
+          if (arr.length > 0) return true;
+        }
+      }
+    } catch (_) { /* blob unreadable, treat as no annotations */ }
+  }
+  return false;
+}
+
+// ─── GET /api/workflows/:id/snapshot/download ───
+router.get('/:id/snapshot/download', async (req, res) => {
+  try {
+    const pool = await getPool();
+    await ensureTables(pool);
+    const result = await pool.request()
+      .input('id', sql.Int, parseInt(req.params.id, 10))
+      .query('SELECT SnapshotDocLink, SnapshotDocVersionId, EntityType, EntityId FROM dbo.ApprovalWorkflows WHERE Id = @id');
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: 'Workflow not found' });
+    }
+    let docLink = result.recordset[0].SnapshotDocLink;
+    let versionId = result.recordset[0].SnapshotDocVersionId || null;
+
+    if (!docLink && result.recordset[0].EntityType === 'Document') {
+      const docResult = await pool.request()
+        .input('docId', sql.Int, result.recordset[0].EntityId)
+        .query('SELECT PendingApprovalDocLink, PendingApprovalVersionId, ReleaseDocLink, ReleaseDocVersionId FROM dbo.Documents WHERE Id = @docId');
+      if (docResult.recordset.length > 0) {
+        const doc = docResult.recordset[0];
+        docLink = doc.PendingApprovalDocLink || doc.ReleaseDocLink || null;
+        versionId = doc.PendingApprovalDocLink ? (doc.PendingApprovalVersionId || null) : (doc.ReleaseDocVersionId || null);
+      }
+    }
+
+    if (!docLink) {
+      return res.status(404).json({ error: 'No PDF available for this workflow' });
+    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline');
+    await streamFileToResponse(docLink, res, versionId);
+  } catch (err) {
+    console.error('Workflow snapshot download error:', err);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ─── GET /api/workflows/:id/documents/:docId/annotations/exists ───
+router.get('/:id/documents/:docId/annotations/exists', async (req, res) => {
+  try {
+    const pool = await getPool();
+    await ensureTables(pool);
+    const workflowId = parseInt(req.params.id, 10);
+    const documentId = parseInt(req.params.docId, 10);
+
+    const result = await pool.request()
+      .input('workflowId', sql.Int, workflowId)
+      .input('documentId', sql.Int, documentId)
+      .query('SELECT AnnotationBlobLink, AnnotationBlobVersionId FROM dbo.WorkflowAnnotations WHERE WorkflowId = @workflowId AND DocumentId = @documentId');
+
+    if (result.recordset.length === 0 || !result.recordset[0].AnnotationBlobLink) {
+      return res.json({ hasAnnotations: false });
+    }
+
+    const row = result.recordset[0];
+    try {
+      const buf = await downloadFileBuffer(row.AnnotationBlobLink, row.AnnotationBlobVersionId);
+      const json = JSON.parse(buf.toString('utf-8'));
+      const pages = json?.pdfAnnotation;
+      if (pages && typeof pages === 'object') {
+        for (const pageKey of Object.keys(pages)) {
+          const annots = pages[pageKey]?.shapeAnnotation || pages[pageKey];
+          const arr = Array.isArray(annots) ? annots : (annots ? Object.values(annots) : []);
+          if (arr.length > 0) return res.json({ hasAnnotations: true });
+        }
+      }
+    } catch (_) { /* blob unreadable */ }
+
+    res.json({ hasAnnotations: false });
+  } catch (err) {
+    console.error('GET annotations/exists error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── GET /api/workflows/:id/documents/:docId/annotations ───
+router.get('/:id/documents/:docId/annotations', async (req, res) => {
+  try {
+    const pool = await getPool();
+    await ensureTables(pool);
+    const workflowId = parseInt(req.params.id, 10);
+    const documentId = parseInt(req.params.docId, 10);
+
+    const result = await pool.request()
+      .input('workflowId', sql.Int, workflowId)
+      .input('documentId', sql.Int, documentId)
+      .query('SELECT AnnotationBlobLink, AnnotationBlobVersionId FROM dbo.WorkflowAnnotations WHERE WorkflowId = @workflowId AND DocumentId = @documentId');
+
+    if (result.recordset.length === 0 || !result.recordset[0].AnnotationBlobLink) {
+      return res.json({ pdfAnnotation: {} });
+    }
+
+    const row = result.recordset[0];
+    const buffer = await downloadFileBuffer(row.AnnotationBlobLink, row.AnnotationBlobVersionId);
+    const json = JSON.parse(buffer.toString('utf-8'));
+    res.json(json);
+  } catch (err) {
+    console.error('GET annotations error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// ─── POST /api/workflows/:id/documents/:docId/annotations ───
+router.post('/:id/documents/:docId/annotations', async (req, res) => {
+  try {
+    const pool = await getPool();
+    await ensureTables(pool);
+    const oid = getOid(req);
+    const workflowId = parseInt(req.params.id, 10);
+    const documentId = parseInt(req.params.docId, 10);
+    const { annotations } = req.body;
+
+    if (!annotations) {
+      return res.status(400).json({ error: 'annotations payload is required' });
+    }
+
+    const currentMember = await getCurrentMember(pool, oid);
+    const authorName = currentMember ? currentMember.Email : getUsername(req);
+
+    const incoming = typeof annotations === 'string' ? JSON.parse(annotations) : annotations;
+
+    // Fetch existing annotation blob (if any)
+    const existingRow = await pool.request()
+      .input('workflowId', sql.Int, workflowId)
+      .input('documentId', sql.Int, documentId)
+      .query('SELECT Id, AnnotationBlobLink, AnnotationBlobVersionId FROM dbo.WorkflowAnnotations WHERE WorkflowId = @workflowId AND DocumentId = @documentId');
+
+    let existing = { pdfAnnotation: {} };
+    if (existingRow.recordset.length > 0 && existingRow.recordset[0].AnnotationBlobLink) {
+      try {
+        const buf = await downloadFileBuffer(existingRow.recordset[0].AnnotationBlobLink, existingRow.recordset[0].AnnotationBlobVersionId);
+        existing = JSON.parse(buf.toString('utf-8'));
+      } catch (_) { /* start fresh if blob read fails */ }
+    }
+
+    const merged = mergeAnnotationsByAuthor(existing, incoming, authorName);
+
+    // Determine blob path from workflow's project
+    const wfRow = await pool.request()
+      .input('workflowId', sql.Int, workflowId)
+      .query(`
+        SELECT w.ProjectId, p.CompanyId
+        FROM dbo.ApprovalWorkflows w
+        JOIN dbo.Projects p ON w.ProjectId = p.Id
+        WHERE w.Id = @workflowId
+      `);
+    if (wfRow.recordset.length === 0) {
+      return res.status(404).json({ error: 'Workflow not found' });
+    }
+    const { ProjectId, CompanyId } = wfRow.recordset[0];
+    const blobPath = `companies/${CompanyId}/projects/${ProjectId}/workflows/${workflowId}`;
+    const fileName = `doc-${documentId}-annotations.json`;
+
+    const buffer = Buffer.from(JSON.stringify(merged), 'utf-8');
+    const uploadResult = await uploadFile(buffer, fileName, 'application/json', blobPath, true);
+    if (!uploadResult.success) {
+      return res.status(500).json({ error: 'Failed to upload annotation blob' });
+    }
+
+    // UPSERT WorkflowAnnotations row
+    if (existingRow.recordset.length > 0) {
+      await pool.request()
+        .input('id', sql.Int, existingRow.recordset[0].Id)
+        .input('blobLink', sql.NVarChar(500), uploadResult.url)
+        .input('versionId', sql.NVarChar(100), uploadResult.versionId || null)
+        .query(`
+          UPDATE dbo.WorkflowAnnotations
+          SET AnnotationBlobLink = @blobLink, AnnotationBlobVersionId = @versionId, ModifiedDate = GETDATE()
+          WHERE Id = @id
+        `);
+    } else {
+      await pool.request()
+        .input('workflowId', sql.Int, workflowId)
+        .input('documentId', sql.Int, documentId)
+        .input('blobLink', sql.NVarChar(500), uploadResult.url)
+        .input('versionId', sql.NVarChar(100), uploadResult.versionId || null)
+        .query(`
+          INSERT INTO dbo.WorkflowAnnotations (WorkflowId, DocumentId, AnnotationBlobLink, AnnotationBlobVersionId)
+          VALUES (@workflowId, @documentId, @blobLink, @versionId)
+        `);
+    }
+
+    res.json({ success: true });
+  } catch (err) {
+    console.error('POST annotations error:', err);
     res.status(500).json({ error: err.message });
   }
 });

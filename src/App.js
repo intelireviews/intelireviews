@@ -38,6 +38,7 @@ import NotificationBell from './components/NotificationBell';
 import ActionItemsList from './components/ActionItemsList';
 import SubscriptionGate from './components/SubscriptionGate';
 import SystemMonitor from './components/SystemMonitor';
+import PDFViewer from './components/PDFViewer';
 import { MsalProvider, AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
 import LoginButton from './components/LoginButton';
 import { AppBarComponent } from '@syncfusion/ej2-react-navigations';
@@ -123,6 +124,9 @@ function App({ instance }) {
   const [initialSubmittalId, setInitialSubmittalId] = useState(null);
   const [ecrFilterDocId, setEcrFilterDocId] = useState(null);
   const [ecrAutoEditId, setEcrAutoEditId] = useState(null);
+  const [pdfViewerDocId, setPdfViewerDocId] = useState(null);
+  const [pdfViewerDocTitle, setPdfViewerDocTitle] = useState(null);
+  const [documentUrlParams, setDocumentUrlParams] = useState(null);
 
   const handleNavigateToEcr = useCallback((docId, autoEditId) => {
     setEcrFilterDocId(docId || null);
@@ -143,6 +147,12 @@ function App({ instance }) {
     setEcrFilterDocId(null);
     setEcrAutoEditId(ecrId || null);
     setActiveTab('ecr');
+  }, []);
+
+  const handleOpenPdfViewer = useCallback((docId, docTitle) => {
+    setPdfViewerDocId(docId);
+    setPdfViewerDocTitle(docTitle || null);
+    setActiveTab('pdfviewer');
   }, []);
 
   const [expandedSections, setExpandedSections] = useState({
@@ -283,7 +293,7 @@ function App({ instance }) {
           <img src={`${process.env.PUBLIC_URL}/logo-icon.png`} alt="Inteli" className="top-bar-logo" />
           <span className="regular top-bar-title">Inteli Management System</span>
           <div className="e-appbar-spacer"></div>
-          <NotificationBell selectedProject={selectedProject} onNavigateToEntity={(entityType, entityId, projectId) => {
+          <NotificationBell selectedProject={selectedProject} onNavigateToEntity={(entityType, entityId, projectId, options) => {
             if (projectId && projectId !== selectedProject) {
               setSelectedProject(projectId);
             }
@@ -299,6 +309,14 @@ function App({ instance }) {
               setActiveTab('submittals');
             } else if (entityType === 'Document') {
               setActiveTab('documents');
+              setDocumentUrlParams({ approveDoc: entityId, showRejection: options?.showRejection, workflowStepId: options?.workflowStepId });
+              if (typeof window !== 'undefined' && window.history.replaceState) {
+                const u = new URL(window.location.href);
+                u.searchParams.set('approveDoc', String(entityId));
+                if (options?.showRejection) u.searchParams.set('showRejection', '1');
+                if (options?.workflowStepId) u.searchParams.set('workflowStepId', String(options.workflowStepId));
+                window.history.replaceState({}, '', u.pathname + u.search);
+              }
             } else if (entityType === 'Letter') {
               setActiveTab('letters');
             }
@@ -793,10 +811,12 @@ function App({ instance }) {
                   {activeTab === 'users' && 'Users (Legacy)'}
                   {activeTab === 'usercontrol' && 'User Control (Legacy)'}
                   {activeTab === 'systemmonitor' && 'System Status'}
+                  {activeTab === 'pdfviewer' && 'PDF Viewer'}
                 </h1>
           </div>
           <div className="content-body">
-            {activeTab === 'documents' && <Documents projectId={selectedProject} documentNumberPrefix={selectedProjectData?.DocumentNumberPrefix} onNavigateToEcr={handleNavigateToEcr} />}
+            {activeTab === 'documents' && <Documents projectId={selectedProject} documentNumberPrefix={selectedProjectData?.DocumentNumberPrefix} documentUrlParams={documentUrlParams} onClearDocumentUrlParams={() => setDocumentUrlParams(null)} onNavigateToEcr={handleNavigateToEcr} onOpenPdfViewer={handleOpenPdfViewer} />}
+            {activeTab === 'pdfviewer' && <PDFViewer documentId={pdfViewerDocId} documentTitle={pdfViewerDocTitle} onBack={() => setActiveTab('documents')} />}
             {activeTab === 'rfis' && <RFI key={selectedProject} projectId={selectedProject} initialRfiId={initialRfiId} onRfiOpened={() => setInitialRfiId(null)} />}
             {activeTab === 'rfistatusmgmt' && <RFIStatusMgmt key={selectedProject} projectId={selectedProject} />}
             {activeTab === 'letters' && <Letters key={selectedProject} selectedProject={selectedProjectData} />}
@@ -813,11 +833,28 @@ function App({ instance }) {
             {activeTab === 'ecrkpis' && <ECRKPIs projectId={selectedProject} onOpenEcr={handleOpenEcrFromKpis} />}
             {activeTab === 'submittalstatuses' && <SubmittalStatuses key={selectedProject} projectId={selectedProject} />}
             {activeTab === 'tasks' && <Tasks projectId={selectedProject} />}
-            {activeTab === 'mytasks' && <ActionItemsList onNavigateToEntity={(entityType, entityId) => {
+            {activeTab === 'mytasks' && <ActionItemsList onNavigateToEntity={(entityType, entityId, projectId, options) => {
+              if (projectId && projectId !== selectedProject) setSelectedProject(projectId);
               if (entityType === 'ECR') {
                 setEcrFilterDocId(null);
                 setEcrAutoEditId(entityId);
                 setActiveTab('ecr');
+              } else if (entityType === 'Document') {
+                setActiveTab('documents');
+                setDocumentUrlParams({ approveDoc: entityId, showRejection: options?.showRejection, workflowStepId: options?.workflowStepId });
+                if (typeof window !== 'undefined' && window.history.replaceState) {
+                  const u = new URL(window.location.href);
+                  u.searchParams.set('approveDoc', String(entityId));
+                  if (options?.showRejection) u.searchParams.set('showRejection', '1');
+                  if (options?.workflowStepId) u.searchParams.set('workflowStepId', String(options.workflowStepId));
+                  window.history.replaceState({}, '', u.pathname + u.search);
+                }
+              } else if (entityType === 'RFI') {
+                setInitialRfiId(entityId);
+                setActiveTab('rfis');
+              } else if (entityType === 'Submittal') {
+                setInitialSubmittalId(entityId);
+                setActiveTab('submittals');
               }
             }} />}
             {activeTab === 'ecr' && <EngineeringChangeRequest projectId={selectedProject} filterDocId={ecrFilterDocId} autoEditEcrId={ecrAutoEditId} onClearFilter={handleClearEcrFilter} onAutoEditConsumed={handleEcrAutoEditConsumed} />}

@@ -91,6 +91,38 @@ router.get('/count', async (req, res) => {
   }
 });
 
+// GET /api/action-items/entity-types (must be before /:id/dismiss)
+router.get('/entity-types', async (req, res) => {
+  try {
+    const pool = await getPool();
+    const oid = getOid(req);
+    const memberId = await getCurrentMemberId(pool, oid);
+
+    const tableCheck = await pool.request().query("SELECT OBJECT_ID('dbo.UserActionItems') AS tid");
+    if (!tableCheck.recordset[0].tid) return res.json([]);
+
+    const request = pool.request();
+    let query = 'SELECT DISTINCT EntityType FROM dbo.UserActionItems WHERE EntityType IS NOT NULL';
+
+    if (memberId) {
+      query += ' AND AssigneeMemberId = @memberId';
+      request.input('memberId', sql.Int, memberId);
+    } else if (oid) {
+      query += ' AND AssigneeOid = @oid';
+      request.input('oid', sql.NVarChar(100), oid);
+    } else {
+      return res.json([]);
+    }
+
+    query += ' ORDER BY EntityType';
+    const result = await request.query(query);
+    res.json(result.recordset.map(r => r.EntityType));
+  } catch (err) {
+    console.error('GET /api/action-items/entity-types error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // PUT /api/action-items/:id/dismiss
 router.put('/:id/dismiss', async (req, res) => {
   try {

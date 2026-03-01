@@ -57,7 +57,7 @@ router.get('/by-submittal/:submittalItemId', requirePermission('submittals', 'vi
                sd.AddedDate, sd.AddedBy, ISNULL(sd.IsRemoved, 0) AS IsRemoved,
                d.DocNumber, d.DocTitle, d.RevInternal, d.DocTypeId,
                ds.StatusName AS DocumentStatus, ds.Color AS DocumentStatusColor, ds.Icon AS DocumentStatusIcon,
-               d.ReleaseDocLink,
+               d.ReleaseDocLink, d.ReleaseDocVersionId,
                COALESCE(g.GroupNumber, d.[Group]) AS [Group],
                d.DateReleased, d.DateRevised,
                d.ReleasedBy, d.RevisedBy, d.PlannedHours,

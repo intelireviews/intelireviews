@@ -38,12 +38,30 @@ function ActionItemsList({ onNavigateToEntity }) {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(false);
   const [filter, setFilter] = useState('Open');
+  const [entityTypeFilter, setEntityTypeFilter] = useState('');
+  const [availableEntityTypes, setAvailableEntityTypes] = useState([]);
+
+  const fetchEntityTypes = useCallback(async () => {
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch(`${ACTION_API}/entity-types`, { headers });
+      if (res.ok) {
+        const data = await res.json();
+        setAvailableEntityTypes(Array.isArray(data) ? data : []);
+      }
+    } catch (err) {
+      // silent
+    }
+  }, []);
 
   const fetchItems = useCallback(async () => {
     setLoading(true);
     try {
       const headers = await getAuthHeaders();
-      const url = filter ? `${ACTION_API}?status=${filter}` : ACTION_API;
+      const params = new URLSearchParams();
+      if (filter) params.set('status', filter);
+      if (entityTypeFilter) params.set('entityType', entityTypeFilter);
+      const url = params.toString() ? `${ACTION_API}?${params.toString()}` : ACTION_API;
       const res = await fetch(url, { headers });
       if (res.ok) {
         const data = await res.json();
@@ -54,7 +72,11 @@ function ActionItemsList({ onNavigateToEntity }) {
     } finally {
       setLoading(false);
     }
-  }, [filter]);
+  }, [filter, entityTypeFilter]);
+
+  useEffect(() => {
+    fetchEntityTypes();
+  }, [fetchEntityTypes]);
 
   useEffect(() => {
     fetchItems();
@@ -72,41 +94,67 @@ function ActionItemsList({ onNavigateToEntity }) {
 
   const handleItemClick = (item) => {
     if (onNavigateToEntity && item.EntityType && item.EntityId) {
-      onNavigateToEntity(item.EntityType, item.EntityId);
+      const options = item.EntityType === 'Document' && item.ActionType === 'Resubmit' ? { showRejection: true } : undefined;
+      onNavigateToEntity(item.EntityType, item.EntityId, item.ProjectId, options);
     }
+  };
+
+  const emptyMsgParts = [filter && filter.toLowerCase(), entityTypeFilter].filter(Boolean);
+  const emptyMsg = emptyMsgParts.length ? `No ${emptyMsgParts.join(' ')} action items.` : 'No action items.';
+
+  const pillBase = {
+    padding: '5px 14px', fontSize: '12px', borderRadius: '16px', cursor: 'pointer',
+    border: '1px solid #ddd', background: '#fff', color: '#666', fontWeight: 400, transition: 'all 0.15s',
+  };
+  const pillActive = {
+    ...pillBase,
+    border: '1px solid #1976d2', background: '#e3f2fd', color: '#1565c0', fontWeight: 600,
   };
 
   return (
     <div style={{ padding: '0' }}>
       <div style={{
-        display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '16px',
-        flexWrap: 'wrap',
+        display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px',
       }}>
-        {['Open', 'Completed', 'Dismissed', ''].map(f => (
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          {['Open', 'Completed', 'Dismissed', ''].map(f => (
+            <button
+              key={f || 'all'}
+              onClick={() => setFilter(f)}
+              style={filter === f ? pillActive : pillBase}
+            >
+              {f || 'All'}
+            </button>
+          ))}
           <button
-            key={f || 'all'}
-            onClick={() => setFilter(f)}
+            onClick={fetchItems}
             style={{
-              padding: '5px 14px', fontSize: '12px', borderRadius: '16px', cursor: 'pointer',
-              border: filter === f ? '1px solid #1976d2' : '1px solid #ddd',
-              background: filter === f ? '#e3f2fd' : '#fff',
-              color: filter === f ? '#1565c0' : '#666',
-              fontWeight: filter === f ? 600 : 400,
-              transition: 'all 0.15s',
+              marginLeft: 'auto', padding: '5px 12px', fontSize: '12px', borderRadius: '4px',
+              border: '1px solid #ddd', background: '#fff', color: '#666', cursor: 'pointer',
             }}
           >
-            {f || 'All'}
+            Refresh
           </button>
-        ))}
-        <button
-          onClick={fetchItems}
-          style={{
-            marginLeft: 'auto', padding: '5px 12px', fontSize: '12px', borderRadius: '4px',
-            border: '1px solid #ddd', background: '#fff', color: '#666', cursor: 'pointer',
-          }}
-        >
-          Refresh
-        </button>
+        </div>
+        {availableEntityTypes.length > 0 && (
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+            <button
+              onClick={() => setEntityTypeFilter('')}
+              style={entityTypeFilter === '' ? pillActive : pillBase}
+            >
+              All Types
+            </button>
+            {availableEntityTypes.map(et => (
+              <button
+                key={et}
+                onClick={() => setEntityTypeFilter(et)}
+                style={entityTypeFilter === et ? pillActive : pillBase}
+              >
+                {et}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {loading && items.length === 0 && (
@@ -125,7 +173,7 @@ function ActionItemsList({ onNavigateToEntity }) {
             All caught up!
           </div>
           <div style={{ fontSize: '13px' }}>
-            No {filter ? filter.toLowerCase() : ''} action items.
+            {emptyMsg}
           </div>
         </div>
       )}

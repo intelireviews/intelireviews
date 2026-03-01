@@ -4,6 +4,11 @@ import { TreeGridComponent, ColumnsDirective as TreeColumnsDirective, ColumnDire
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
 import { RichTextEditorComponent, Inject as RTEInject, HtmlEditor, Toolbar as RTEToolbar, Link as RTELink, QuickToolbar as RTEQuickToolbar } from '@syncfusion/ej2-react-richtexteditor';
 import { sanitizeHtml } from '../utils/sanitize';
+import ApprovalWorkflowDialog from './ApprovalWorkflowDialog';
+import ApprovalWorkflowPanel from './ApprovalWorkflowPanel';
+import WorkflowHistoryPanel from './WorkflowHistoryPanel';
+import DocumentApprovalModal from './DocumentApprovalModal';
+import PDFViewer from './PDFViewer';
 import './RFI.css';
 import './Documents.css';
 import API_BASE_URL from '../config/api';
@@ -19,6 +24,7 @@ const RETURN_STATUSES_API = `${API_BASE_URL}/api/submittal-statuses`;
 const TASKS_API = `${API_BASE_URL}/api/tasks`;
 const DOC_STATUS_API = `${API_BASE_URL}/api/document-status`;
 const ECRS_API = `${API_BASE_URL}/api/ecrs`;
+const WORKFLOWS_API = `${API_BASE_URL}/api/workflows`;
 
 const DOC_ICON_OPTIONS = [
   { value: 'draft', label: 'Draft', iconClass: 'e-edit' },
@@ -190,7 +196,7 @@ const DEFAULT_CREATE_REVISION_FORM = {
   RevisionPriority: 'Normal'
 };
 
-function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefix, onNavigateToEcr }) {
+function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefix, documentUrlParams, onClearDocumentUrlParams, onNavigateToEcr, onOpenPdfViewer }) {
   const [showSubmittalModal, setShowSubmittalModal] = useState(false);
   const [selectedDocuments, setSelectedDocuments] = useState([]);
   const [selectedSubmittalItem, setSelectedSubmittalItem] = useState(null);
@@ -199,6 +205,13 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
   const [notification, setNotification] = useState(null);
   const [showReleaseModal, setShowReleaseModal] = useState(false);
   const [releaseRecord, setReleaseRecord] = useState(null);
+  const [releaseModalHasPendingPdf, setReleaseModalHasPendingPdf] = useState(false);
+  const [releaseModalTab, setReleaseModalTab] = useState('current');
+  const [showApprovalWorkflowDialog, setShowApprovalWorkflowDialog] = useState(false);
+  const [documentForApprovalWorkflow, setDocumentForApprovalWorkflow] = useState(null);
+  const [openDocumentApprovalModal, setOpenDocumentApprovalModal] = useState(null);
+  const [viewRejectionModal, setViewRejectionModal] = useState(null);
+  const [rejectionMarkupJson, setRejectionMarkupJson] = useState(null);
   const [submittalStatusColors, setSubmittalStatusColors] = useState({});
   const [returnStatusColors, setReturnStatusColors] = useState({});
   const [docStatusIcons, setDocStatusIcons] = useState({});
@@ -228,6 +241,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
   const initialLoadRef = useRef(true);
   const prevDataJsonRef = useRef(null);
   const collapsedGroupsRef = useRef([]);
+  const openedApprovalFromUrlRef = useRef(null);
 
   const showNotification = (message, type = 'error') => {
     setNotification({ message, type });
@@ -332,8 +346,12 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
         .catch(() => { /* Error handled silently */ });
       fetch(`${GROUPS_API}?projectId=${projectId || 1}`, { headers })
         .then(res => res.json())
-        .then(data => { setGroups(data); groupsRef.current = data; })
-        .catch(() => { /* Error handled silently */ });
+        .then(data => {
+          const arr = Array.isArray(data) ? data : [];
+          setGroups(arr);
+          groupsRef.current = arr;
+        })
+        .catch(() => { groupsRef.current = []; /* Error handled silently */ });
       fetch(SUBMITTAL_STATUSES_API, { headers })
         .then(res => res.json())
         .then(data => {
@@ -370,6 +388,91 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
     };
     loadLookups();
   }, [fetchDocuments, fetchSubmittals, fetchLinkableTasks, projectId]);
+
+  // Open document approval modal or view-rejection modal from URL (e.g. from notification/action item link)
+  useEffect(() => {
+    const params = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
+    const approveDoc = params.get('approveDoc');
+    const workflowStepIdParam = params.get('workflowStepId');
+    const showRejection = params.get('showRejection') === '1' || params.get('showRejection') === 'true';
+    if (!approveDoc) return;
+    const docId = parseInt(approveDoc, 10);
+    if (Number.isNaN(docId)) return;
+    const urlKey = `${approveDoc}-${showRejection}-${workflowStepIdParam || ''}`;
+    if (openedApprovalFromUrlRef.current === urlKey) return;
+    openedApprovalFromUrlRef.current = urlKey;
+    const doc = documentData.find((d) => Number(d.Id) === docId);
+    if (showRejection) {
+      setViewRejectionModal({
+        documentId: docId,
+        docNumber: doc?.DocNumber,
+        docTitle: doc?.DocTitle,
+      });
+    } else {
+      setOpenDocumentApprovalModal({
+        documentId: docId,
+        workflowStepId: workflowStepIdParam ? parseInt(workflowStepIdParam, 10) : undefined,
+        docNumber: doc?.DocNumber,
+        docTitle: doc?.DocTitle,
+        projectId: projectId ?? doc?.ProjectId,
+      });
+    }
+  }, [documentData, projectId]);
+
+  // Open approval/rejection modal from App navigation (notification or action item)
+  useEffect(() => {
+    if (!documentUrlParams || !documentUrlParams.approveDoc) return;
+    const docId = parseInt(documentUrlParams.approveDoc, 10);
+    if (Number.isNaN(docId)) return;
+    const doc = documentData.find((d) => Number(d.Id) === docId);
+    if (documentUrlParams.showRejection) {
+      setViewRejectionModal({
+        documentId: docId,
+        docNumber: doc?.DocNumber,
+        docTitle: doc?.DocTitle,
+      });
+    } else {
+      setOpenDocumentApprovalModal({
+        documentId: docId,
+        workflowStepId: documentUrlParams.workflowStepId ? parseInt(documentUrlParams.workflowStepId, 10) : undefined,
+        docNumber: doc?.DocNumber,
+        docTitle: doc?.DocTitle,
+        projectId: projectId ?? doc?.ProjectId,
+      });
+    }
+    if (onClearDocumentUrlParams) onClearDocumentUrlParams();
+  }, [documentUrlParams, documentData, projectId, onClearDocumentUrlParams]);
+
+  // Fetch rejection markup when viewing rejection feedback modal
+  useEffect(() => {
+    if (!viewRejectionModal?.documentId) {
+      setRejectionMarkupJson(null);
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const headers = await getAuthHeaders();
+        const listRes = await fetch(`${WORKFLOWS_API}?entityType=Document&entityId=${viewRejectionModal.documentId}`, { headers });
+        if (!listRes.ok || cancelled) return;
+        const list = await listRes.json();
+        const workflows = Array.isArray(list) ? list : [];
+        const rejected = workflows.find((w) => w.Status === 'Rejected');
+        const wf = rejected || workflows[0];
+        if (!wf || cancelled) return;
+        const detailRes = await fetch(`${WORKFLOWS_API}/${wf.Id}`, { headers });
+        if (!detailRes.ok || cancelled) return;
+        const detail = await detailRes.json();
+        const steps = detail.Steps || [];
+        const lastRejected = [...steps].reverse().find((s) => s.Status === 'Rejected' && s.RejectionMarkupJson);
+        if (cancelled) return;
+        setRejectionMarkupJson(lastRejected?.RejectionMarkupJson ?? null);
+      } catch (_) {
+        if (!cancelled) setRejectionMarkupJson(null);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [viewRejectionModal?.documentId]);
 
   // Filter out obsolete/cancelled documents unless toggle is on
   const filteredDocuments = useMemo(() => {
@@ -454,28 +557,52 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
     return <span style={{ color: '#999', fontStyle: 'italic' }}>Not Assigned</span>;
   };
 
-  // PDF icon template
+  const openDocInBrowser = async (docId) => {
+    try {
+      const headers = await getAuthHeaders();
+      const response = await fetch(`${API_BASE_URL}/api/upload/document/${docId}/view`, { headers });
+      const result = await response.json();
+      if (response.ok && result.url) window.open(result.url, '_blank');
+      else showNotification(result.error || 'Failed to get document URL', 'error');
+    } catch (err) {
+      showNotification('Failed to view document: ' + err.message, 'error');
+    }
+  };
+
+  const openDocInAppViewer = (docId, docTitle) => {
+    if (onOpenPdfViewer) onOpenPdfViewer(docId, docTitle);
+    else openDocInBrowser(docId);
+  };
+
+  // PDF icon template — red PDF icon opens in browser, blue viewer icon opens in-app viewer
   const pdfIconTemplate = (props) => {
     if (!props.ReleaseDocLink) return null;
-    const handleClick = async (e) => {
+    const docTitle = [props.DocNumber, props.DocTitle].filter(Boolean).join(' — ');
+    const handleBrowserClick = (e) => {
       e.stopPropagation();
-      try {
-        const headers = await getAuthHeaders();
-        const response = await fetch(`${API_BASE_URL}/api/upload/document/${props.Id}/view`, { headers });
-        const result = await response.json();
-        if (response.ok && result.url) window.open(result.url, '_blank');
-        else showNotification(result.error || 'Failed to get document URL', 'error');
-      } catch (err) {
-        showNotification('Failed to view document: ' + err.message, 'error');
-      }
+      openDocInBrowser(props.Id);
+    };
+    const handleInAppClick = (e) => {
+      e.stopPropagation();
+      openDocInAppViewer(props.Id, docTitle);
     };
     return (
-      <div onClick={handleClick} style={{ cursor: 'pointer', display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }} title="View Release PDF">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" style={{ color: '#d32f2f' }}>
-          <path d="M14 2H6C4.9 2 4 2.9 4 4V20C4 21.1 4.9 22 6 22H18C19.1 22 20 21.1 20 20V8L14 2Z" fill="currentColor" opacity="0.3"/>
-          <path d="M14 2V8H20L14 2Z" fill="currentColor"/>
-          <text x="12" y="17" fontSize="6" fontWeight="bold" fill="currentColor" textAnchor="middle">PDF</text>
-        </svg>
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '4px', height: '100%' }}>
+        <div onClick={handleBrowserClick} style={{ cursor: 'pointer', display: 'flex', alignItems: 'center' }} title="View in Browser">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" style={{ color: '#d32f2f' }}>
+            <path d="M14 2H6C4.9 2 4 2.9 4 4V20C4 21.1 4.9 22 6 22H18C19.1 22 20 21.1 20 20V8L14 2Z" fill="currentColor" opacity="0.3"/>
+            <path d="M14 2V8H20L14 2Z" fill="currentColor"/>
+            <text x="12" y="17" fontSize="6" fontWeight="bold" fill="currentColor" textAnchor="middle">PDF</text>
+          </svg>
+        </div>
+        {onOpenPdfViewer && (
+          <div onClick={handleInAppClick} style={{ cursor: 'pointer', display: 'flex', alignItems: 'center' }} title="Open in App Viewer">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" style={{ color: '#1565c0' }}>
+              <rect x="2" y="3" width="20" height="18" rx="2" stroke="currentColor" strokeWidth="2" fill="none"/>
+              <path d="M8 7h8M8 11h8M8 15h5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
+            </svg>
+          </div>
+        )}
       </div>
     );
   };
@@ -490,7 +617,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       window.open(url, '_blank');
     };
     return (
-      <div onClick={handleClick} style={{ cursor: 'pointer', display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }} title={`Open Submittal ${props.SubmittalNumber} in new tab`}>
+      <div onClick={handleClick} style={{ cursor: 'pointer', display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }} title={props.SubmittalNumber ? `Open Submittal ${props.SubmittalNumber} in new tab` : 'Open submittal in new tab'}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#1976d2" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
           <polyline points="15 3 21 3 21 9"/>
@@ -500,7 +627,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
     );
   };
 
-  // Release document handlers
+  // Release document handlers — all releases go through approval: upload to pending then Submit for Approval
   const handleReleaseDocUpload = async (file) => {
     if (!file || !releaseRecord) return;
     if (file.type !== 'application/pdf') {
@@ -508,20 +635,41 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       return;
     }
     try {
-      showNotification(`Uploading "${file.name}"...`, 'info');
+      showNotification(`Uploading "${file.name}" for approval...`, 'info');
       const formData = new FormData();
       formData.append('file', file);
+      formData.append('submitForApproval', 'true');
       const uploadHeaders = await getAuthHeadersMultipart();
       const response = await fetch(`${API_BASE_URL}/api/upload/document/${releaseRecord.Id}`, {
         method: 'POST', headers: uploadHeaders, body: formData
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Upload failed');
-      showNotification('Document released and PDF uploaded!', 'success');
-      setShowReleaseModal(false);
-      setReleaseRecord(null);
-      closeRevisionModal();
-      await fetchDocuments();
+      // Update modal state immediately so Submit for Approval enables (don't rely only on refetch)
+      const hasPending = !!(result.submitForApproval && result.url);
+      if (hasPending) {
+        setReleaseModalHasPendingPdf(true);
+        setReleaseRecord(prev => ({
+          ...prev,
+          PendingApprovalDocLink: result.url,
+          PendingApprovalVersionId: result.versionId || null,
+          DocumentStatus: 'Pending Approval',
+          DocumentStatusId: prev.DocumentStatusId,
+        }));
+      }
+      // Refetch and merge so we never lose PendingApprovalDocLink if API is slow
+      try {
+        const headers = await getAuthHeaders();
+        const docRes = await fetch(`${DOCUMENTS_API}/${releaseRecord.Id}`, { headers });
+        if (docRes.ok) {
+          const doc = await docRes.json();
+          setReleaseRecord(prev => ({
+            ...doc,
+            PendingApprovalDocLink: doc.PendingApprovalDocLink ?? prev.PendingApprovalDocLink,
+            PendingApprovalVersionId: doc.PendingApprovalVersionId ?? prev.PendingApprovalVersionId,
+          }));
+        }
+      } catch (_) { /* ignore */ }
     } catch (error) {
       showNotification('Failed to upload: ' + error.message, 'error');
     }
@@ -529,15 +677,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
 
   const handleReleaseDocView = async () => {
     if (!releaseRecord) return;
-    try {
-      const headers = await getAuthHeaders();
-      const response = await fetch(`${API_BASE_URL}/api/upload/document/${releaseRecord.Id}/view`, { headers });
-      const result = await response.json();
-      if (response.ok && result.url) window.open(result.url, '_blank');
-      else showNotification(result.error || 'Failed to get document URL', 'error');
-    } catch (err) {
-      showNotification('Failed to view document: ' + err.message, 'error');
-    }
+    openDocInBrowser(releaseRecord.Id);
   };
 
   const handleReleaseDocDelete = async () => {
@@ -549,10 +689,64 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       });
       if (!response.ok) throw new Error('Failed to delete document');
       showNotification('Release PDF deleted.', 'success');
-      setReleaseRecord(prev => ({ ...prev, ReleaseDocLink: null }));
+      setReleaseRecord(prev => ({ ...prev, ReleaseDocLink: null, DocumentStatus: 'In Progress' }));
       await fetchDocuments();
     } catch (err) {
       showNotification(err.message, 'error');
+    }
+  };
+
+  const handleCloseReleaseModal = async () => {
+    const docId = releaseRecord?.Id;
+    const needsCleanup = releaseModalHasPendingPdf && docId;
+    setShowReleaseModal(false);
+    setReleaseRecord(null);
+    setReleaseModalHasPendingPdf(false);
+    setShowApprovalWorkflowDialog(false);
+    setDocumentForApprovalWorkflow(null);
+    if (needsCleanup) {
+      try {
+        const deleteHeaders = await getAuthHeaders();
+        await fetch(`${API_BASE_URL}/api/upload/document/${docId}/pending`, {
+          method: 'DELETE', headers: deleteHeaders
+        });
+      } catch (_) { /* best-effort cleanup */ }
+      fetchDocuments();
+    }
+  };
+
+  const handleRemovePendingPdf = async () => {
+    if (!releaseRecord) return;
+    try {
+      const deleteHeaders = await getAuthHeaders();
+      const response = await fetch(`${API_BASE_URL}/api/upload/document/${releaseRecord.Id}/pending`, {
+        method: 'DELETE', headers: deleteHeaders
+      });
+      if (!response.ok) throw new Error('Failed to remove pending PDF');
+      setReleaseModalHasPendingPdf(false);
+      setReleaseRecord(prev => ({
+        ...prev,
+        PendingApprovalDocLink: null,
+        PendingApprovalVersionId: null,
+        DocumentStatus: prev.ReleaseDocLink ? prev.DocumentStatus : 'In Progress',
+      }));
+      showNotification('Pending PDF removed.', 'success');
+    } catch (err) {
+      showNotification(err.message, 'error');
+    }
+  };
+
+  const handleReleaseDocViewPending = async () => {
+    if (!releaseRecord?.Id) return;
+    try {
+      const headers = await getAuthHeaders();
+      const response = await fetch(`${API_BASE_URL}/api/upload/document/${releaseRecord.Id}/pending/download`, { headers });
+      if (!response.ok) throw new Error('Failed to load PDF');
+      const blob = await response.blob();
+      const blobUrl = URL.createObjectURL(blob);
+      window.open(blobUrl, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      showNotification(err.message || 'Failed to open PDF', 'error');
     }
   };
 
@@ -666,7 +860,14 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       }
       showNotification(msg, 'success');
       await fetchDocuments();
-      closeRevisionModal();
+      // Reopen modal in Edit mode for the new document
+      const newDocRecord = {
+        ...result.newDocument,
+        DocumentStatus: 'In Revision',
+        ...(revisionRecord?.DocumentNumberPrefix != null && { DocumentNumberPrefix: revisionRecord.DocumentNumberPrefix })
+      };
+      setRevisionRecord(newDocRecord);
+      setRevisionModalMode('edit');
     } catch (err) {
       showNotification(err.message, 'error');
     }
@@ -808,7 +1009,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
   // Dynamic toolbar: Release only when single In Progress; Edit/Update/Delete hidden when single Released/Obsolete/Cancelled; Revise/ECR hidden when any selected is In Progress
   const toolbar = useMemo(() => {
     const { count, singleStatus, hasInProgress } = gridSelectionSummary;
-    const showRelease = count === 1 && singleStatus === 'In Progress';
+    const showRelease = count === 1 && ['In Progress', 'Pending Approval', 'Released'].includes(singleStatus);
     const hideEditUpdate = count === 1 && singleStatus && ['Released', 'Obsolete', 'Cancelled'].includes(singleStatus);
     const showReviseAndEcr = count >= 1 && !hasInProgress;
     const items = [
@@ -817,7 +1018,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       ...(hideEditUpdate ? [] : ['Delete']),
       ...(hideEditUpdate ? [] : ['Update']),
       'Cancel',
-      ...(showRelease ? [{ text: 'Release Document', tooltipText: 'Release selected document with PDF', id: 'releaseDocument', prefixIcon: 'e-circle-check' }] : []),
+      ...(showRelease ? [{ text: 'Approval Workflow', tooltipText: 'Upload PDF and submit for approval workflow', id: 'releaseDocument', prefixIcon: 'e-circle-check' }] : []),
       ...(showReviseAndEcr ? [{ text: 'Revise', tooltipText: 'Create revision (Released) or edit revision metadata (In Revision)', id: 'reviseDocument', prefixIcon: 'e-edit' }] : []),
       ...(showReviseAndEcr ? [{ text: 'Eng. Change Request', tooltipText: 'Create an engineering change request for the selected document', id: 'engChangeRequest', prefixIcon: 'e-edit' }] : []),
       { text: 'Assign Submittal', id: 'assignSubmittal' },
@@ -840,7 +1041,8 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
     },
     destroy: (el) => { if (el?.ej2_instances?.[0]) el.ej2_instances[0].destroy(); },
     write: (args) => {
-      const ds = groupsRef.current.map(g => ({ Id: g.Id, GroupNumber: g.GroupNumber }));
+      const list = Array.isArray(groupsRef.current) ? groupsRef.current : [];
+      const ds = list.map(g => ({ Id: g.Id, GroupNumber: g.GroupNumber }));
       ds.unshift({ Id: null, GroupNumber: '(None)' });
       new DropDownList({
         dataSource: ds,
@@ -1010,14 +1212,12 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
         return;
       }
       const doc = selectedRecords[0];
-      if (doc.DocumentStatus === 'Released') {
-        showNotification('This document is already released. Create a revision to make changes.', 'error');
-        return;
-      }
       if (doc.DocumentStatus === 'Obsolete' || doc.DocumentStatus === 'Cancelled') {
         showNotification(`Cannot release a ${doc.DocumentStatus} document.`, 'error');
         return;
       }
+      setReleaseModalHasPendingPdf(false);
+      setReleaseModalTab(doc.DocumentStatus === 'Released' ? 'history' : 'current');
       setReleaseRecord(doc);
       setShowReleaseModal(true);
     } else if (args.item.id === 'reviseDocument') {
@@ -1615,16 +1815,20 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
         </div>
       )}
 
-      {/* Release Document Modal - higher z-index so it appears above Edit Revision modal when opened from it */}
+      {/* Approval Workflow Modal - higher z-index so it appears above Edit Revision modal when opened from it */}
       {showReleaseModal && releaseRecord && (
         <div style={{
           position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
           backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 10100,
           display: 'flex', justifyContent: 'center', alignItems: 'center'
-        }} onClick={() => { setShowReleaseModal(false); setReleaseRecord(null); }}>
+          }} onClick={handleCloseReleaseModal}>
           <div style={{
             backgroundColor: '#fff', borderRadius: '8px', padding: '0',
-            width: '460px', maxWidth: '90vw', boxShadow: '0 8px 32px rgba(0,0,0,0.3)'
+            width: '620px',
+            maxWidth: '95vw',
+            maxHeight: '92vh',
+            overflow: 'auto',
+            boxShadow: '0 8px 32px rgba(0,0,0,0.3)'
           }} onClick={(e) => e.stopPropagation()}>
             {notification && (
               <div className={`notification-banner ${notification.type}`} style={{ margin: 0, borderRadius: '8px 8px 0 0' }}>
@@ -1634,53 +1838,90 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
             )}
             <div style={{ padding: '24px' }}>
             <h3 style={{ margin: '0 0 20px 0', fontSize: '18px', color: '#333', borderBottom: '1px solid #eee', paddingBottom: '12px' }}>
-              Release Document
+              Approval Workflow
             </h3>
             <p style={{ margin: '0 0 16px 0', fontSize: '14px', color: '#555' }}>
               <strong>{releaseRecord.DocNumber}</strong> — {releaseRecord.DocTitle}
             </p>
+            {releaseRecord.DocumentStatus !== 'Released' && (
             <div style={{ 
               border: '1px solid #ccc', borderRadius: '4px', padding: '10px 12px',
               display: 'flex', alignItems: 'center', gap: '10px',
               backgroundColor: '#fafafa', marginBottom: '16px'
             }}>
-              {releaseRecord.ReleaseDocLink ? (
-                (() => {
-                  const releaseDocStatus = (releaseRecord.DocumentStatus || '').trim().replace(/\s+/g, ' ');
-                  const isReleased = releaseDocStatus === 'Released';
-                  return (
-                    <>
-                      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" style={{ color: '#d32f2f', flexShrink: 0 }}>
-                        <path d="M14 2H6C4.9 2 4 2.9 4 4V20C4 21.1 4.9 22 6 22H18C19.1 22 20 21.1 20 20V8L14 2Z" fill="currentColor" opacity="0.3"/>
-                        <path d="M14 2V8H20L14 2Z" fill="currentColor"/>
-                        <text x="12" y="17" fontSize="6" fontWeight="bold" fill="currentColor" textAnchor="middle">PDF</text>
+              {(releaseRecord.PendingApprovalDocLink || releaseModalHasPendingPdf) ? (
+                <>
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" style={{ color: '#FFA500', flexShrink: 0 }}>
+                    <path d="M14 2H6C4.9 2 4 2.9 4 4V20C4 21.1 4.9 22 6 22H18C19.1 22 20 21.1 20 20V8L14 2Z" fill="currentColor" opacity="0.3"/>
+                    <path d="M14 2V8H20L14 2Z" fill="currentColor"/>
+                    <text x="12" y="17" fontSize="6" fontWeight="bold" fill="currentColor" textAnchor="middle">PDF</text>
+                  </svg>
+                  <span style={{ fontSize: '13px', color: '#333', fontWeight: '500', flex: 1 }}>Pending PDF — choose approvers below</span>
+                  <div onClick={handleReleaseDocViewPending} style={{ cursor: 'pointer', padding: '4px' }} title="View PDF">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style={{ color: '#1976d2' }}>
+                      <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z" fill="currentColor"/>
+                    </svg>
+                  </div>
+                  {(releaseRecord.DocumentStatus || '').trim() === 'Pending Approval' && (
+                    <div
+                      onClick={() => setOpenDocumentApprovalModal({
+                        documentId: releaseRecord.Id,
+                        projectId: releaseRecord.ProjectId ?? projectId,
+                        docNumber: releaseRecord.DocNumber,
+                        docTitle: releaseRecord.DocTitle,
+                        fullScreenOnly: true,
+                      })}
+                      style={{ cursor: 'pointer', padding: '4px' }}
+                      title="Review & Annotate PDF"
+                    >
+                      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style={{ color: '#7b1fa2' }}>
+                        <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25z" fill="currentColor" opacity="0.3"/>
+                        <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 000-1.41l-2.34-2.34a1 1 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z" fill="currentColor"/>
                       </svg>
-                      <span style={{ fontSize: '13px', color: '#333', fontWeight: '500', flex: 1 }}>Release PDF Attached</span>
-                      <div onClick={handleReleaseDocView} style={{ cursor: 'pointer', padding: '4px' }} title="View PDF">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style={{ color: '#1976d2' }}>
-                          <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z" fill="currentColor"/>
-                        </svg>
-                      </div>
-                      <div onClick={() => document.getElementById('release-doc-upload')?.click()} style={{ cursor: 'pointer', padding: '4px' }} title="Replace PDF">
-                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style={{ color: '#616161' }}>
-                          <path d="M14 2H6C4.9 2 4 2.9 4 4V20C4 21.1 4.9 22 6 22H18C19.1 22 20 21.1 20 20V8L14 2Z" fill="currentColor" opacity="0.2"/>
-                          <path d="M14 2V8H20L14 2Z" fill="currentColor" opacity="0.4"/>
-                          <path d="M12 11V17M12 11L9 14M12 11L15 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
-                        </svg>
-                      </div>
-                      {!isReleased && (
-                        <div onClick={handleReleaseDocDelete} style={{ cursor: 'pointer', padding: '4px' }} title="Delete PDF">
-                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style={{ color: '#d32f2f' }}>
-                            <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" fill="currentColor"/>
-                          </svg>
-                        </div>
-                      )}
-                    </>
-                  );
-                })()
+                    </div>
+                  )}
+                  <div onClick={() => document.getElementById('release-doc-upload')?.click()} style={{ cursor: 'pointer', padding: '4px' }} title="Replace PDF">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style={{ color: '#616161' }}>
+                      <path d="M14 2H6C4.9 2 4 2.9 4 4V20C4 21.1 4.9 22 6 22H18C19.1 22 20 21.1 20 20V8L14 2Z" fill="currentColor" opacity="0.2"/>
+                      <path d="M14 2V8H20L14 2Z" fill="currentColor" opacity="0.4"/>
+                      <path d="M12 11V17M12 11L9 14M12 11L15 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                    </svg>
+                  </div>
+                  <div onClick={handleRemovePendingPdf} style={{ cursor: 'pointer', padding: '4px' }} title="Remove PDF">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style={{ color: '#d32f2f' }}>
+                      <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" fill="currentColor"/>
+                    </svg>
+                  </div>
+                </>
+              ) : releaseRecord.ReleaseDocLink ? (
+                <>
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none" style={{ color: '#d32f2f', flexShrink: 0 }}>
+                    <path d="M14 2H6C4.9 2 4 2.9 4 4V20C4 21.1 4.9 22 6 22H18C19.1 22 20 21.1 20 20V8L14 2Z" fill="currentColor" opacity="0.3"/>
+                    <path d="M14 2V8H20L14 2Z" fill="currentColor"/>
+                    <text x="12" y="17" fontSize="6" fontWeight="bold" fill="currentColor" textAnchor="middle">PDF</text>
+                  </svg>
+                  <span style={{ fontSize: '13px', color: '#333', fontWeight: '500', flex: 1 }}>Release PDF Attached</span>
+                  <div onClick={handleReleaseDocView} style={{ cursor: 'pointer', padding: '4px' }} title="View PDF">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style={{ color: '#1976d2' }}>
+                      <path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z" fill="currentColor"/>
+                    </svg>
+                  </div>
+                  <div onClick={() => document.getElementById('release-doc-upload')?.click()} style={{ cursor: 'pointer', padding: '4px' }} title="Replace PDF">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style={{ color: '#616161' }}>
+                      <path d="M14 2H6C4.9 2 4 2.9 4 4V20C4 21.1 4.9 22 6 22H18C19.1 22 20 21.1 20 20V8L14 2Z" fill="currentColor" opacity="0.2"/>
+                      <path d="M14 2V8H20L14 2Z" fill="currentColor" opacity="0.4"/>
+                      <path d="M12 11V17M12 11L9 14M12 11L15 14" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/>
+                    </svg>
+                  </div>
+                  <div onClick={handleReleaseDocDelete} style={{ cursor: 'pointer', padding: '4px' }} title="Remove PDF">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" style={{ color: '#d32f2f' }}>
+                      <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z" fill="currentColor"/>
+                    </svg>
+                  </div>
+                </>
               ) : (
                 <>
-                  <span style={{ fontSize: '13px', color: '#999', flex: 1 }}>Upload a PDF to release this document</span>
+                  <span style={{ fontSize: '13px', color: '#999', flex: 1 }}>Upload a PDF to submit for approval</span>
                   <div onClick={() => document.getElementById('release-doc-upload')?.click()} style={{ cursor: 'pointer', padding: '4px' }} title="Upload PDF">
                     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" style={{ color: '#757575' }}>
                       <path d="M14 2H6C4.9 2 4 2.9 4 4V20C4 21.1 4.9 22 6 22H18C19.1 22 20 21.1 20 20V8L14 2Z" fill="currentColor" opacity="0.2"/>
@@ -1694,12 +1935,168 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
                 onChange={(e) => { const file = e.target.files?.[0]; if (file) handleReleaseDocUpload(file); e.target.value = ''; }}
               />
             </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', borderTop: '1px solid #eee', paddingTop: '16px' }}>
-              <button onClick={() => { setShowReleaseModal(false); setReleaseRecord(null); }}
+            )}
+
+            {/* Tab bar: Current / History */}
+            <div style={{ display: 'flex', gap: 0, borderBottom: '2px solid #e0e0e0', marginBottom: '14px' }}>
+              {(releaseRecord.DocumentStatus === 'Released' ? ['history'] : ['current', 'history']).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  onClick={() => setReleaseModalTab(tab)}
+                  style={{
+                    padding: '8px 18px', fontSize: '13px', fontWeight: releaseModalTab === tab ? 600 : 400,
+                    color: releaseModalTab === tab ? '#1976d2' : '#666',
+                    background: 'none', border: 'none', cursor: 'pointer',
+                    borderBottom: releaseModalTab === tab ? '2px solid #1976d2' : '2px solid transparent',
+                    marginBottom: '-2px',
+                  }}
+                >
+                  {tab === 'current' ? 'Current' : 'History'}
+                </button>
+              ))}
+            </div>
+
+            {releaseModalTab === 'current' && (
+              <>
+                {(releaseRecord.DocumentStatus || '').trim() === 'Pending Approval' && !releaseModalHasPendingPdf ? (
+                  <ApprovalWorkflowPanel
+                    projectId={releaseRecord.ProjectId != null ? releaseRecord.ProjectId : projectId}
+                    entityType="Document"
+                    entityId={releaseRecord.Id}
+                    onStatusChange={(newStatus) => {
+                      fetchDocuments();
+                      getAuthHeaders().then(headers =>
+                        fetch(`${DOCUMENTS_API}/${releaseRecord.Id}`, { headers })
+                          .then(res => res.ok ? res.json() : null)
+                          .then(doc => { if (doc) setReleaseRecord(doc); })
+                          .catch(() => {})
+                      );
+                    }}
+                    onOpenReview={(wfId) => setOpenDocumentApprovalModal({
+                      documentId: releaseRecord.Id,
+                      workflowId: wfId,
+                      projectId: releaseRecord.ProjectId ?? projectId,
+                      docNumber: releaseRecord.DocNumber,
+                      docTitle: releaseRecord.DocTitle,
+                      fullScreenOnly: true,
+                    })}
+                  />
+                ) : (
+                  <ApprovalWorkflowDialog
+                    isOpen={true}
+                    embedded={true}
+                    onClose={() => {}}
+                    projectId={releaseRecord.ProjectId != null ? releaseRecord.ProjectId : projectId}
+                    entityType="Document"
+                    entityId={releaseRecord.Id}
+                    entityLabel={`Document ${releaseRecord.DocNumber} — ${releaseRecord.DocTitle}`}
+                    submitDisabled={!releaseRecord.PendingApprovalDocLink && !releaseModalHasPendingPdf}
+                    submitDisabledMessage={(!releaseRecord.PendingApprovalDocLink && !releaseModalHasPendingPdf) ? 'Upload a PDF above first, then select approvers and submit.' : null}
+                    onWorkflowStarted={() => {
+                      setShowReleaseModal(false);
+                      setReleaseRecord(null);
+                      setReleaseModalHasPendingPdf(false);
+                      setShowApprovalWorkflowDialog(false);
+                      setDocumentForApprovalWorkflow(null);
+                      closeRevisionModal();
+                      fetchDocuments();
+                      showNotification('Document submitted for approval.', 'success');
+                    }}
+                  />
+                )}
+              </>
+            )}
+
+            {releaseModalTab === 'history' && (
+              <WorkflowHistoryPanel
+                entityType="Document"
+                entityId={releaseRecord.Id}
+                onViewMarkups={(wfId) => setOpenDocumentApprovalModal({
+                  documentId: releaseRecord.Id,
+                  workflowId: wfId,
+                  projectId: releaseRecord.ProjectId ?? projectId,
+                  docNumber: releaseRecord.DocNumber,
+                  docTitle: releaseRecord.DocTitle,
+                  fullScreenOnly: true,
+                })}
+              />
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', borderTop: '1px solid #eee', paddingTop: '16px' }}>
+              <button onClick={handleCloseReleaseModal}
                 style={{ padding: '8px 20px', fontSize: '14px', cursor: 'pointer', borderRadius: '4px', border: '1px solid #ccc', backgroundColor: '#f5f5f5', color: '#333' }}>
                 Close
               </button>
             </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Document approval modal (approver: view PDF, approve/reject) */}
+      {openDocumentApprovalModal && (
+        <DocumentApprovalModal
+          documentId={openDocumentApprovalModal.documentId}
+          workflowId={openDocumentApprovalModal.workflowId}
+          workflowStepId={openDocumentApprovalModal.workflowStepId}
+          projectId={openDocumentApprovalModal.projectId}
+          docNumber={openDocumentApprovalModal.docNumber}
+          docTitle={openDocumentApprovalModal.docTitle}
+          fullScreenOnly={openDocumentApprovalModal.fullScreenOnly}
+          onClose={() => {
+            setOpenDocumentApprovalModal(null);
+            openedApprovalFromUrlRef.current = null;
+            if (typeof window !== 'undefined' && window.history.replaceState) {
+              const u = new URL(window.location.href);
+              u.searchParams.delete('approveDoc');
+              u.searchParams.delete('workflowStepId');
+              window.history.replaceState({}, '', u.pathname + u.search);
+            }
+          }}
+          onDecisionComplete={() => {
+            setOpenDocumentApprovalModal(null);
+            openedApprovalFromUrlRef.current = null;
+            fetchDocuments();
+            if (typeof window !== 'undefined' && window.history.replaceState) {
+              const u = new URL(window.location.href);
+              u.searchParams.delete('approveDoc');
+              u.searchParams.delete('workflowStepId');
+              window.history.replaceState({}, '', u.pathname + u.search);
+            }
+          }}
+        />
+      )}
+
+      {/* View rejection feedback: pending PDF with approver markup overlaid */}
+      {viewRejectionModal && (
+        <div
+          className="rfi-modal-overlay"
+          style={{ zIndex: 10200 }}
+          onClick={(e) => e.target === e.currentTarget && setViewRejectionModal(null)}
+        >
+          <div
+            className="rfi-modal-content"
+            style={{ maxWidth: '900px', width: '95vw', maxHeight: '90vh', display: 'flex', flexDirection: 'column' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', borderBottom: '1px solid #eee' }}>
+              <h3 style={{ margin: 0, fontSize: '18px', color: '#333' }}>
+                Rejection feedback — {viewRejectionModal.docNumber} {viewRejectionModal.docTitle ? `— ${viewRejectionModal.docTitle}` : ''}
+              </h3>
+              <button type="button" onClick={() => { setViewRejectionModal(null); openedApprovalFromUrlRef.current = null; if (typeof window !== 'undefined' && window.history.replaceState) { const u = new URL(window.location.href); u.searchParams.delete('approveDoc'); u.searchParams.delete('showRejection'); window.history.replaceState({}, '', u.pathname + u.search); } }} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', fontSize: '20px', color: '#666' }} aria-label="Close">&times;</button>
+            </div>
+            <div style={{ flex: 1, minHeight: '400px' }}>
+              <PDFViewer
+                documentId={viewRejectionModal.documentId}
+                documentTitle={viewRejectionModal.docTitle}
+                usePending={true}
+                showBackButton={false}
+                initialAnnotationJson={rejectionMarkupJson}
+              />
+            </div>
+            <div style={{ padding: '12px 20px', borderTop: '1px solid #eee' }}>
+              <button type="button" onClick={() => { setViewRejectionModal(null); openedApprovalFromUrlRef.current = null; if (typeof window !== 'undefined' && window.history.replaceState) { const u = new URL(window.location.href); u.searchParams.delete('approveDoc'); u.searchParams.delete('showRejection'); window.history.replaceState({}, '', u.pathname + u.search); } }} style={{ padding: '8px 20px', fontSize: '14px', cursor: 'pointer', borderRadius: '4px', border: '1px solid #ccc', background: '#f5f5f5', color: '#333' }}>Close</button>
             </div>
           </div>
         </div>
@@ -1916,12 +2313,12 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
                 </button>
               )}
               {revisionModalMode === 'edit' && isInRevision && (
-                <button type="button" className="save-btn" onClick={() => { setReleaseRecord(revisionRecord); setShowReleaseModal(true); }} style={{ marginRight: '8px' }}>
+                <button type="button" className="save-btn" onClick={() => { setReleaseModalHasPendingPdf(false); setReleaseModalTab('current'); setReleaseRecord(revisionRecord); setShowReleaseModal(true); }} style={{ marginRight: '8px' }}>
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                     <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
                     <polyline points="22 4 12 14.01 9 11.01" />
                   </svg>
-                  Release Document
+                  Approval Workflow
                 </button>
               )}
               <div style={{ flex: 1 }} />

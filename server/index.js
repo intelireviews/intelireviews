@@ -4,16 +4,11 @@ if (process.env.DB_TARGET === 'azure') {
   require('dotenv').config({ path: require('path').join(__dirname, '.env.azure') });
 }
 
-// Startup banner: dev vs production, DB target, Blob auth (same logic as db.js for DB)
-const useAzureCredentials = process.env.DB_TARGET === 'azure' && !!process.env.DB_AZURE_SERVER;
 const isProduction = process.env.NODE_ENV === 'production';
-const dbHost = useAzureCredentials
-  ? process.env.DB_AZURE_SERVER
-  : (isProduction ? process.env.DB_SERVER : process.env.DB_AZURE_SERVER);
 const mode = isProduction ? 'production' : 'development';
-const dbLabel = dbHost && dbHost.includes('.database.windows.net') ? `Azure SQL (${dbHost})` : (dbHost ? `SQL Server (${dbHost})` : 'not set');
+const dbHost = process.env.DB_AZURE_SERVER || '(not set)';
 const blobAuth = process.env.USE_STORAGE_KEY === 'true' ? 'account key' : 'DefaultAzureCredential';
-console.log(`[InteliPlanning] Mode: ${mode} | DB: ${dbLabel} | Blob: ${blobAuth}`);
+console.log(`[InteliPlanning] Mode: ${mode} | DB: Azure SQL (${dbHost}) | Blob: ${blobAuth}`);
 
 const path = require('path');
 const express = require('express');
@@ -79,12 +74,15 @@ app.use(helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "'wasm-unsafe-eval'", "https://cdn.syncfusion.com"],
+      workerSrc: ["'self'", "blob:", "https://cdn.syncfusion.com"],
       styleSrc: ["'self'", "'unsafe-inline'", "https://cdn.syncfusion.com"],
       fontSrc: ["'self'", "https://cdn.syncfusion.com", "data:"],
       imgSrc: ["'self'", "data:", "blob:", "https:"],
       connectSrc: [
         "'self'",
+        "blob:",
+        "https://cdn.syncfusion.com",
         "https://login.microsoftonline.com",
         "https://*.login.microsoftonline.com",
         "https://graph.microsoft.com",

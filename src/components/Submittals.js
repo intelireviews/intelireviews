@@ -672,6 +672,17 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
     navigationModeRef.current = true;
     targetSubmittalIdRef.current = initialSubmittalId;
     
+    // Open the submittal detail modal (e.g. when opened from Documents grid link in new tab)
+    const fullSubmittal = itemsData.find(s => s.Id === initialSubmittalId);
+    if (fullSubmittal) {
+      setSelectedSubmittal(fullSubmittal);
+      setEditedSubmittal({ ...fullSubmittal, Attachments: [] });
+      setActiveTab('submittal');
+      setModalOpen(true);
+      fetchSubmittalAttachments(fullSubmittal.Id);
+    }
+    if (onSubmittalOpened) onSubmittalOpened();
+    
     setTimeout(() => {
       expandTargetSubmittal();
       
@@ -691,8 +702,6 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
         }
       }, 800);
     }, 300);
-
-    if (onSubmittalOpened) onSubmittalOpened();
   }, [initialSubmittalId, itemsData, expandTargetSubmittal, onSubmittalOpened]);
 
   const submittalTypeEdit = {

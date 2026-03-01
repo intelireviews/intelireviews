@@ -75,7 +75,7 @@ async function initializeBlobStorage() {
  * @param {string} contentType - MIME type of the file
  * @param {string} folderPath - Optional folder path (e.g., "projects/1/rfis")
  * @param {boolean} skipTimestamp - If true, don't add timestamp prefix to filename
- * @returns {Promise<{success: boolean, url?: string, error?: string}>}
+ * @returns {Promise<{success: boolean, url?: string, versionId?: string|null, error?: string}>}
  */
 async function uploadFile(fileBuffer, fileName, contentType, folderPath = '', skipTimestamp = false) {
   try {
@@ -102,18 +102,17 @@ async function uploadFile(fileBuffer, fileName, contentType, folderPath = '', sk
 
     const blockBlobClient = containerClient.getBlockBlobClient(blobName);
 
-    await blockBlobClient.upload(fileBuffer, fileBuffer.length, {
+    const uploadResponse = await blockBlobClient.upload(fileBuffer, fileBuffer.length, {
       blobHTTPHeaders: {
         blobContentType: contentType
       }
     });
 
-    const url = blockBlobClient.url;
-
     return {
       success: true,
-      url: url,
-      blobName: blobName
+      url: blockBlobClient.url,
+      blobName: blobName,
+      versionId: uploadResponse.versionId || null
     };
   } catch (error) {
     console.error('Failed to upload file to blob storage:', error.message);
@@ -173,9 +172,10 @@ async function getUserDelegationKeyCached() {
  *
  * @param {string} blobUrl - The base blob URL or blob name
  * @param {number} expiryMinutes - How long the SAS token is valid (default 60 minutes)
+ * @param {string|null} versionId - Optional blob version ID to scope the SAS to a specific version
  * @returns {Promise<string|null>} - The blob URL with SAS token appended
  */
-async function generateSasUrl(blobUrl, expiryMinutes = 60) {
+async function generateSasUrl(blobUrl, expiryMinutes = 60, versionId = null) {
   try {
     if (!blobServiceClient) {
       await initializeBlobStorage();
@@ -214,7 +214,8 @@ async function generateSasUrl(blobUrl, expiryMinutes = 60) {
     }
 
     const baseUrl = `https://${azureConfig.accountName}.blob.core.windows.net/${azureConfig.containerName}/${blobName}`;
-    return `${baseUrl}?${sasToken}`;
+    const versionSuffix = versionId ? `&versionid=${encodeURIComponent(versionId)}` : '';
+    return `${baseUrl}?${sasToken}${versionSuffix}`;
   } catch (error) {
     console.error('Failed to generate SAS URL:', error.message);
     return null;
@@ -245,20 +246,70 @@ async function checkConnection() {
 /**
  * Download a file from blob storage as a Buffer.
  * @param {string} blobUrl - The full URL or blob name
+ * @param {string|null} versionId - Optional blob version ID to download a specific version
  * @returns {Promise<Buffer>}
  */
-async function downloadFileBuffer(blobUrl) {
+async function downloadFileBuffer(blobUrl, versionId = null) {
   if (!containerClient) {
     await initializeBlobStorage();
   }
   const blobName = extractBlobName(blobUrl);
-  const blockBlobClient = containerClient.getBlockBlobClient(blobName);
-  const downloadResponse = await blockBlobClient.download(0);
+  let client = containerClient.getBlockBlobClient(blobName);
+  if (versionId) {
+    client = client.withVersion(versionId);
+  }
+  const downloadResponse = await client.download(0);
   const chunks = [];
   for await (const chunk of downloadResponse.readableStreamBody) {
     chunks.push(chunk);
   }
   return Buffer.concat(chunks);
+}
+
+/**
+ * List all versions of a blob (requires blob versioning enabled on the storage account).
+ * @param {string} blobUrl - The full URL or blob name
+ * @returns {Promise<Array<{versionId: string, createdOn: Date, isCurrentVersion: boolean}>>}
+ */
+async function listBlobVersions(blobUrl) {
+  if (!containerClient) {
+    await initializeBlobStorage();
+  }
+  const blobName = extractBlobName(blobUrl);
+  const versions = [];
+  const iter = containerClient.listBlobsFlat({ prefix: blobName, includeVersions: true });
+  for await (const item of iter) {
+    if (item.name === blobName && item.versionId) {
+      versions.push({
+        versionId: item.versionId,
+        createdOn: item.properties.createdOn || null,
+        isCurrentVersion: item.isCurrentVersion || false
+      });
+    }
+  }
+  return versions;
+}
+
+/**
+ * Stream a file from blob storage directly to an Express response (avoids buffering entire file in memory).
+ * @param {string} blobUrl - The full URL or blob name
+ * @param {import('express').Response} res - Express response object
+ * @param {string|null} versionId - Optional blob version ID
+ */
+async function streamFileToResponse(blobUrl, res, versionId = null) {
+  if (!containerClient) {
+    await initializeBlobStorage();
+  }
+  const blobName = extractBlobName(blobUrl);
+  let client = containerClient.getBlockBlobClient(blobName);
+  if (versionId) {
+    client = client.withVersion(versionId);
+  }
+  const downloadResponse = await client.download(0);
+  if (downloadResponse.contentLength) {
+    res.setHeader('Content-Length', downloadResponse.contentLength);
+  }
+  downloadResponse.readableStreamBody.pipe(res);
 }
 
 module.exports = {
@@ -267,5 +318,7 @@ module.exports = {
   deleteFile,
   generateSasUrl,
   checkConnection,
-  downloadFileBuffer
+  downloadFileBuffer,
+  streamFileToResponse,
+  listBlobVersions
 };

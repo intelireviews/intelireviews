@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
-const { requirePermission } = require('../middleware/permissions');
+const { requirePermission, addProjectScope } = require('../middleware/permissions');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
@@ -190,6 +190,8 @@ router.get('/', requirePermission('tasks', 'view'), async (req, res) => {
     if (projectId) {
       conditions.push('t.ProjectId = @projectId');
       request.input('projectId', sql.Int, projectId);
+    } else {
+      addProjectScope(req, request, conditions, 't.ProjectId');
     }
     if (documentLinkable === '1') {
       conditions.push('tt.DocumentLinkable = 1');

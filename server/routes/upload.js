@@ -1,7 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const multer = require('multer');
-const { uploadFile, deleteFile, checkConnection, generateSasUrl, downloadFileBuffer } = require('../services/blobStorage');
+const { uploadFile, deleteFile, checkConnection, generateSasUrl, downloadFileBuffer, streamFileToResponse } = require('../services/blobStorage');
 const { getPool, sql } = require('../db');
 const { requirePermission } = require('../middleware/permissions');
 
@@ -501,13 +501,15 @@ router.delete('/submittal-item/:id', requirePermission('submittals', 'admin'), a
 
 // ---- Document Release PDF routes ----
 
-// Upload PDF for a document release
+// Upload PDF for a document release or for approval (pending)
+// Query/body: submitForApproval=true -> upload to pending path, set Pending Approval status; else -> release path, set Released
 router.post('/document/:id', requirePermission('documents', 'edit'), upload.single('file'), async (req, res) => {
   try {
     const docId = req.params.id;
     if (!req.file) {
       return res.status(400).json({ error: 'No file uploaded' });
     }
+    const submitForApproval = req.body?.submitForApproval === true || req.body?.submitForApproval === 'true' || req.query?.submitForApproval === 'true';
 
     const pool = await getPool();
 
@@ -523,34 +525,149 @@ router.post('/document/:id', requirePermission('documents', 'edit'), upload.sing
       return res.status(404).json({ error: 'Document not found' });
     }
 
-    const { ProjectId: projectId, CompanyId: companyId, DocumentNumberPrefix: docPrefix, Group: group, DocNumber: docNumber, DocTypeId: docType, RevInternal: revision, DocTitle: description } = docResult.recordset[0];
+    const { ProjectId: projectId, CompanyId: companyId, DocumentNumberPrefix: docPrefix, Group: group, DocNumber: docNumber, DocTypeId: docType } = docResult.recordset[0];
 
-    // Construct filename: documentnumberprefix-group-documentnumber-documenttype-revision-description.extension
     const fileExtension = req.file.originalname.split('.').pop() || 'pdf';
     const sanitize = (str) => (str || '').replace(/[^a-zA-Z0-9-]/g, '');
-    const releaseFileName = `${sanitize(docPrefix)}-${sanitize(group)}-${sanitize(docNumber)}-${sanitize(docType)}-${sanitize(revision)}-${sanitize(description)}.${fileExtension}`;
 
-    // Upload to blob storage with company/project folder structure (skip timestamp for clean filenames)
+    if (submitForApproval) {
+      // Pending approval: upload to documents/{docId}/pending.pdf
+      const folderPath = `companies/${companyId}/projects/${projectId}/documents/${docId}`;
+      const result = await uploadFile(req.file.buffer, 'pending.pdf', req.file.mimetype, folderPath, true);
+      if (!result.success) {
+        return res.status(500).json({ error: result.error });
+      }
+      const pendingStatusLookup = await pool.request()
+        .input('StatusName', sql.NVarChar(150), 'Pending Approval')
+        .query('SELECT Id FROM dbo.DocumentStatus WHERE StatusName = @StatusName');
+      const pendingStatusId = pendingStatusLookup.recordset.length > 0 ? pendingStatusLookup.recordset[0].Id : null;
+      await pool.request()
+        .input('id', sql.Int, docId)
+        .input('PendingApprovalDocLink', sql.NVarChar(500), result.url)
+        .input('PendingApprovalVersionId', sql.NVarChar(100), result.versionId || null)
+        .input('DocumentStatusId', sql.Int, pendingStatusId)
+        .query(`UPDATE dbo.Documents SET PendingApprovalDocLink = @PendingApprovalDocLink, PendingApprovalVersionId = @PendingApprovalVersionId, DocumentStatusId = @DocumentStatusId, ModifiedDate = GETDATE() WHERE Id = @id`);
+      return res.json({ success: true, url: result.url, versionId: result.versionId || null, fileName: 'pending.pdf', message: 'PDF uploaded for approval', submitForApproval: true });
+    }
+
+    // Release path: upload to documents/{stableName}.pdf and set Released
+    const releaseFileName = `${sanitize(docPrefix)}-${sanitize(group)}-${sanitize(docNumber)}-${sanitize(docType)}.${fileExtension}`;
     const folderPath = `companies/${companyId}/projects/${projectId}/documents`;
     const result = await uploadFile(req.file.buffer, releaseFileName, req.file.mimetype, folderPath, true);
     if (!result.success) {
       return res.status(500).json({ error: result.error });
     }
-
-    // Look up the "Released" status ID from DocumentStatus table
-    const statusLookup = await pool.request()
+    const releasedStatusLookup = await pool.request()
       .input('StatusName', sql.NVarChar(150), 'Released')
       .query('SELECT Id FROM dbo.DocumentStatus WHERE StatusName = @StatusName');
-    const releasedStatusId = statusLookup.recordset.length > 0 ? statusLookup.recordset[0].Id : null;
+    const releasedStatusId = releasedStatusLookup.recordset.length > 0 ? releasedStatusLookup.recordset[0].Id : null;
     await pool.request()
       .input('id', sql.Int, docId)
       .input('ReleaseDocLink', sql.NVarChar(500), result.url)
+      .input('ReleaseDocVersionId', sql.NVarChar(100), result.versionId || null)
       .input('ReleasedBy', sql.NVarChar(100), (req.user && req.user.username) || 'system')
       .input('DocumentStatusId', sql.Int, releasedStatusId)
-      .query(`UPDATE dbo.Documents SET ReleaseDocLink = @ReleaseDocLink, DocumentStatusId = @DocumentStatusId, DateReleased = GETDATE(), ReleasedBy = @ReleasedBy, ModifiedDate = GETDATE() WHERE Id = @id`);
-    res.json({ success: true, url: result.url, fileName: releaseFileName, message: 'Document released and PDF uploaded successfully' });
+      .query(`UPDATE dbo.Documents SET ReleaseDocLink = @ReleaseDocLink, ReleaseDocVersionId = @ReleaseDocVersionId, DocumentStatusId = @DocumentStatusId, DateReleased = GETDATE(), ReleasedBy = @ReleasedBy, ModifiedDate = GETDATE() WHERE Id = @id`);
+    res.json({ success: true, url: result.url, versionId: result.versionId || null, fileName: releaseFileName, message: 'Document released and PDF uploaded successfully' });
   } catch (error) {
     console.error('Document upload error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Replace document PDF with modified version from PageOrganizer (base64 body)
+router.post('/document/:id/replace', requirePermission('documents', 'edit'), express.json({ limit: '100mb' }), async (req, res) => {
+  try {
+    const docId = req.params.id;
+    const { pdfBase64 } = req.body;
+    if (!pdfBase64) {
+      return res.status(400).json({ error: 'No PDF data provided' });
+    }
+    const usePending = req.query?.usePending === 'true';
+
+    const raw = pdfBase64.includes(',') ? pdfBase64.split(',')[1] : pdfBase64;
+    const pdfBuffer = Buffer.from(raw, 'base64');
+
+    const pool = await getPool();
+    const docResult = await pool.request()
+      .input('id', sql.Int, docId)
+      .query(`SELECT d.ProjectId, d.DocNumber, d.[Group], d.DocTypeId,
+                     d.ReleaseDocLink, d.PendingApprovalDocLink,
+                     p.CompanyId, p.DocumentNumberPrefix
+              FROM dbo.Documents d
+              JOIN dbo.Projects p ON d.ProjectId = p.Id
+              WHERE d.Id = @id`);
+
+    if (docResult.recordset.length === 0) {
+      return res.status(404).json({ error: 'Document not found' });
+    }
+
+    const doc = docResult.recordset[0];
+    const currentBlobUrl = usePending ? doc.PendingApprovalDocLink : doc.ReleaseDocLink;
+    if (!currentBlobUrl) {
+      return res.status(404).json({ error: usePending ? 'No pending PDF to replace' : 'No released PDF to replace' });
+    }
+
+    const sanitize = (str) => (str || '').replace(/[^a-zA-Z0-9-]/g, '');
+    let folderPath, fileName;
+    if (usePending) {
+      folderPath = `companies/${doc.CompanyId}/projects/${doc.ProjectId}/documents/${docId}`;
+      fileName = 'pending.pdf';
+    } else {
+      folderPath = `companies/${doc.CompanyId}/projects/${doc.ProjectId}/documents`;
+      fileName = `${sanitize(doc.DocumentNumberPrefix)}-${sanitize(doc.Group)}-${sanitize(doc.DocNumber)}-${sanitize(doc.DocTypeId)}.pdf`;
+    }
+
+    const result = await uploadFile(pdfBuffer, fileName, 'application/pdf', folderPath, true);
+    if (!result.success) {
+      return res.status(500).json({ error: result.error });
+    }
+
+    if (usePending) {
+      await pool.request()
+        .input('id', sql.Int, docId)
+        .input('PendingApprovalDocLink', sql.NVarChar(500), result.url)
+        .input('PendingApprovalVersionId', sql.NVarChar(100), result.versionId || null)
+        .query('UPDATE dbo.Documents SET PendingApprovalDocLink = @PendingApprovalDocLink, PendingApprovalVersionId = @PendingApprovalVersionId, ModifiedDate = GETDATE() WHERE Id = @id');
+    } else {
+      await pool.request()
+        .input('id', sql.Int, docId)
+        .input('ReleaseDocLink', sql.NVarChar(500), result.url)
+        .input('ReleaseDocVersionId', sql.NVarChar(100), result.versionId || null)
+        .query('UPDATE dbo.Documents SET ReleaseDocLink = @ReleaseDocLink, ReleaseDocVersionId = @ReleaseDocVersionId, ModifiedDate = GETDATE() WHERE Id = @id');
+    }
+
+    res.json({
+      success: true,
+      versionId: result.versionId || null,
+      message: 'Document PDF replaced successfully',
+    });
+  } catch (error) {
+    console.error('Document replace error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Download pending PDF (for approval workflow: approvers and requester view current submission)
+router.get('/document/:id/pending/download', requirePermission('documents', 'view'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('SELECT PendingApprovalDocLink, PendingApprovalVersionId FROM dbo.Documents WHERE Id = @id');
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: 'Document not found' });
+    }
+    const docUrl = result.recordset[0].PendingApprovalDocLink;
+    const versionId = result.recordset[0].PendingApprovalVersionId || null;
+    if (!docUrl) {
+      return res.status(404).json({ error: 'No pending PDF for this document' });
+    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline');
+    await streamFileToResponse(docUrl, res, versionId);
+  } catch (error) {
+    console.error('Document pending download error:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
@@ -561,32 +678,57 @@ router.get('/document/:id/view', requirePermission('documents', 'view'), async (
     const pool = await getPool();
     const result = await pool.request()
       .input('id', sql.Int, req.params.id)
-      .query('SELECT ReleaseDocLink FROM dbo.Documents WHERE Id = @id');
+      .query('SELECT ReleaseDocLink, ReleaseDocVersionId FROM dbo.Documents WHERE Id = @id');
     if (result.recordset.length === 0) {
       return res.status(404).json({ error: 'Document not found' });
     }
     const docUrl = result.recordset[0].ReleaseDocLink;
+    const versionId = result.recordset[0].ReleaseDocVersionId || null;
     if (!docUrl) {
       return res.status(404).json({ error: 'No release PDF attached to this document' });
     }
-    const sasUrl = await generateSasUrl(docUrl, 60);
+    const sasUrl = await generateSasUrl(docUrl, 60, versionId);
     if (!sasUrl) {
       return res.status(500).json({ error: 'Failed to generate secure URL' });
     }
-    res.json({ success: true, url: sasUrl, expiresIn: '60 minutes' });
+    res.json({ success: true, url: sasUrl, versionId, expiresIn: '60 minutes' });
   } catch (error) {
     console.error('Document view URL error:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
 
-// Delete document release PDF
+// Proxy-download document release PDF (avoids CORS issues with direct blob access)
+router.get('/document/:id/download', requirePermission('documents', 'view'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('SELECT ReleaseDocLink, ReleaseDocVersionId FROM dbo.Documents WHERE Id = @id');
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: 'Document not found' });
+    }
+    const docUrl = result.recordset[0].ReleaseDocLink;
+    const versionId = result.recordset[0].ReleaseDocVersionId || null;
+    if (!docUrl) {
+      return res.status(404).json({ error: 'No release PDF attached to this document' });
+    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline');
+    await streamFileToResponse(docUrl, res, versionId);
+  } catch (error) {
+    console.error('Document proxy download error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Delete document release PDF (restores status based on RevInternal)
 router.delete('/document/:id', requirePermission('documents', 'admin'), async (req, res) => {
   try {
     const pool = await getPool();
     const result = await pool.request()
       .input('id', sql.Int, req.params.id)
-      .query('SELECT ReleaseDocLink FROM dbo.Documents WHERE Id = @id');
+      .query('SELECT ReleaseDocLink, RevInternal FROM dbo.Documents WHERE Id = @id');
     if (result.recordset.length === 0) {
       return res.status(404).json({ error: 'Document not found' });
     }
@@ -594,12 +736,50 @@ router.delete('/document/:id', requirePermission('documents', 'admin'), async (r
     if (docUrl) {
       await deleteFile(docUrl);
     }
+    const rev = (result.recordset[0].RevInternal || '').toUpperCase().trim();
+    const isRevision = rev.length > 0 && rev !== 'A';
+    const statusLookup = await pool.request()
+      .input('StatusName', sql.NVarChar(150), isRevision ? 'In Revision' : 'In Progress')
+      .query('SELECT Id FROM dbo.DocumentStatus WHERE StatusName = @StatusName');
+    const rollbackStatusId = statusLookup.recordset.length > 0 ? statusLookup.recordset[0].Id : null;
     await pool.request()
       .input('id', sql.Int, req.params.id)
-      .query('UPDATE dbo.Documents SET ReleaseDocLink = NULL, ModifiedDate = GETDATE() WHERE Id = @id');
+      .input('DocumentStatusId', sql.Int, rollbackStatusId)
+      .query('UPDATE dbo.Documents SET ReleaseDocLink = NULL, ReleaseDocVersionId = NULL, DocumentStatusId = @DocumentStatusId, ModifiedDate = GETDATE() WHERE Id = @id');
     res.json({ success: true, message: 'Release PDF deleted successfully' });
   } catch (error) {
     console.error('Document delete error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// Delete pending PDF (clear PendingApprovalDocLink so user can re-upload; restores status based on RevInternal)
+router.delete('/document/:id/pending', requirePermission('documents', 'edit'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query('SELECT PendingApprovalDocLink, RevInternal FROM dbo.Documents WHERE Id = @id');
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: 'Document not found' });
+    }
+    const docUrl = result.recordset[0].PendingApprovalDocLink;
+    if (docUrl) {
+      await deleteFile(docUrl);
+    }
+    const rev = (result.recordset[0].RevInternal || '').toUpperCase().trim();
+    const isRevision = rev.length > 0 && rev !== 'A';
+    const statusLookup = await pool.request()
+      .input('StatusName', sql.NVarChar(150), isRevision ? 'In Revision' : 'In Progress')
+      .query('SELECT Id FROM dbo.DocumentStatus WHERE StatusName = @StatusName');
+    const rollbackStatusId = statusLookup.recordset.length > 0 ? statusLookup.recordset[0].Id : null;
+    await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .input('DocumentStatusId', sql.Int, rollbackStatusId)
+      .query('UPDATE dbo.Documents SET PendingApprovalDocLink = NULL, PendingApprovalVersionId = NULL, DocumentStatusId = @DocumentStatusId, ModifiedDate = GETDATE() WHERE Id = @id');
+    res.json({ success: true, message: 'Pending PDF removed' });
+  } catch (error) {
+    console.error('Document pending delete error:', error);
     res.status(500).json({ error: 'Internal server error' });
   }
 });
