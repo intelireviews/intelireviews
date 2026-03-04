@@ -39,6 +39,8 @@ import ActionItemsList from './components/ActionItemsList';
 import SubscriptionGate from './components/SubscriptionGate';
 import SystemMonitor from './components/SystemMonitor';
 import PDFViewer from './components/PDFViewer';
+import DesignReviews from './components/DesignReviews';
+import DesignReviewTypes from './components/DesignReviewTypes';
 import { MsalProvider, AuthenticatedTemplate, UnauthenticatedTemplate, useMsal } from '@azure/msal-react';
 import LoginButton from './components/LoginButton';
 import { AppBarComponent } from '@syncfusion/ej2-react-navigations';
@@ -309,16 +311,19 @@ function App({ instance }) {
               setActiveTab('submittals');
             } else if (entityType === 'Document') {
               setActiveTab('documents');
-              setDocumentUrlParams({ approveDoc: entityId, showRejection: options?.showRejection, workflowStepId: options?.workflowStepId });
+              setDocumentUrlParams({ approveDoc: entityId, showRejection: options?.showRejection, workflowId: options?.workflowId, workflowStepId: options?.workflowStepId });
               if (typeof window !== 'undefined' && window.history.replaceState) {
                 const u = new URL(window.location.href);
                 u.searchParams.set('approveDoc', String(entityId));
                 if (options?.showRejection) u.searchParams.set('showRejection', '1');
+                if (options?.workflowId) u.searchParams.set('workflowId', String(options.workflowId));
                 if (options?.workflowStepId) u.searchParams.set('workflowStepId', String(options.workflowStepId));
                 window.history.replaceState({}, '', u.pathname + u.search);
               }
             } else if (entityType === 'Letter') {
               setActiveTab('letters');
+            } else if (entityType === 'DesignReview') {
+              setActiveTab('designreviews');
             }
           }} />
           <div className="e-appbar-separator"></div>
@@ -430,6 +435,13 @@ function App({ instance }) {
                           >
                             <span className="e-icons e-edit nav-sf-icon"></span>
                             <span className="nav-label">Eng. Change Requests</span>
+                          </button>
+                          <button
+                            className={`nav-item ${activeTab === 'designreviews' ? 'active' : ''}`}
+                            onClick={() => setActiveTab('designreviews')}
+                          >
+                            <span className="e-icons e-review nav-sf-icon"></span>
+                            <span className="nav-label">Design Reviews</span>
                           </button>
                         </div>
                       )}
@@ -640,6 +652,13 @@ function App({ instance }) {
                             <span className="nav-label">Submittal Type</span>
                           </button>
                           <button 
+                            className={`nav-item ${activeTab === 'designreviewtypes' ? 'active' : ''}`}
+                            onClick={() => setActiveTab('designreviewtypes')}
+                          >
+                            <span className="e-icons e-list-unordered nav-sf-icon"></span>
+                            <span className="nav-label">Design Review Types</span>
+                          </button>
+                          <button 
                             className={`nav-item ${activeTab === 'rfistatusmgmt' ? 'active' : ''}`}
                             onClick={() => setActiveTab('rfistatusmgmt')}
                           >
@@ -794,6 +813,8 @@ function App({ instance }) {
                   {activeTab === 'tasks' && 'Project Tasks'}
                   {activeTab === 'mytasks' && 'My Tasks'}
                   {activeTab === 'ecr' && 'Engineering Change Requests'}
+                  {activeTab === 'designreviews' && 'Design Reviews'}
+                  {activeTab === 'designreviewtypes' && 'Design Review Types'}
                   {activeTab === 'projects' && 'Projects'}
                   {activeTab === 'documenttype' && 'Document Type'}
                   {activeTab === 'tasktypemgmt' && 'Task Type'}
@@ -841,11 +862,12 @@ function App({ instance }) {
                 setActiveTab('ecr');
               } else if (entityType === 'Document') {
                 setActiveTab('documents');
-                setDocumentUrlParams({ approveDoc: entityId, showRejection: options?.showRejection, workflowStepId: options?.workflowStepId });
+                setDocumentUrlParams({ approveDoc: entityId, showRejection: options?.showRejection, workflowId: options?.workflowId, workflowStepId: options?.workflowStepId });
                 if (typeof window !== 'undefined' && window.history.replaceState) {
                   const u = new URL(window.location.href);
                   u.searchParams.set('approveDoc', String(entityId));
                   if (options?.showRejection) u.searchParams.set('showRejection', '1');
+                  if (options?.workflowId) u.searchParams.set('workflowId', String(options.workflowId));
                   if (options?.workflowStepId) u.searchParams.set('workflowStepId', String(options.workflowStepId));
                   window.history.replaceState({}, '', u.pathname + u.search);
                 }
@@ -855,9 +877,13 @@ function App({ instance }) {
               } else if (entityType === 'Submittal') {
                 setInitialSubmittalId(entityId);
                 setActiveTab('submittals');
+              } else if (entityType === 'DesignReview') {
+                setActiveTab('designreviews');
               }
             }} />}
             {activeTab === 'ecr' && <EngineeringChangeRequest projectId={selectedProject} filterDocId={ecrFilterDocId} autoEditEcrId={ecrAutoEditId} onClearFilter={handleClearEcrFilter} onAutoEditConsumed={handleEcrAutoEditConsumed} />}
+            {activeTab === 'designreviews' && <DesignReviews key={selectedProject} projectId={selectedProject} />}
+            {activeTab === 'designreviewtypes' && <DesignReviewTypes key={selectedProject} projectId={selectedProject} />}
             {activeTab === 'projects' && <Projects />}
             {activeTab === 'documenttype' && <DocumentType />}
             {activeTab === 'tasktypemgmt' && <TaskTypeMgmt projectId={selectedProject} />}

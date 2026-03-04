@@ -1,0 +1,566 @@
+.design-reviews-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  overflow: hidden;
+}
+
+.design-reviews-main {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.dr-modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 40px;
+  z-index: 10100;
+}
+
+.dr-modal-overlay.expanded {
+  padding: 0;
+  align-items: stretch;
+}
+
+.dr-modal-container {
+  background: #fff;
+  border-radius: 8px;
+  width: 95vw;
+  max-width: 1100px;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+}
+
+.dr-modal-container.expanded {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 100% !important;
+  height: 100vh !important;
+  max-height: 100vh !important;
+  border-radius: 0;
+}
+
+.dr-modal-window-btns {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dr-modal-maximize,
+.dr-modal-close {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: #666;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  padding: 0;
+}
+
+.dr-modal-close {
+  font-size: 24px;
+}
+
+.dr-modal-maximize:hover,
+.dr-modal-close:hover {
+  background-color: #f0f0f0;
+  color: #333;
+}
+
+.dr-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 24px;
+  border-bottom: 1px solid #eee;
+  flex-shrink: 0;
+}
+
+.dr-modal-header h3 {
+  margin: 0;
+  font-size: 18px;
+  color: #333;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dr-modal-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 24px;
+}
+
+.dr-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  padding: 14px 24px;
+  border-top: 1px solid #eee;
+  background: #f8f9fa;
+  flex-shrink: 0;
+}
+
+.dr-modal-footer .dr-btn {
+  padding: 8px 16px;
+  font-size: 14px;
+  font-weight: 500;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dr-tabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 2px solid #e0e0e0;
+  margin-bottom: 16px;
+}
+
+.dr-tab {
+  padding: 8px 18px;
+  font-size: 13px;
+  font-weight: 500;
+  color: #666;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -2px;
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+.dr-tab:hover {
+  color: #1976d2;
+}
+
+.dr-tab.active {
+  color: #1976d2;
+  border-bottom-color: #1976d2;
+  font-weight: 600;
+}
+
+.dr-field-row {
+  display: flex;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.dr-field {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.dr-field label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #666;
+  margin-bottom: 4px;
+}
+
+.dr-field input,
+.dr-field select,
+.dr-field textarea {
+  padding: 7px 10px;
+  font-size: 13px;
+  border: 1px solid #ccc;
+  border-radius: 4px;
+  background: #fff;
+}
+
+.dr-field input:disabled,
+.dr-field select:disabled,
+.dr-field textarea:disabled {
+  background: #f5f5f5;
+  color: #999;
+}
+
+.dr-field textarea {
+  min-height: 60px;
+  resize: vertical;
+}
+
+.dr-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 12px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+}
+
+.dr-status-draft {
+  background: #e3f2fd;
+  color: #1565c0;
+}
+
+.dr-status-inreview {
+  background: #fff3e0;
+  color: #e65100;
+}
+
+.dr-status-closed {
+  background: #e8f5e9;
+  color: #2e7d32;
+}
+
+.dr-status-cancelled {
+  background: #fce4ec;
+  color: #c62828;
+}
+
+.dr-status-obsolete {
+  background: #eeeeee;
+  color: #616161;
+}
+
+.dr-doc-list {
+  border: 1px solid #e0e0e0;
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.dr-doc-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px;
+  border-bottom: 1px solid #f0f0f0;
+  font-size: 13px;
+}
+
+.dr-doc-item:last-child {
+  border-bottom: none;
+}
+
+.dr-doc-item:hover {
+  background: #fafafa;
+}
+
+.dr-reviewer-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.dr-reviewer-item:last-child {
+  border-bottom: none;
+}
+
+.dr-comment-item {
+  padding: 10px 0;
+  border-bottom: 1px solid #f0f0f0;
+}
+
+.dr-comment-item:last-child {
+  border-bottom: none;
+}
+
+.dr-comment-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.dr-comment-author {
+  font-size: 12px;
+  font-weight: 600;
+  color: #333;
+}
+
+.dr-comment-date {
+  font-size: 11px;
+  color: #999;
+}
+
+.dr-comment-text {
+  font-size: 13px;
+  color: #444;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+
+.dr-btn {
+  padding: 7px 18px;
+  font-size: 13px;
+  font-weight: 600;
+  border-radius: 6px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: opacity 0.15s;
+}
+
+.dr-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.dr-btn-primary {
+  background: #1976d2;
+  color: #fff;
+  border-color: #1565c0;
+}
+
+.dr-btn-success {
+  background: #388e3c;
+  color: #fff;
+  border-color: #2e7d32;
+}
+
+.dr-btn-danger {
+  background: #d32f2f;
+  color: #fff;
+  border-color: #c62828;
+}
+
+.dr-btn-outline {
+  background: #fff;
+  color: #666;
+  border-color: #ccc;
+}
+
+.dr-btn-outline:hover {
+  background: #f5f5f5;
+}
+
+.dr-empty {
+  text-align: center;
+  padding: 24px;
+  color: #999;
+  font-size: 13px;
+  font-style: italic;
+}
+
+/* Grid wrappers for design review tabs and template items */
+.dr-issues-grid-wrap {
+  flex: 1;
+  min-height: 240px;
+  display: flex;
+  flex-direction: column;
+}
+
+.dr-templates-items-grid-wrap {
+  min-height: 320px;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Checklist grid: keep template inputs/buttons interactive when grouping is on (Syncfusion can block pointer events on grouped rows) */
+.dr-checklist-grid-wrap .e-grid .e-row .e-rowcell,
+.dr-checklist-grid-wrap .e-grid .e-row .e-rowcell * {
+  pointer-events: auto;
+}
+.dr-checklist-grid-wrap .e-grid .e-row .e-rowcell input,
+.dr-checklist-grid-wrap .e-grid .e-row .e-rowcell textarea,
+.dr-checklist-grid-wrap .e-grid .e-row .e-rowcell button {
+  pointer-events: auto;
+  position: relative;
+  z-index: 1;
+}
+/* Group caption row: do not make it block clicks to rows below */
+.dr-checklist-grid-wrap .e-grid .e-groupcaption {
+  pointer-events: auto;
+}
+.dr-checklist-grid-wrap .e-grid .e-groupcaption .e-rowcell {
+  pointer-events: auto;
+}
+
+.dr-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #333;
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+@keyframes drSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* Warning modal (matches app modal styling) */
+.dr-warning-modal-overlay {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 10200;
+}
+
+.dr-warning-modal {
+  background: #fff;
+  border-radius: 8px;
+  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.25);
+  max-width: 460px;
+  min-width: 360px;
+  overflow: hidden;
+}
+
+.dr-warning-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 20px;
+  background: #fff3e0;
+  border-bottom: 1px solid #ffe0b2;
+}
+
+.dr-warning-modal-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: #e65100;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dr-warning-modal-close {
+  background: none;
+  border: none;
+  font-size: 24px;
+  color: #666;
+  cursor: pointer;
+  padding: 0;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+}
+
+.dr-warning-modal-close:hover {
+  background: #ffe0b2;
+  color: #333;
+}
+
+.dr-warning-modal-body {
+  padding: 20px;
+}
+
+.dr-warning-modal-body p {
+  margin: 0 0 12px 0;
+  color: #333;
+  font-size: 14px;
+}
+
+.dr-warning-modal-list {
+  background: #f5f5f5;
+  padding: 12px;
+  border-radius: 6px;
+}
+
+.dr-warning-modal-list p {
+  margin: 0 0 6px 0;
+  color: #666;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.dr-warning-modal-list ul {
+  margin: 0;
+  padding-left: 20px;
+  color: #333;
+  font-size: 13px;
+}
+
+.dr-warning-modal-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 14px 20px;
+  border-top: 1px solid #eee;
+}
+
+/* Checklist Pass/Fail/NA status buttons inside Syncfusion grid cells */
+.dr-checklist-status-btn {
+  background: #fff !important;
+  border: 1px solid #ddd !important;
+  padding: 4px;
+  border-radius: 4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: all 0.15s;
+}
+
+.dr-checklist-status-btn.active {
+  border-width: 2px;
+}
+
+.dr-checklist-status-btn.pass.active {
+  border-color: #2e7d32 !important;
+  color: #2e7d32;
+  background: #e8f5e9 !important;
+}
+
+.dr-checklist-status-btn.pass:not(.active) {
+  color: #bbb;
+}
+
+.dr-checklist-status-btn.pass:not(.active):hover {
+  color: #2e7d32;
+  border-color: #2e7d32;
+}
+
+.dr-checklist-status-btn.fail.active {
+  border-color: #c62828 !important;
+  color: #c62828;
+  background: #ffebee !important;
+}
+
+.dr-checklist-status-btn.fail:not(.active) {
+  color: #bbb;
+}
+
+.dr-checklist-status-btn.fail:not(.active):hover {
+  color: #c62828;
+  border-color: #c62828;
+}
+
+.dr-checklist-status-btn.na.active {
+  border-color: #757575 !important;
+  color: #757575;
+  background: #f5f5f5 !important;
+}
+
+.dr-checklist-status-btn.na:not(.active) {
+  color: #bbb;
+}
+
+.dr-checklist-status-btn.na:not(.active):hover {
+  color: #757575;
+  border-color: #757575;
+}

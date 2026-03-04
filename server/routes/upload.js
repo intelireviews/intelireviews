@@ -52,6 +52,21 @@ const rfiAttachmentUpload = multer({
   }
 });
 
+// Multer for design-of-record (PDF + PowerPoint)
+const designOfRecordMulter = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 200 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    const allowed = [
+      'application/pdf',
+      'application/vnd.ms-powerpoint',
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    ];
+    if (allowed.includes(file.mimetype)) cb(null, true);
+    else cb(new Error('Only PDF and PowerPoint files are allowed'), false);
+  }
+});
+
 // Check blob storage connection status
 router.get('/status', async (req, res) => {
   const status = await checkConnection();
@@ -1397,6 +1412,128 @@ router.get('/user-signature/:userId/view', requirePermission('users', 'view'), a
   } catch (error) {
     console.error('User signature view error:', error);
     res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ─── Design of Record (PowerPoint/PDF on DesignReviews) ───
+
+// Upload design of record file (POST at same base path as download for consistency)
+router.post('/design-review/:reviewId/design-of-record/upload', requirePermission('designreviews', 'edit'), designOfRecordMulter.single('file'), async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ error: 'No file uploaded' });
+
+    const pool = await getPool();
+    const username = (req.user && req.user.username) || 'system';
+    const id = parseInt(req.params.reviewId, 10);
+
+    const review = await pool.request()
+      .input('id', sql.Int, id)
+      .query(`
+        SELECT dr.Id, dr.ProjectId, dr.Status, dr.DesignOfRecordBlobUrl,
+               p.CompanyId
+        FROM dbo.DesignReviews dr
+        JOIN dbo.Projects p ON dr.ProjectId = p.Id
+        WHERE dr.Id = @id
+      `);
+
+    if (review.recordset.length === 0) {
+      return res.status(404).json({ error: 'Design review not found' });
+    }
+
+    const dr = review.recordset[0];
+    if (['Closed', 'Cancelled', 'Obsolete'].includes(dr.Status || '')) {
+      return res.status(400).json({ error: 'Cannot upload to a closed, cancelled, or obsolete review' });
+    }
+
+    if (dr.DesignOfRecordBlobUrl) {
+      try { await deleteFile(dr.DesignOfRecordBlobUrl); } catch (_) { /* ignore */ }
+    }
+
+    const folderPath = `companies/${dr.CompanyId}/projects/${dr.ProjectId}/design-reviews/${id}`;
+    const fileName = (req.file.originalname || 'design-of-record').replace(/[^a-zA-Z0-9._-]/g, '_');
+    const result = await uploadFile(req.file.buffer, fileName, req.file.mimetype, folderPath, true);
+
+    await pool.request()
+      .input('id', sql.Int, id)
+      .input('FileName', sql.NVarChar(500), fileName)
+      .input('BlobUrl', sql.NVarChar(500), result.url)
+      .input('VersionId', sql.NVarChar(100), result.versionId || null)
+      .input('ModifiedBy', sql.NVarChar(100), username)
+      .query(`
+        UPDATE dbo.DesignReviews
+        SET DesignOfRecordFileName = @FileName, DesignOfRecordBlobUrl = @BlobUrl,
+            DesignOfRecordVersionId = @VersionId, ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE()
+        WHERE Id = @id
+      `);
+
+    const updated = await pool.request()
+      .input('id', sql.Int, id)
+      .query('SELECT DesignOfRecordFileName, DesignOfRecordBlobUrl FROM dbo.DesignReviews WHERE Id = @id');
+
+    res.json(updated.recordset[0]);
+  } catch (err) {
+    console.error('POST /api/upload/design-review/:reviewId/design-of-record/upload error:', err);
+    res.status(500).json({ error: err.message || 'Failed to upload design of record' });
+  }
+});
+
+// Download/stream design of record file for a design review
+router.get('/design-review/:reviewId/design-of-record/download', requirePermission('designreviews', 'view'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const { reviewId } = req.params;
+
+    const result = await pool.request()
+      .input('reviewId', sql.Int, reviewId)
+      .query('SELECT DesignOfRecordFileName, DesignOfRecordBlobUrl, DesignOfRecordVersionId FROM dbo.DesignReviews WHERE Id = @reviewId');
+
+    if (result.recordset.length === 0 || !result.recordset[0].DesignOfRecordBlobUrl) {
+      return res.status(404).json({ error: 'No design of record file found for this review' });
+    }
+
+    const row = result.recordset[0];
+    const ext = (row.DesignOfRecordFileName || '').toLowerCase();
+    let contentType = 'application/octet-stream';
+    if (ext.endsWith('.pdf')) contentType = 'application/pdf';
+    else if (ext.endsWith('.pptx')) contentType = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+    else if (ext.endsWith('.ppt')) contentType = 'application/vnd.ms-powerpoint';
+
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(row.DesignOfRecordFileName || 'design-of-record')}"`);
+    await streamFileToResponse(row.DesignOfRecordBlobUrl, res, row.DesignOfRecordVersionId);
+  } catch (error) {
+    console.error('Design of record download error:', error);
+    res.status(500).json({ error: 'Internal server error' });
+  }
+});
+
+// ─── Design Review Document PDFs (drDocId = DesignReviewDocuments.Id) ───
+
+// Download/stream PDF for a document in a design review
+router.get('/design-review-document/:reviewId/:drDocId/download', requirePermission('designreviews', 'view'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const { reviewId, drDocId } = req.params;
+
+    const result = await pool.request()
+      .input('reviewId', sql.Int, reviewId)
+      .input('drDocId', sql.Int, drDocId)
+      .query('SELECT PdfBlobUrl, PdfVersionId FROM dbo.DesignReviewDocuments WHERE DesignReviewId = @reviewId AND Id = @drDocId');
+
+    if (result.recordset.length === 0 || !result.recordset[0].PdfBlobUrl) {
+      return res.status(404).json({ error: 'No PDF found for this document in this review' });
+    }
+
+    const pdfUrl = result.recordset[0].PdfBlobUrl;
+    const pdfVersionId = result.recordset[0].PdfVersionId || null;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline');
+    await streamFileToResponse(pdfUrl, res, pdfVersionId);
+  } catch (error) {
+    console.error('Design review document download error:', error?.message || error);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Failed to load document. The file may be missing or storage is unavailable.' });
+    }
   }
 });
 

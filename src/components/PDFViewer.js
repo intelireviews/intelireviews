@@ -2,6 +2,7 @@ import React, { useRef, useEffect, useState, useCallback, forwardRef, useImperat
 import { PdfViewerComponent, Toolbar, Magnification, Navigation, LinkAnnotation, BookmarkView, ThumbnailView, Print, TextSelection, TextSearch, Annotation, FormFields, FormDesigner, PageOrganizer, Inject } from '@syncfusion/ej2-react-pdfviewer';
 import API_BASE_URL from '../config/api';
 import { getAuthHeaders } from '../utils/auth';
+import { safeParseJson } from '../utils/fetchHelpers';
 
 const SF_VERSION = '32.2.7';
 const VIEWER_DEP_SHEETS = [
@@ -31,11 +32,12 @@ const TOOLBAR_SETTINGS = {
 
 const COLLAB_POLL_INTERVAL_MS = 5000;
 const COLLAB_SAVE_DEBOUNCE_MS = 1500;
+const PDF_FETCH_TIMEOUT_MS = 120000; // 2 min for large files
 
 const PDFViewer = forwardRef(function PDFViewer({
   documentId, documentTitle, onBack, usePending, showBackButton = true,
   initialAnnotationJson,
-  workflowId, currentUserName, readOnly,
+  workflowId, designReviewId, currentUserName, readOnly,
   authorFilter, onAnnotationsChange, snapshotUrl,
 }, ref) {
   const viewerRef = useRef(null);
@@ -43,7 +45,7 @@ const PDFViewer = forwardRef(function PDFViewer({
   const [error, setError] = useState(null);
   const [documentUrl, setDocumentUrl] = useState(null);
 
-  const collabEnabled = !!(workflowId && documentId);
+  const collabEnabled = !!((workflowId || designReviewId) && documentId);
   const savingRef = useRef(false);
   const importingRef = useRef(false);
   const saveTimerRef = useRef(null);
@@ -56,6 +58,8 @@ const PDFViewer = forwardRef(function PDFViewer({
   const saveAnnotationsRef = useRef(null);
   const workflowIdRef = useRef(workflowId);
   workflowIdRef.current = workflowId;
+  const designReviewIdRef = useRef(designReviewId);
+  designReviewIdRef.current = designReviewId;
   const documentIdRef = useRef(documentId);
   documentIdRef.current = documentId;
 
@@ -81,25 +85,40 @@ const PDFViewer = forwardRef(function PDFViewer({
       }
       const viewer = viewerRef.current;
       if (!viewer || typeof viewer.exportAnnotationsAsObject !== 'function') return;
-      if (!workflowIdRef.current || !documentIdRef.current) return;
+      if ((!workflowIdRef.current && !designReviewIdRef.current) || !documentIdRef.current) return;
       while (savingRef.current) {
         await new Promise(r => setTimeout(r, 100));
       }
+      await new Promise(r => setTimeout(r, 300));
       savingRef.current = true;
       try {
         const exported = await viewer.exportAnnotationsAsObject();
         if (!exported) return;
         const headers = await getAuthHeaders();
-        await fetch(
-          `${API_BASE_URL}/api/workflows/${workflowIdRef.current}/documents/${documentIdRef.current}/annotations`,
+        const annotUrl = designReviewIdRef.current
+          ? `${API_BASE_URL}/api/design-review-documents/${designReviewIdRef.current}/documents/${documentIdRef.current}/annotations`
+          : `${API_BASE_URL}/api/workflows/${workflowIdRef.current}/documents/${documentIdRef.current}/annotations`;
+        const res = await fetch(
+          annotUrl,
           {
             method: 'POST',
             headers: { ...headers, 'Content-Type': 'application/json' },
             body: JSON.stringify({ annotations: typeof exported === 'string' ? JSON.parse(exported) : exported }),
           }
         );
+        if (!res.ok) {
+          let errMsg = `Failed to save annotations (${res.status})`;
+          try {
+            const errBody = await safeParseJson(res, 'annotations save');
+            if (errBody?.error) errMsg = errBody.error;
+          } catch (parseErr) {
+            if (parseErr?.message) errMsg = parseErr.message;
+          }
+          throw new Error(errMsg);
+        }
       } catch (err) {
         console.error('PDFViewer: flushSave error:', err);
+        throw err;
       } finally {
         savingRef.current = false;
       }
@@ -124,6 +143,8 @@ const PDFViewer = forwardRef(function PDFViewer({
       setLoading(false);
       return;
     }
+    const ac = new AbortController();
+    const timeoutId = setTimeout(() => ac.abort(), PDF_FETCH_TIMEOUT_MS);
     try {
       setLoading(true);
       setError(null);
@@ -136,16 +157,32 @@ const PDFViewer = forwardRef(function PDFViewer({
       } else {
         downloadPath = `${API_BASE_URL}/api/upload/document/${documentId}/download`;
       }
-      const res = await fetch(downloadPath, { headers });
+      const res = await fetch(downloadPath, { headers, signal: ac.signal });
+      clearTimeout(timeoutId);
       if (!res.ok) {
-        const errBody = await res.json().catch(() => ({}));
-        throw new Error(errBody.error || `Failed to download PDF (${res.status})`);
+        let errMsg = `Failed to load document (${res.status})`;
+        try {
+          const ct = (res.headers.get('content-type') || '').toLowerCase();
+          if (ct.includes('application/json')) {
+            const errBody = await res.json();
+            const serverErr = errBody?.error?.trim?.() || errBody?.error;
+            // Prefer our status-based message over generic server errors
+            if (serverErr && serverErr !== 'Internal server error') errMsg = serverErr;
+            else if (serverErr === 'Internal server error') errMsg = `Document unavailable (${res.status}). The file may be missing or storage is not configured.`;
+          }
+        } catch (_) {}
+        if (!errMsg.includes('Retry')) errMsg += ' Click Retry to try again.';
+        throw new Error(errMsg);
       }
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       setDocumentUrl(url);
     } catch (err) {
-      setError(err.message);
+      clearTimeout(timeoutId);
+      const isTimeout = err?.name === 'AbortError';
+      setError(isTimeout
+        ? 'Loading timed out. The file may be large. Click Retry to try again.'
+        : (err?.message || 'Failed to load document'));
       setLoading(false);
     }
   }, [documentId, usePending, snapshotUrl]);
@@ -181,16 +218,16 @@ const PDFViewer = forwardRef(function PDFViewer({
     if (!collabEnabled) return null;
     try {
       const headers = await getAuthHeaders();
-      const res = await fetch(
-        `${API_BASE_URL}/api/workflows/${workflowId}/documents/${documentId}/annotations`,
-        { headers }
-      );
+      const annotUrl = designReviewId
+        ? `${API_BASE_URL}/api/design-review-documents/${designReviewId}/documents/${documentId}/annotations`
+        : `${API_BASE_URL}/api/workflows/${workflowId}/documents/${documentId}/annotations`;
+      const res = await fetch(annotUrl, { headers });
       if (!res.ok) return null;
       return await res.json();
     } catch {
       return null;
     }
-  }, [collabEnabled, workflowId, documentId]);
+  }, [collabEnabled, workflowId, designReviewId, documentId]);
 
   // ── Collaborative: apply annotation filter by author ──
   const filterAnnotationsByAuthor = useCallback((data, author) => {
@@ -258,8 +295,11 @@ const PDFViewer = forwardRef(function PDFViewer({
       const exported = await viewer.exportAnnotationsAsObject();
       if (!exported) return;
       const headers = await getAuthHeaders();
+      const annotUrl = designReviewId
+        ? `${API_BASE_URL}/api/design-review-documents/${designReviewId}/documents/${documentId}/annotations`
+        : `${API_BASE_URL}/api/workflows/${workflowId}/documents/${documentId}/annotations`;
       const saveRes = await fetch(
-        `${API_BASE_URL}/api/workflows/${workflowId}/documents/${documentId}/annotations`,
+        annotUrl,
         {
           method: 'POST',
           headers: { ...headers, 'Content-Type': 'application/json' },
@@ -279,7 +319,7 @@ const PDFViewer = forwardRef(function PDFViewer({
     } finally {
       savingRef.current = false;
     }
-  }, [collabEnabled, readOnly, workflowId, documentId, notifyAnnotationsChange, fetchAnnotations, extractOthersJson]);
+  }, [collabEnabled, readOnly, workflowId, designReviewId, documentId, notifyAnnotationsChange, fetchAnnotations, extractOthersJson]);
   saveAnnotationsRef.current = saveAnnotations;
 
   const debouncedSave = useCallback(() => {
@@ -459,7 +499,10 @@ const PDFViewer = forwardRef(function PDFViewer({
       )}
 
       {loading && !error && (
-        <div className="pdfviewer-loading">Loading document...</div>
+        <div className="pdfviewer-loading">
+          <div className="pdfviewer-spinner" />
+          <span>Loading document...</span>
+        </div>
       )}
 
       <div className="pdfviewer-container" style={{ display: error ? 'none' : 'flex' }}>
@@ -474,7 +517,8 @@ const PDFViewer = forwardRef(function PDFViewer({
             style={{ height: '100%', width: '100%' }}
             documentLoad={handleDocumentLoad}
             documentLoadFailed={(args) => {
-              if (!error) setError(args.errorMessage || 'Failed to load PDF in viewer.');
+              const msg = (args?.errorMessage?.trim?.() || args?.errorMessage || 'Failed to load PDF in viewer.').replace(/^Internal server error$/i, 'Document could not be loaded.');
+              setError((prev) => prev || (msg.includes('Retry') ? msg : `${msg} Click Retry to try again.`));
               setLoading(false);
             }}
             annotationAdd={handleAnnotationAdd}

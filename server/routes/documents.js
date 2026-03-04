@@ -491,6 +491,67 @@ router.get('/', requirePermission('documents', 'view'), async (req, res) => {
   }
 });
 
+// GET single document with full JOINs (same shape as the list endpoint)
+router.get('/:id/full', requirePermission('documents', 'view'), async (req, res) => {
+  try {
+    const pool = await getPool();
+    const result = await pool.request()
+      .input('id', sql.Int, req.params.id)
+      .query(`
+        SELECT d.Id, d.ProjectId, d.DocNumber, d.DocTitle, d.RevInternal,
+               d.DocTypeId, dt.TypeDescription AS DocTypeDescription,
+               d.DocumentStatusId,
+               ds.StatusName AS DocumentStatus,
+               ds.Color AS DocumentStatusColor,
+               ds.Icon AS DocumentStatusIcon,
+               d.OriginalDocumentId,
+               d.TaskId, d.HoursOverridden,
+               d.GroupId,
+               g.GroupNumber,
+               p.DocumentNumberPrefix,
+               d.DateReleased, d.DateRevised, d.ReleasedBy, d.RevisedBy,
+               d.ReleaseDocLink, d.ReleaseDocVersionId,
+               d.PendingApprovalDocLink, d.PendingApprovalVersionId,
+               d.PlannedHours,
+               drm.RevisionType, drm.RevisionCause, drm.RevisionDocType, drm.RevisionDocNumber,
+               drm.RevisionHours, drm.RevisionDescription,
+               drm.ItemsUnderConstruction, drm.ItemsManufactured, drm.ItemsDelivered,
+               drm.ProjectPhase, drm.PriceChange, drm.ScheduleChange, drm.RevisionPriority,
+               d.CreatedBy, d.ModifiedBy, d.CreatedDate, d.ModifiedDate,
+               pt.Description AS TaskDescription,
+               sd.SubmittalItemId,
+               si.SubmittalNumber,
+               sst.StatusName AS SubmittalStatus,
+               sst.Color AS SubmittalStatusColor,
+               sst.Icon AS SubmittalStatusIcon,
+               srs.StatusName AS SubmittalReturnStatus,
+               srs.Color AS SubmittalReturnStatusColor,
+               srs.Icon AS SubmittalReturnStatusIcon
+        FROM dbo.Documents d
+        OUTER APPLY (SELECT TOP 1 * FROM dbo.DocumentRevisionMetadata m WHERE m.DocumentId = d.Id ORDER BY m.Id DESC) drm
+        LEFT JOIN dbo.Projects p ON d.ProjectId = p.Id
+        LEFT JOIN dbo.DocumentTypes dt ON d.DocTypeId = dt.Type
+        LEFT JOIN dbo.DocumentStatus ds ON d.DocumentStatusId = ds.Id
+        LEFT JOIN dbo.Groups g ON d.GroupId = g.Id
+        LEFT JOIN dbo.ProjectTasks pt ON d.TaskId = pt.Id
+        LEFT JOIN dbo.SubmittalDocuments sd ON sd.DocumentId = d.Id
+          AND (sd.IsRemoved IS NULL OR sd.IsRemoved = 0)
+          AND sd.SubmittalItemId IN (SELECT si2.Id FROM dbo.SubmittalItems si2 LEFT JOIN dbo.SubmittalStatus ss2 ON si2.SubmittalStatusId = ss2.Id WHERE ss2.StatusName IS NULL OR ss2.StatusName != 'Obsolete')
+        LEFT JOIN dbo.SubmittalItems si ON sd.SubmittalItemId = si.Id
+        LEFT JOIN dbo.SubmittalStatus sst ON si.SubmittalStatusId = sst.Id
+        LEFT JOIN dbo.SubmittalReturnStatus srs ON si.ReturnStatusId = srs.Id
+        WHERE d.Id = @id
+      `);
+    if (result.recordset.length === 0) {
+      return res.status(404).json({ error: 'Document not found' });
+    }
+    res.json(result.recordset[0]);
+  } catch (err) {
+    console.error('GET /api/documents/:id/full error:', err);
+    res.status(500).json({ error: 'Failed to fetch document' });
+  }
+});
+
 // GET single document
 router.get('/:id', requirePermission('documents', 'view'), async (req, res) => {
   try {
@@ -1093,6 +1154,29 @@ router.post('/:id/revise', requirePermission('documents', 'edit'), async (req, r
       .input('oldDocId', sql.Int, doc.Id)
       .query('UPDATE dbo.ECRDocuments SET DocumentId = @newDocId WHERE DocumentId = @oldDocId');
 
+    // Design Review carry-over: update links for Draft reviews, leave In Review/Closed as-is
+    const drTableCheck = await pool.request().query("SELECT OBJECT_ID('dbo.DesignReviewDocuments') AS tid");
+    if (drTableCheck.recordset[0].tid) {
+      const drLinks = await pool.request()
+        .input('docId', sql.Int, doc.Id)
+        .query(`
+          SELECT drd.Id, drd.DesignReviewId, dr.Status
+          FROM dbo.DesignReviewDocuments drd
+          JOIN dbo.DesignReviews dr ON drd.DesignReviewId = dr.Id
+          WHERE drd.DocumentId = @docId AND drd.IsRemoved = 0
+        `);
+
+      for (const link of drLinks.recordset) {
+        if (link.Status === 'Draft') {
+          await pool.request()
+            .input('linkId', sql.Int, link.Id)
+            .input('newDocId2', sql.Int, newDocRecord.Id)
+            .input('newRev', sql.NVarChar(50), newDocRecord.RevInternal || null)
+            .query('UPDATE dbo.DesignReviewDocuments SET DocumentId = @newDocId2, DocumentRevInternal = @newRev, PdfBlobUrl = NULL, PdfVersionId = NULL WHERE Id = @linkId');
+        }
+      }
+    }
+
     res.json({ newDocument: newDocRecord, oldDocumentId: doc.Id, submittalAction });
   } catch (err) {
     console.error('POST /api/documents/:id/revise error:', err);
@@ -1276,6 +1360,34 @@ router.post('/:id/cancel-revision', requirePermission('documents', 'edit'), asyn
       await pool.request()
         .input('docId', sql.Int, doc.Id)
         .query('DELETE FROM dbo.ECRDocuments WHERE DocumentId = @docId');
+    }
+
+    // 3c. Design Review carry-over: restore links for Draft reviews, delete links for others
+    const drTableCheck2 = await pool.request().query("SELECT OBJECT_ID('dbo.DesignReviewDocuments') AS tid");
+    if (drTableCheck2.recordset[0].tid) {
+      if (restoredDocId != null) {
+        const drLinks = await pool.request()
+          .input('docId', sql.Int, doc.Id)
+          .query(`
+            SELECT drd.Id, drd.DesignReviewId, dr.Status
+            FROM dbo.DesignReviewDocuments drd
+            JOIN dbo.DesignReviews dr ON drd.DesignReviewId = dr.Id
+            WHERE drd.DocumentId = @docId AND drd.IsRemoved = 0
+          `);
+
+        for (const link of drLinks.recordset) {
+          if (link.Status === 'Draft') {
+            await pool.request()
+              .input('linkId', sql.Int, link.Id)
+              .input('restoredDocId2', sql.Int, restoredDocId)
+              .query('UPDATE dbo.DesignReviewDocuments SET DocumentId = @restoredDocId2, PdfBlobUrl = NULL, PdfVersionId = NULL WHERE Id = @linkId');
+          }
+        }
+      }
+      // Delete links to the cancelled document so the DELETE can succeed
+      await pool.request()
+        .input('docId', sql.Int, doc.Id)
+        .query('DELETE FROM dbo.DesignReviewDocuments WHERE DocumentId = @docId');
     }
 
     // 4. Delete any remaining submittal links to this document

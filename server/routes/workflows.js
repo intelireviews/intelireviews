@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
 const { uploadFile, downloadFileBuffer, deleteFile, streamFileToResponse } = require('../services/blobStorage');
+const graph = require('../graph');
 
 
 function getUsername(req) {
@@ -227,6 +228,9 @@ async function getCurrentMember(pool, oid) {
   return r.recordset.length > 0 ? r.recordset[0] : null;
 }
 
+const APP_BASE_URL = process.env.MSAL_REDIRECT_URI || 'https://inteliplanning.azurewebsites.net';
+const EMAIL_SENDER = process.env.INVITE_SENDER_EMAIL || 'admin@intelireviews.com';
+
 async function createNotification(pool, { recipientMemberId, recipientOid, projectId, type, entityType, entityId, workflowId, stepId, title, message, actionUrl }) {
   try {
     await pool.request()
@@ -247,6 +251,72 @@ async function createNotification(pool, { recipientMemberId, recipientOid, proje
         VALUES
           (@recipientMemberId, @recipientOid, @projectId, @type, @entityType, @entityId, @workflowId, @stepId, @title, @message, @actionUrl)
       `);
+
+    // Fire-and-forget email if recipient has email notifications enabled
+    if (graph.isGraphConfigured()) {
+      (async () => {
+        try {
+          const settingsCheck = await pool.request().query("SELECT OBJECT_ID('dbo.MemberSettings') AS tid");
+          let emailEnabled = true;
+          let recipientEmail = null;
+
+          if (settingsCheck.recordset[0].tid) {
+            const r = await pool.request()
+              .input('mid', sql.Int, recipientMemberId)
+              .query(`SELECT m.Email, COALESCE(s.EmailNotificationsEnabled, 1) AS EmailEnabled
+                      FROM dbo.Members m
+                      LEFT JOIN dbo.MemberSettings s ON s.MemberId = m.Id
+                      WHERE m.Id = @mid`);
+            if (r.recordset.length > 0) {
+              recipientEmail = r.recordset[0].Email;
+              emailEnabled = r.recordset[0].EmailEnabled;
+            }
+          } else {
+            const r = await pool.request()
+              .input('mid', sql.Int, recipientMemberId)
+              .query('SELECT Email FROM dbo.Members WHERE Id = @mid');
+            if (r.recordset.length > 0) recipientEmail = r.recordset[0].Email;
+          }
+
+          if (!emailEnabled || !recipientEmail) return;
+
+          const emailDocLabel = (entityType === 'Document' && entityId) ? await getDocumentLabel(pool, entityId) : null;
+          let emailSubject = title;
+          let projectLine = '';
+          let docRefLine = '';
+          if (emailDocLabel) {
+            projectLine = [emailDocLabel.projectNumber, emailDocLabel.plant].filter(Boolean).join(' ');
+            docRefLine = emailDocLabel.docRef + (emailDocLabel.docTitle ? ` - ${emailDocLabel.docTitle}` : '');
+            emailSubject = projectLine
+              ? `(${projectLine}) - ${title} - ${docRefLine}`
+              : `${title} - ${docRefLine}`;
+          }
+
+          const fullUrl = actionUrl ? `${APP_BASE_URL}${actionUrl}` : APP_BASE_URL;
+          const emailMessageLines = (message || '').split('\n').filter(Boolean);
+          const htmlBody = `
+            <div style="font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:0 auto;padding:24px;">
+              <h2 style="color:#1a73e8;margin-bottom:16px;">${title}</h2>
+              ${projectLine ? `<p style="font-size:14px;font-weight:600;color:#555;margin-bottom:2px;">${projectLine}</p>` : ''}
+              ${docRefLine ? `<p style="font-size:15px;font-weight:600;color:#333;margin-bottom:8px;">${docRefLine}</p>` : ''}
+              ${emailMessageLines.map(line => `<p style="font-size:14px;color:#333;line-height:1.6;margin:4px 0;">${line}</p>`).join('')}
+              ${actionUrl ? `
+              <div style="margin:24px 0;">
+                <a href="${fullUrl}" style="display:inline-block;padding:12px 24px;background:#1a73e8;color:#fff;text-decoration:none;border-radius:6px;font-weight:600;font-size:14px;">Open in InteliPlanning</a>
+              </div>
+              <p style="font-size:12px;color:#999;">Or copy this link: <a href="${fullUrl}" style="color:#1a73e8;">${fullUrl}</a></p>
+              ` : ''}
+              <hr style="border:none;border-top:1px solid #eee;margin:24px 0;" />
+              <p style="font-size:11px;color:#999;">This is an automated notification from InteliPlanning. You can disable email notifications in your profile settings.</p>
+            </div>`;
+
+          await graph.sendMail(EMAIL_SENDER, recipientEmail, emailSubject, htmlBody);
+          console.log(`Email notification sent to ${recipientEmail}: ${emailSubject}`);
+        } catch (emailErr) {
+          console.error('Email notification failed (non-blocking):', emailErr.message, { recipientMemberId, title });
+        }
+      })();
+    }
   } catch (err) {
     console.error('createNotification error:', err, { recipientMemberId, projectId, type, entityType, entityId, title });
   }
@@ -272,6 +342,36 @@ async function createActionItem(pool, { assigneeMemberId, assigneeOid, projectId
       VALUES
         (@assigneeMemberId, @assigneeOid, @projectId, @entityType, @entityId, @workflowId, @stepId, @actionType, @title, @description, @dueDate, @priority)
     `);
+}
+
+async function getDocumentLabel(pool, docId) {
+  try {
+    const r = await pool.request()
+      .input('docId', sql.Int, docId)
+      .query(`SELECT d.DocNumber, d.DocTitle, d.RevInternal, d.DocTypeId,
+                     p.DocumentNumberPrefix, p.ProjectNumber, p.Plant,
+                     g.GroupNumber
+              FROM dbo.Documents d
+              JOIN dbo.Projects p ON d.ProjectId = p.Id
+              LEFT JOIN dbo.Groups g ON d.GroupId = g.Id
+              WHERE d.Id = @docId`);
+    if (r.recordset.length === 0) return null;
+    const di = r.recordset[0];
+    const docRef = [di.DocumentNumberPrefix, di.GroupNumber, di.DocNumber, di.DocTypeId, di.RevInternal].filter(Boolean).join('-');
+    return {
+      docRef,
+      docTitle: di.DocTitle || '',
+      projectNumber: di.ProjectNumber || '',
+      plant: di.Plant || '',
+    };
+  } catch (_) { return null; }
+}
+
+function buildDocPrefix(label) {
+  if (!label) return '';
+  const projectLine = [label.projectNumber, label.plant].filter(Boolean).join(' ');
+  const docLine = label.docRef + (label.docTitle ? ` - ${label.docTitle}` : '');
+  return [projectLine, docLine].filter(Boolean).join('\n');
 }
 
 async function logAudit(pool, { workflowId, stepId, action, performedBy, details }) {
@@ -471,7 +571,10 @@ router.post('/', async (req, res) => {
       const createdStep = stepResult.recordset[0];
 
       if (isFirst) {
-        const actionUrl = entityType === 'Document' ? `/projects/${projectId}/documents?approveDoc=${entityId}` : null;
+        const actionUrl = entityType === 'Document' ? `/projects/${projectId}/documents?approveDoc=${entityId}&workflowId=${workflow.Id}&workflowStepId=${createdStep.Id}` : null;
+        const docLabel = entityType === 'Document' ? await getDocumentLabel(pool, entityId) : null;
+        const docPrefix = buildDocPrefix(docLabel);
+        const baseMsg = `${initiatorName} has requested your approval.`;
         await createNotification(pool, {
           recipientMemberId: approver.Id,
           recipientOid: approver.AzureAdOid,
@@ -482,7 +585,7 @@ router.post('/', async (req, res) => {
           workflowId: workflow.Id,
           stepId: createdStep.Id,
           title: entityType === 'Document' ? `Document approval requested: #${entityId}` : `Approval requested: ${entityType} #${entityId}`,
-          message: `${initiatorName} has requested your approval.`,
+          message: docPrefix ? `${docPrefix}\n${baseMsg}` : baseMsg,
           actionUrl
         });
 
@@ -496,7 +599,7 @@ router.post('/', async (req, res) => {
           stepId: createdStep.Id,
           actionType: 'PendingResponse',
           title: entityType === 'Document' ? `Approve document #${entityId}` : `Approve ${entityType} #${entityId}`,
-          description: `${initiatorName} has submitted this for your approval.`,
+          description: docPrefix ? `${docPrefix}\n${baseMsg}` : baseMsg,
           dueDate: dueDate || null,
           priority: 'Normal'
         });
@@ -650,6 +753,8 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
         const nextOrder = nextStep.StepOrder;
         // Activate all steps at the next order level (parallel approval)
         const parallelSteps = nextSteps.recordset.filter(s => s.StepOrder === nextOrder);
+        const nsDocLabel = workflow.EntityType === 'Document' ? await getDocumentLabel(pool, workflow.EntityId) : null;
+        const nsDocPrefix = buildDocPrefix(nsDocLabel);
         for (const ns of parallelSteps) {
           await pool.request()
             .input('nsId', sql.Int, ns.Id)
@@ -660,6 +765,8 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
             .query('SELECT AzureAdOid FROM dbo.Members WHERE Id = @memberId');
           const approverOid = approverResult.recordset[0]?.AzureAdOid;
 
+          const nextStepActionUrl = workflow.EntityType === 'Document' ? `/projects/${workflow.ProjectId}/documents?approveDoc=${workflow.EntityId}&workflowId=${workflow.Id}&workflowStepId=${ns.Id}` : null;
+          const nsBaseMsg = `${deciderName} approved step ${step.StepOrder}. Your approval is now needed.`;
           await createNotification(pool, {
             recipientMemberId: ns.ApproverMemberId,
             recipientOid: approverOid,
@@ -670,7 +777,8 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
             workflowId: workflow.Id,
             stepId: ns.Id,
             title: `Approval requested: ${workflow.EntityType} #${workflow.EntityId}`,
-            message: `${deciderName} approved step ${step.StepOrder}. Your approval is now needed.`
+            message: nsDocPrefix ? `${nsDocPrefix}\n${nsBaseMsg}` : nsBaseMsg,
+            actionUrl: nextStepActionUrl
           });
 
           await createActionItem(pool, {
@@ -683,6 +791,7 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
             stepId: ns.Id,
             actionType: 'PendingResponse',
             title: `Approve ${workflow.EntityType} #${workflow.EntityId}`,
+            description: nsDocPrefix ? `${nsDocPrefix}\n${nsBaseMsg}` : nsBaseMsg,
             dueDate: workflow.DueDate,
             priority: 'Normal'
           });
@@ -758,6 +867,9 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
           const initiatorResult = await pool.request()
             .input('memberId', sql.Int, workflow.InitiatedByMemberId)
             .query('SELECT AzureAdOid FROM dbo.Members WHERE Id = @memberId');
+          const appDocLabel = workflow.EntityType === 'Document' ? await getDocumentLabel(pool, workflow.EntityId) : null;
+          const appDocPrefix = buildDocPrefix(appDocLabel);
+          const appBaseMsg = 'All approvers have approved this item.';
           await createNotification(pool, {
             recipientMemberId: workflow.InitiatedByMemberId,
             recipientOid: initiatorResult.recordset[0]?.AzureAdOid,
@@ -767,7 +879,7 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
             entityId: workflow.EntityId,
             workflowId: workflow.Id,
             title: `${workflow.EntityType} #${workflow.EntityId} has been approved`,
-            message: 'All approvers have approved this item.'
+            message: appDocPrefix ? `${appDocPrefix}\n${appBaseMsg}` : appBaseMsg
           });
         }
 
@@ -809,6 +921,9 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
           `);
       }
 
+      const rejDocLabel = workflow.EntityType === 'Document' ? await getDocumentLabel(pool, workflow.EntityId) : null;
+      const rejDocPrefix = buildDocPrefix(rejDocLabel);
+
       if (workflow.EntityType === 'Document') {
         let rollbackStatusId = workflow.PreviousDocumentStatusId;
         if (rollbackStatusId == null) {
@@ -828,6 +943,7 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
             .input('memberId', sql.Int, workflow.InitiatedByMemberId)
             .query('SELECT AzureAdOid FROM dbo.Members WHERE Id = @memberId');
           const initiatorOid = initiatorOidResult.recordset[0]?.AzureAdOid || null;
+          const resubmitBaseDesc = `${deciderName}: ${comments || 'No comments provided.'}`;
           await createActionItem(pool, {
             assigneeMemberId: workflow.InitiatedByMemberId,
             assigneeOid: initiatorOid,
@@ -838,7 +954,7 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
             stepId: null,
             actionType: 'Resubmit',
             title: `Document #${workflow.EntityId} was rejected — resubmit PDF`,
-            description: `${deciderName}: ${comments || 'No comments provided.'}`,
+            description: rejDocPrefix ? `${rejDocPrefix}\n${resubmitBaseDesc}` : resubmitBaseDesc,
             dueDate: null,
             priority: 'Normal'
           });
@@ -852,9 +968,10 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
           .query('SELECT AzureAdOid FROM dbo.Members WHERE Id = @memberId');
 
         const rejectionActionUrl = workflow.EntityType === 'Document'
-          ? `/projects/${workflow.ProjectId}/documents?approveDoc=${workflow.EntityId}&showRejection=1`
+          ? `/projects/${workflow.ProjectId}/documents?approveDoc=${workflow.EntityId}&showRejection=1&workflowId=${workflow.Id}`
           : null;
 
+        const rejBaseMsg = `${deciderName}: ${comments || 'No comments provided.'}`;
         await createNotification(pool, {
           recipientMemberId: workflow.InitiatedByMemberId,
           recipientOid: initiatorResult.recordset[0]?.AzureAdOid,
@@ -864,7 +981,7 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
           entityId: workflow.EntityId,
           workflowId: workflow.Id,
           title: `${workflow.EntityType} #${workflow.EntityId} has been rejected`,
-          message: `${deciderName}: ${comments || 'No comments provided.'}`,
+          message: rejDocPrefix ? `${rejDocPrefix}\n${rejBaseMsg}` : rejBaseMsg,
           actionUrl: rejectionActionUrl
         });
       }

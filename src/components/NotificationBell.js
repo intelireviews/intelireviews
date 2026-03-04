@@ -193,7 +193,16 @@ function NotificationBell({ onNavigateToEntity, selectedProject }) {
       setUnreadCount(prev => Math.max(0, prev - 1));
     }
     if (onNavigateToEntity && notif.EntityType && notif.EntityId) {
-      const options = notif.NotificationType === 'ApprovalDecision' && notif.EntityType === 'Document' ? { showRejection: true } : undefined;
+      let options;
+      if (notif.EntityType === 'Document') {
+        options = {};
+        if (notif.NotificationType === 'ApprovalDecision') options.showRejection = true;
+        if (notif.WorkflowId) options.workflowId = notif.WorkflowId;
+        if (notif.WorkflowStepId) options.workflowStepId = notif.WorkflowStepId;
+        options = Object.keys(options).length > 0 ? options : undefined;
+      } else {
+        options = undefined;
+      }
       onNavigateToEntity(notif.EntityType, notif.EntityId, notif.ProjectId, options);
     }
     setShowDropdown(false);
@@ -373,7 +382,8 @@ function NotificationBell({ onNavigateToEntity, selectedProject }) {
                         {notif.Message && (
                           <div style={{
                             fontSize: '12px', color: notif.IsRead ? '#999' : '#666', marginTop: '2px',
-                            whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                            whiteSpace: 'pre-line', overflow: 'hidden',
+                            display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical',
                           }}>
                             {notif.Message}
                           </div>

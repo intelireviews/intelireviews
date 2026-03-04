@@ -94,7 +94,16 @@ function ActionItemsList({ onNavigateToEntity }) {
 
   const handleItemClick = (item) => {
     if (onNavigateToEntity && item.EntityType && item.EntityId) {
-      const options = item.EntityType === 'Document' && item.ActionType === 'Resubmit' ? { showRejection: true } : undefined;
+      let options;
+      if (item.EntityType === 'Document') {
+        options = {};
+        if (item.ActionType === 'Resubmit') options.showRejection = true;
+        if (item.WorkflowId) options.workflowId = item.WorkflowId;
+        if (item.WorkflowStepId) options.workflowStepId = item.WorkflowStepId;
+        options = Object.keys(options).length > 0 ? options : undefined;
+      } else {
+        options = undefined;
+      }
       onNavigateToEntity(item.EntityType, item.EntityId, item.ProjectId, options);
     }
   };
@@ -216,7 +225,8 @@ function ActionItemsList({ onNavigateToEntity }) {
                 {item.Description && (
                   <div style={{
                     fontSize: '12px', color: '#777', marginTop: '2px',
-                    whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis',
+                    whiteSpace: 'pre-line', overflow: 'hidden',
+                    display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical',
                   }}>
                     {item.Description}
                   </div>

@@ -1785,9 +1785,24 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: 12px;
   height: 200px;
   font-size: 14px;
   color: #666;
+}
+
+.pdfviewer-spinner {
+  width: 28px;
+  height: 28px;
+  border: 2px solid #e0e0e0;
+  border-top-color: #1976d2;
+  border-radius: 50%;
+  animation: pdfviewerSpin 0.8s linear infinite;
+}
+
+@keyframes pdfviewerSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
 .pdfviewer-error {

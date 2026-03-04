@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
-import { GridComponent, ColumnsDirective, ColumnDirective, Sort, Inject, Toolbar, Filter, Edit, Resize, Selection, Group } from '@syncfusion/ej2-react-grids';
+import { GridComponent, ColumnsDirective, ColumnDirective, Sort, Inject, Toolbar, Filter, Edit, Resize, Selection, Group, VirtualScroll } from '@syncfusion/ej2-react-grids';
 import { TreeGridComponent, ColumnsDirective as TreeColumnsDirective, ColumnDirective as TreeColumnDirective, Inject as TreeInject, Sort as TreeSort, Filter as TreeFilter, Resize as TreeResize, Selection as TreeSelection } from '@syncfusion/ej2-react-treegrid';
 import { DropDownList } from '@syncfusion/ej2-dropdowns';
 import { RichTextEditorComponent, Inject as RTEInject, HtmlEditor, Toolbar as RTEToolbar, Link as RTELink, QuickToolbar as RTEQuickToolbar } from '@syncfusion/ej2-react-richtexteditor';
@@ -232,6 +232,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
   const [ecrChooserDoc, setEcrChooserDoc] = useState(null);
   const [gridSelectionSummary, setGridSelectionSummary] = useState({ count: 0, singleStatus: null, hasInProgress: false });
   const [documentData, setDocumentData] = useState([]);
+  const [isLoadingDocuments, setIsLoadingDocuments] = useState(true);
   const [revisionEditableStatusIds, setRevisionEditableStatusIds] = useState([]);
   const gridRef = useRef(null);
   const groupsRef = useRef([]);
@@ -239,7 +240,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
   const linkableTasksRef = useRef([]);
   const scrollPositionRef = useRef(null);
   const initialLoadRef = useRef(true);
-  const prevDataJsonRef = useRef(null);
+  const prevDataSignatureRef = useRef(null);
   const collapsedGroupsRef = useRef([]);
   const openedApprovalFromUrlRef = useRef(null);
 
@@ -285,24 +286,100 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
 
   const fetchDocuments = useCallback(async () => {
     try {
+      setIsLoadingDocuments(true);
       const url = projectId ? `${DOCUMENTS_API}?projectId=${projectId}` : DOCUMENTS_API;
       const headers = await getAuthHeaders();
       const response = await fetch(url, { headers });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const data = await response.json();
-      const newJson = JSON.stringify(data);
 
-      // Skip re-render if data hasn't changed
-      if (prevDataJsonRef.current === newJson) return;
+      // Lightweight change detection: compare count + latest ModifiedDate
+      let maxModified = '';
+      for (let i = 0; i < data.length; i++) {
+        const md = data[i].ModifiedDate || '';
+        if (md > maxModified) maxModified = md;
+      }
+      const signature = `${data.length}|${maxModified}`;
+      if (prevDataSignatureRef.current === signature) return;
 
-      // Data changed — save grid state before updating
       saveGridState();
-      prevDataJsonRef.current = newJson;
+      prevDataSignatureRef.current = signature;
       setDocumentData(data);
     } catch (err) {
       showNotification('Failed to load documents: ' + err.message, 'error');
+    } finally {
+      setIsLoadingDocuments(false);
     }
   }, [projectId, saveGridState]);
+
+  // Force-reload after mutations: invalidate signature so fresh data is always applied
+  const reloadDocuments = useCallback(async () => {
+    prevDataSignatureRef.current = null;
+    await fetchDocuments();
+  }, [fetchDocuments]);
+
+  const refreshDocumentInGrid = useCallback(async (docId) => {
+    if (!docId) return;
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch(`${DOCUMENTS_API}/${docId}/full`, { headers });
+      if (!res.ok) return;
+      const updatedDoc = await res.json();
+
+      setDocumentData(prev => {
+        const idx = prev.findIndex(d => d.Id === docId);
+        if (idx === -1) return prev;
+        const next = [...prev];
+        next[idx] = updatedDoc;
+        let maxMod = '';
+        for (const d of next) {
+          const md = d.ModifiedDate || '';
+          if (md > maxMod) maxMod = md;
+        }
+        prevDataSignatureRef.current = `${next.length}|${maxMod}`;
+        return next;
+      });
+
+      if (gridRef.current) {
+        gridRef.current.setRowData(docId, updatedDoc);
+      }
+    } catch (_) { /* best-effort */ }
+  }, []);
+
+  const refreshMultipleDocsInGrid = useCallback(async (docIds) => {
+    if (!docIds?.length) return;
+    try {
+      const headers = await getAuthHeaders();
+      const results = await Promise.all(
+        docIds.map(id =>
+          fetch(`${DOCUMENTS_API}/${id}/full`, { headers }).then(r => r.ok ? r.json() : null)
+        )
+      );
+      const updates = results.filter(Boolean);
+      if (!updates.length) return;
+
+      setDocumentData(prev => {
+        const next = [...prev];
+        for (const doc of updates) {
+          const idx = next.findIndex(d => d.Id === doc.Id);
+          if (idx !== -1) next[idx] = doc;
+        }
+        let maxMod = '';
+        for (const d of next) {
+          const md = d.ModifiedDate || '';
+          if (md > maxMod) maxMod = md;
+        }
+        prevDataSignatureRef.current = `${next.length}|${maxMod}`;
+        return next;
+      });
+
+      if (gridRef.current) {
+        for (const doc of updates) {
+          gridRef.current.setRowData(doc.Id, doc);
+        }
+      }
+    } catch (_) { /* best-effort */ }
+  }, []);
 
   const fetchSubmittals = useCallback(async () => {
     try {
@@ -389,58 +466,38 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
     loadLookups();
   }, [fetchDocuments, fetchSubmittals, fetchLinkableTasks, projectId]);
 
-  // Open document approval modal or view-rejection modal from URL (e.g. from notification/action item link)
+  // Open approval workflow modal from URL (e.g. from notification/action item link)
   useEffect(() => {
     const params = new URLSearchParams(typeof window !== 'undefined' ? window.location.search : '');
     const approveDoc = params.get('approveDoc');
-    const workflowStepIdParam = params.get('workflowStepId');
-    const showRejection = params.get('showRejection') === '1' || params.get('showRejection') === 'true';
     if (!approveDoc) return;
     const docId = parseInt(approveDoc, 10);
     if (Number.isNaN(docId)) return;
-    const urlKey = `${approveDoc}-${showRejection}-${workflowStepIdParam || ''}`;
+    const urlKey = `${approveDoc}-${params.get('workflowId') || ''}-${params.get('workflowStepId') || ''}`;
     if (openedApprovalFromUrlRef.current === urlKey) return;
     openedApprovalFromUrlRef.current = urlKey;
     const doc = documentData.find((d) => Number(d.Id) === docId);
-    if (showRejection) {
-      setViewRejectionModal({
-        documentId: docId,
-        docNumber: doc?.DocNumber,
-        docTitle: doc?.DocTitle,
-      });
-    } else {
-      setOpenDocumentApprovalModal({
-        documentId: docId,
-        workflowStepId: workflowStepIdParam ? parseInt(workflowStepIdParam, 10) : undefined,
-        docNumber: doc?.DocNumber,
-        docTitle: doc?.DocTitle,
-        projectId: projectId ?? doc?.ProjectId,
-      });
+    if (doc) {
+      setReleaseModalHasPendingPdf(false);
+      setReleaseModalTab(doc.DocumentStatus === 'Released' ? 'history' : 'current');
+      setReleaseRecord(doc);
+      setShowReleaseModal(true);
     }
   }, [documentData, projectId]);
 
-  // Open approval/rejection modal from App navigation (notification or action item)
+  // Open approval workflow modal from App navigation (notification or action item)
   useEffect(() => {
     if (!documentUrlParams || !documentUrlParams.approveDoc) return;
     const docId = parseInt(documentUrlParams.approveDoc, 10);
     if (Number.isNaN(docId)) return;
     const doc = documentData.find((d) => Number(d.Id) === docId);
-    if (documentUrlParams.showRejection) {
-      setViewRejectionModal({
-        documentId: docId,
-        docNumber: doc?.DocNumber,
-        docTitle: doc?.DocTitle,
-      });
-    } else {
-      setOpenDocumentApprovalModal({
-        documentId: docId,
-        workflowStepId: documentUrlParams.workflowStepId ? parseInt(documentUrlParams.workflowStepId, 10) : undefined,
-        docNumber: doc?.DocNumber,
-        docTitle: doc?.DocTitle,
-        projectId: projectId ?? doc?.ProjectId,
-      });
+    if (doc) {
+      setReleaseModalHasPendingPdf(false);
+      setReleaseModalTab(doc.DocumentStatus === 'Released' ? 'history' : 'current');
+      setReleaseRecord(doc);
+      setShowReleaseModal(true);
+      if (onClearDocumentUrlParams) onClearDocumentUrlParams();
     }
-    if (onClearDocumentUrlParams) onClearDocumentUrlParams();
   }, [documentUrlParams, documentData, projectId, onClearDocumentUrlParams]);
 
   // Fetch rejection markup when viewing rejection feedback modal
@@ -479,6 +536,14 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
     if (showObsolete) return documentData;
     return documentData.filter(d => d.DocumentStatus !== 'Obsolete' && d.DocumentStatus !== 'Cancelled');
   }, [documentData, showObsolete]);
+
+  const [gridKey, setGridKey] = useState(0);
+  const prevShowObsoleteRef = useRef(showObsolete);
+  useEffect(() => {
+    if (prevShowObsoleteRef.current === showObsolete) return;
+    prevShowObsoleteRef.current = showObsolete;
+    setGridKey(k => k + 1);
+  }, [showObsolete]);
 
   // Resolve document Id from a grid row (handles Id/id and lookup by DocNumber+RevInternal when grid omits Id)
   const resolveDocumentId = useCallback((row, dataSource) => {
@@ -690,7 +755,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       if (!response.ok) throw new Error('Failed to delete document');
       showNotification('Release PDF deleted.', 'success');
       setReleaseRecord(prev => ({ ...prev, ReleaseDocLink: null, DocumentStatus: 'In Progress' }));
-      await fetchDocuments();
+      await refreshDocumentInGrid(releaseRecord.Id);
     } catch (err) {
       showNotification(err.message, 'error');
     }
@@ -711,8 +776,8 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
           method: 'DELETE', headers: deleteHeaders
         });
       } catch (_) { /* best-effort cleanup */ }
-      fetchDocuments();
     }
+    if (docId) refreshDocumentInGrid(docId);
   };
 
   const handleRemovePendingPdf = async () => {
@@ -750,12 +815,14 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
     }
   };
 
-  const closeRevisionModal = () => {
+  const closeRevisionModal = (skipRefresh) => {
+    const docId = revisionRecord?.Id;
     setShowRevisionModal(false);
     setRevisionModalMode(null);
     setRevisionRecord(null);
     setRevisionFormData({ ...DEFAULT_REVISION_FORM });
     setRevisionEditorOpen(false);
+    if (!skipRefresh && docId) refreshDocumentInGrid(docId);
   };
 
   // "Revise" toolbar button -- Released → create new revision; In Revision → edit revision metadata
@@ -859,7 +926,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
         }
       }
       showNotification(msg, 'success');
-      await fetchDocuments();
+      await reloadDocuments();
       // Reopen modal in Edit mode for the new document
       const newDocRecord = {
         ...result.newDocument,
@@ -887,8 +954,8 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || 'Failed to save revision metadata');
       showNotification('Revision metadata saved.', 'success');
-      await fetchDocuments();
-      if (closeAfterSave) closeRevisionModal();
+      await refreshDocumentInGrid(doc.Id);
+      if (closeAfterSave) closeRevisionModal(true);
     } catch (err) {
       showNotification(err.message, 'error');
     }
@@ -916,9 +983,8 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
         }
       }
       showNotification(msg, 'success');
-      prevDataJsonRef.current = null;
-      await fetchDocuments();
-      closeRevisionModal();
+      await reloadDocuments();
+      closeRevisionModal(true);
     } catch (err) {
       showNotification(err.message, 'error');
     }
@@ -1192,10 +1258,10 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
             throw new Error(err.error || 'Failed to delete document');
           }
         }
-        await fetchDocuments();
+        await reloadDocuments();
       } catch (err) {
         showNotification(err.message, 'error');
-        await fetchDocuments();
+        await reloadDocuments();
       }
     }
   };
@@ -1273,7 +1339,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
           if (errorCount > 0) {
             showNotification(`Failed to remove ${errorCount} document(s).`, 'error');
           }
-          await fetchDocuments();
+          await refreshMultipleDocsInGrid(docsWithSubmittals.map(d => d.Id));
         } catch (err) {
           showNotification(err.message, 'error');
         }
@@ -1335,7 +1401,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
         if (errorCount > 0) {
           showNotification(`Failed to remove task from ${errorCount} document(s).`, 'error');
         }
-        await fetchDocuments();
+        await refreshMultipleDocsInGrid(docsWithTask.map(d => d.Id));
       } catch (err) {
         showNotification(err.message, 'error');
       }
@@ -1392,7 +1458,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
           showNotification(`Failed to assign: ${errors.join('; ')}`, 'error');
         }
         
-        await fetchDocuments();
+        await refreshMultipleDocsInGrid(selectedDocuments.map(d => d.Id));
         closeModal();
       } catch (err) {
         showNotification(err.message, 'error');
@@ -1447,7 +1513,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       } else {
         showNotification(`Failed to assign: ${errors.join('; ')}`, 'error');
       }
-      await fetchDocuments();
+      await refreshMultipleDocsInGrid(taskDocsToAssign.map(d => d.Id));
       setShowTaskModal(false);
       setSelectedTaskForAssign(null);
       setTaskDocsToAssign([]);
@@ -1486,15 +1552,14 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
     gridRef.current.hideSpinner();
     updateGridSelectionSummary();
 
-    // Fix template rendering in grouped grid on first data load
+    // On first data load, hide any lingering spinner after virtualization settles
     if (initialLoadRef.current) {
       initialLoadRef.current = false;
       setTimeout(() => {
         if (gridRef.current) {
-          gridRef.current.refreshColumns();
           gridRef.current.hideSpinner();
         }
-      }, 200);
+      }, 100);
     }
 
     // Restore collapsed groups after data refresh
@@ -1580,9 +1645,12 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
             throw new Error(err.error || 'Failed to update document');
           }
         }
-        // Success - close edit form and refresh
         gridRef.current?.closeEdit();
-        await fetchDocuments();
+        if (args.action === 'add') {
+          await reloadDocuments();
+        } else {
+          await refreshDocumentInGrid(d.Id);
+        }
         showNotification(args.action === 'add' ? 'Document created successfully' : 'Document updated successfully', 'success');
       } catch (err) {
         // Error - keep edit form open so user can fix the issue
@@ -1628,11 +1696,32 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
             <span>Show Obsolete & Cancelled</span>
           </label>
         </div>
+        {isLoadingDocuments && documentData.length === 0 && (
+          <div style={{
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+            position: 'absolute', inset: 0, zIndex: 10,
+            backgroundColor: 'rgba(255,255,255,0.85)'
+          }}>
+            <div style={{ textAlign: 'center', color: '#666' }}>
+              <div className="e-spinner-pane" style={{ position: 'relative', display: 'inline-block', width: 36, height: 36 }}>
+                <svg viewBox="0 0 36 36" width="36" height="36" style={{ animation: 'spin 1s linear infinite' }}>
+                  <circle cx="18" cy="18" r="14" fill="none" stroke="#1976d2" strokeWidth="3" strokeDasharray="60 30" />
+                </svg>
+              </div>
+              <div style={{ marginTop: 8, fontSize: 14 }}>Loading documents...</div>
+            </div>
+          </div>
+        )}
         <GridComponent 
+          key={gridKey}
           ref={gridRef}
           id="documentGrid"
           dataSource={filteredDocuments} 
           height='100%'
+          enableVirtualization={true}
+          enableVirtualMaskRow={true}
+          pageSettings={{ pageSize: 50 }}
+          rowHeight={36}
           allowSorting={true}
           sortSettings={{ columns: [
             { field: 'GroupNumber', direction: 'Ascending' },
@@ -1684,7 +1773,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
             <ColumnDirective field='ReleasedBy' headerText='Released By' width='120' minWidth='120' allowEditing={false} />
             <ColumnDirective field='RevisedBy' headerText='Revised By' width='120' minWidth='120' allowEditing={false} />
           </ColumnsDirective>
-          <Inject services={[Sort, Toolbar, Filter, Edit, Resize, Selection, Group]} />
+          <Inject services={[Sort, Toolbar, Filter, Edit, Resize, Selection, Group, VirtualScroll]} />
         </GridComponent>
         </div>
       </div>
@@ -1965,9 +2054,16 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
                     entityType="Document"
                     entityId={releaseRecord.Id}
                     onStatusChange={(newStatus) => {
-                      fetchDocuments();
+                      const docId = releaseRecord.Id;
+                      refreshDocumentInGrid(docId);
+                      if (newStatus === 'Rejected') {
+                        setShowReleaseModal(false);
+                        setReleaseRecord(null);
+                        showNotification('Document approval was rejected. Status reverted.', 'info');
+                        return;
+                      }
                       getAuthHeaders().then(headers =>
-                        fetch(`${DOCUMENTS_API}/${releaseRecord.Id}`, { headers })
+                        fetch(`${DOCUMENTS_API}/${docId}`, { headers })
                           .then(res => res.ok ? res.json() : null)
                           .then(doc => { if (doc) setReleaseRecord(doc); })
                           .catch(() => {})
@@ -1994,13 +2090,14 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
                     submitDisabled={!releaseRecord.PendingApprovalDocLink && !releaseModalHasPendingPdf}
                     submitDisabledMessage={(!releaseRecord.PendingApprovalDocLink && !releaseModalHasPendingPdf) ? 'Upload a PDF above first, then select approvers and submit.' : null}
                     onWorkflowStarted={() => {
+                      const docId = releaseRecord.Id;
                       setShowReleaseModal(false);
                       setReleaseRecord(null);
                       setReleaseModalHasPendingPdf(false);
                       setShowApprovalWorkflowDialog(false);
                       setDocumentForApprovalWorkflow(null);
-                      closeRevisionModal();
-                      fetchDocuments();
+                      closeRevisionModal(true);
+                      refreshDocumentInGrid(docId);
                       showNotification('Document submitted for approval.', 'success');
                     }}
                   />
@@ -2045,22 +2142,27 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
           docTitle={openDocumentApprovalModal.docTitle}
           fullScreenOnly={openDocumentApprovalModal.fullScreenOnly}
           onClose={() => {
+            const docId = openDocumentApprovalModal.documentId;
             setOpenDocumentApprovalModal(null);
             openedApprovalFromUrlRef.current = null;
+            refreshDocumentInGrid(docId);
             if (typeof window !== 'undefined' && window.history.replaceState) {
               const u = new URL(window.location.href);
               u.searchParams.delete('approveDoc');
+              u.searchParams.delete('workflowId');
               u.searchParams.delete('workflowStepId');
               window.history.replaceState({}, '', u.pathname + u.search);
             }
           }}
           onDecisionComplete={() => {
+            const docId = openDocumentApprovalModal.documentId;
             setOpenDocumentApprovalModal(null);
             openedApprovalFromUrlRef.current = null;
-            fetchDocuments();
+            refreshDocumentInGrid(docId);
             if (typeof window !== 'undefined' && window.history.replaceState) {
               const u = new URL(window.location.href);
               u.searchParams.delete('approveDoc');
+              u.searchParams.delete('workflowId');
               u.searchParams.delete('workflowStepId');
               window.history.replaceState({}, '', u.pathname + u.search);
             }
@@ -2073,7 +2175,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
         <div
           className="rfi-modal-overlay"
           style={{ zIndex: 10200 }}
-          onClick={(e) => e.target === e.currentTarget && setViewRejectionModal(null)}
+          onClick={(e) => { if (e.target === e.currentTarget) { const docId = viewRejectionModal.documentId; setViewRejectionModal(null); refreshDocumentInGrid(docId); } }}
         >
           <div
             className="rfi-modal-content"
@@ -2084,7 +2186,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
               <h3 style={{ margin: 0, fontSize: '18px', color: '#333' }}>
                 Rejection feedback — {viewRejectionModal.docNumber} {viewRejectionModal.docTitle ? `— ${viewRejectionModal.docTitle}` : ''}
               </h3>
-              <button type="button" onClick={() => { setViewRejectionModal(null); openedApprovalFromUrlRef.current = null; if (typeof window !== 'undefined' && window.history.replaceState) { const u = new URL(window.location.href); u.searchParams.delete('approveDoc'); u.searchParams.delete('showRejection'); window.history.replaceState({}, '', u.pathname + u.search); } }} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', fontSize: '20px', color: '#666' }} aria-label="Close">&times;</button>
+              <button type="button" onClick={() => { const docId = viewRejectionModal.documentId; setViewRejectionModal(null); refreshDocumentInGrid(docId); openedApprovalFromUrlRef.current = null; if (typeof window !== 'undefined' && window.history.replaceState) { const u = new URL(window.location.href); u.searchParams.delete('approveDoc'); u.searchParams.delete('showRejection'); window.history.replaceState({}, '', u.pathname + u.search); } }} style={{ background: 'none', border: 'none', cursor: 'pointer', padding: '4px', fontSize: '20px', color: '#666' }} aria-label="Close">&times;</button>
             </div>
             <div style={{ flex: 1, minHeight: '400px' }}>
               <PDFViewer
@@ -2096,7 +2198,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
               />
             </div>
             <div style={{ padding: '12px 20px', borderTop: '1px solid #eee' }}>
-              <button type="button" onClick={() => { setViewRejectionModal(null); openedApprovalFromUrlRef.current = null; if (typeof window !== 'undefined' && window.history.replaceState) { const u = new URL(window.location.href); u.searchParams.delete('approveDoc'); u.searchParams.delete('showRejection'); window.history.replaceState({}, '', u.pathname + u.search); } }} style={{ padding: '8px 20px', fontSize: '14px', cursor: 'pointer', borderRadius: '4px', border: '1px solid #ccc', background: '#f5f5f5', color: '#333' }}>Close</button>
+              <button type="button" onClick={() => { const docId = viewRejectionModal.documentId; setViewRejectionModal(null); refreshDocumentInGrid(docId); openedApprovalFromUrlRef.current = null; if (typeof window !== 'undefined' && window.history.replaceState) { const u = new URL(window.location.href); u.searchParams.delete('approveDoc'); u.searchParams.delete('showRejection'); window.history.replaceState({}, '', u.pathname + u.search); } }} style={{ padding: '8px 20px', fontSize: '14px', cursor: 'pointer', borderRadius: '4px', border: '1px solid #ccc', background: '#f5f5f5', color: '#333' }}>Close</button>
             </div>
           </div>
         </div>

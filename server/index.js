@@ -50,6 +50,14 @@ const actionItemsRouter = require('./routes/actionItems');
 const webhooksRouter = require('./routes/webhooks');
 const monitoringRouter = require('./routes/monitoring');
 const marketplaceRouter = require('./routes/marketplace');
+const designReviewsRouter = require('./routes/designReviews');
+const designReviewDocumentsRouter = require('./routes/designReviewDocuments');
+const designReviewMembersRouter = require('./routes/designReviewMembers');
+const designReviewCommentsRouter = require('./routes/designReviewComments');
+const designReviewIssuesRouter = require('./routes/designReviewIssues');
+const designReviewTypesRouter = require('./routes/designReviewTypes');
+const designReviewChecklistTemplatesRouter = require('./routes/designReviewChecklistTemplates');
+const designReviewChecklistResponsesRouter = require('./routes/designReviewChecklistResponses');
 let membersRouter;
 try { membersRouter = require('./routes/members'); } catch (e) { console.error('[Members route] Load failed:', e.message); membersRouter = null; }
 let roleTemplatesRouter;
@@ -353,6 +361,14 @@ app.use('/api/action-items', actionItemsRouter);
 app.use('/api/monitoring', monitoringRouter);
 if (membersRouter) app.use('/api/members', membersRouter);
 if (roleTemplatesRouter) app.use('/api/role-templates', roleTemplatesRouter);
+app.use('/api/design-reviews', designReviewsRouter);
+app.use('/api/design-review-documents', designReviewDocumentsRouter);
+app.use('/api/design-review-members', designReviewMembersRouter);
+app.use('/api/design-review-comments', designReviewCommentsRouter);
+app.use('/api/design-review-issues', designReviewIssuesRouter);
+app.use('/api/design-review-types', designReviewTypesRouter);
+app.use('/api/design-review-checklist-templates', designReviewChecklistTemplatesRouter);
+app.use('/api/design-review-checklist-responses', designReviewChecklistResponsesRouter);
 
 // Serve React static files in production
 if (process.env.NODE_ENV === 'production') {
