@@ -31,6 +31,7 @@ class GanttErrorBoundary extends React.Component {
 
 const TASKS_API = `${API_BASE_URL}/api/tasks`;
 const SUBMITTALS_API = `${API_BASE_URL}/api/submittals`;
+const DESIGN_REVIEWS_API = `${API_BASE_URL}/api/design-reviews`;
 const SCHEDULE_LINKS_API = `${API_BASE_URL}/api/schedule/task-submittal-links`;
 const CONTRACT_SECTIONS_API = `${API_BASE_URL}/api/contract-sections`;
 const FUNCTIONS_API = `${API_BASE_URL}/api/functions`;
@@ -67,16 +68,18 @@ function toISODate(date) {
 
 const DEFAULT_REPLANNED_COLOR = '#4a90d9';
 const DEFAULT_BASELINE_COLOR = 'rgba(255, 107, 107, 0.8)';
+const DESIGN_REVIEW_COLOR = '#2e7d32';
 
 function ScheduleUnified({ projectId, project }) {
   const replannedColor = (project?.ScheduleReplannedColor?.trim() || DEFAULT_REPLANNED_COLOR);
   const baselineColor = (project?.ScheduleBaselineColor?.trim() || DEFAULT_BASELINE_COLOR);
   const [tasks, setTasks] = useState([]);
   const [submittals, setSubmittals] = useState([]);
+  const [designReviews, setDesignReviews] = useState([]);
   const [links, setLinks] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [viewFilter, setViewFilter] = useState('all'); // 'all' | 'tasks' | 'submittals' | 'tasksFollowSubmittals'
+  const [viewFilter, setViewFilter] = useState('all'); // 'all' | 'tasks' | 'submittals' | 'designReviews' | 'tasksFollowSubmittals'
   const [contractSectionGroup, setContractSectionGroup] = useState(''); // grouping dropdown: '' = All, or SectionName (submittals only)
   const [groupByContractSection, setGroupByContractSection] = useState(false); // when true and section !== All, show section as parent with submittals as children
   const [filterFunctionId, setFilterFunctionId] = useState(''); // filter: '' = All, or function Id to show only that function's tasks/submittals
@@ -93,6 +96,7 @@ function ScheduleUnified({ projectId, project }) {
     if (!projectId) {
       setTasks([]);
       setSubmittals([]);
+      setDesignReviews([]);
       setLinks([]);
       setContractSections([]);
       setFunctions([]);
@@ -103,24 +107,28 @@ function ScheduleUnified({ projectId, project }) {
       setLoading(true);
       setError(null);
       const headers = await getAuthHeaders();
-      const [tasksRes, submittalsRes, linksRes, sectionsRes, functionsRes] = await Promise.all([
+      const [tasksRes, submittalsRes, designReviewsRes, linksRes, sectionsRes, functionsRes] = await Promise.all([
         fetch(`${TASKS_API}?projectId=${projectId}&scheduleRelevant=1`, { headers }),
         fetch(`${SUBMITTALS_API}?projectId=${projectId}`, { headers }),
+        fetch(`${DESIGN_REVIEWS_API}?projectId=${projectId}`, { headers }),
         fetch(`${SCHEDULE_LINKS_API}?projectId=${projectId}`, { headers }),
         fetch(`${CONTRACT_SECTIONS_API}?projectId=${projectId}`, { headers }),
         fetch(`${FUNCTIONS_API}?projectId=${projectId}`, { headers })
       ]);
       if (!tasksRes.ok) throw new Error(`Tasks: ${tasksRes.status}`);
       if (!submittalsRes.ok) throw new Error(`Submittals: ${submittalsRes.status}`);
-      const [tasksData, submittalsData, linksData, sectionsData, functionsData] = await Promise.all([
+      if (!designReviewsRes.ok) throw new Error(`Design reviews: ${designReviewsRes.status}`);
+      const [tasksData, submittalsData, designReviewsData, linksData, sectionsData, functionsData] = await Promise.all([
         tasksRes.json(),
         submittalsRes.json(),
+        designReviewsRes.json(),
         linksRes.ok ? linksRes.json() : Promise.resolve([]),
         sectionsRes.ok ? sectionsRes.json() : Promise.resolve([]),
         functionsRes.ok ? functionsRes.json() : Promise.resolve([])
       ]);
       setTasks(Array.isArray(tasksData) ? tasksData : []);
       setSubmittals(Array.isArray(submittalsData) ? submittalsData : []);
+      setDesignReviews(Array.isArray(designReviewsData) ? designReviewsData : []);
       setLinks(Array.isArray(linksData) ? linksData : []);
       setContractSections(Array.isArray(sectionsData) ? sectionsData : []);
       setFunctions(Array.isArray(functionsData) ? functionsData : []);
@@ -128,6 +136,7 @@ function ScheduleUnified({ projectId, project }) {
       setError(err.message);
       setTasks([]);
       setSubmittals([]);
+      setDesignReviews([]);
       setLinks([]);
       setContractSections([]);
       setFunctions([]);
@@ -247,6 +256,41 @@ function ScheduleUnified({ projectId, project }) {
         SourceId: si.Id
       });
     });
+    const designReviewGanttIdStart = submittalGanttIdStart + submittals.length;
+    designReviews.forEach((dr, idx) => {
+      const dueDate = parseDate(dr.DueDate);
+      const milestoneDate = toWeekdayDate(dueDate || new Date()) || new Date();
+      const taskName = [dr.ReviewNumber, dr.Title].filter(Boolean).join(' - ') || `Design Review ${dr.Id}`;
+      rows.push({
+        TaskID: designReviewGanttIdStart + idx,
+        TaskName: taskName,
+        ProjectId: dr.ProjectId,
+        StartDate: milestoneDate,
+        EndDate: milestoneDate,
+        Duration: 0,
+        Progress: 0,
+        Predecessor: '',
+        ParentId: null,
+        resources: [],
+        work: null,
+        BaselineStartDate: null,
+        BaselineEndDate: null,
+        BaselineDuration: 0,
+        ContractSection: null,
+        SubmittalNumber: null,
+        Status: dr.Status || null,
+        Priority: null,
+        Category: dr.ReviewTypeName || null,
+        FunctionId: null,
+        FunctionName: null,
+        LastModified: dr.ModifiedDate ? parseDate(dr.ModifiedDate) : null,
+        ModifiedBy: dr.ModifiedBy || null,
+        ChangeReason: null,
+        Type: 'DesignReview',
+        SourceType: 'DesignReview',
+        SourceId: dr.Id
+      });
+    });
 
     linkMap.forEach((submittalIds, taskId) => {
       const taskGanttId = taskIdToGanttId.get(taskId);
@@ -301,7 +345,7 @@ function ScheduleUnified({ projectId, project }) {
     rows.unshift(root);
 
     return { rows, taskIdToGanttId, submittalIdToGanttId };
-  }, [tasks, submittals, linkMap, projectId]);
+  }, [tasks, submittals, designReviews, linkMap, projectId]);
 
   const filteredRows = React.useMemo(() => {
     const { rows } = ganttRows;
@@ -310,6 +354,7 @@ function ScheduleUnified({ projectId, project }) {
     if (viewFilter === 'all') filtered = rows;
     else if (viewFilter === 'tasks') filtered = rows.filter((r) => isRoot(r) || r.Type === 'Task');
     else if (viewFilter === 'submittals') filtered = rows.filter((r) => isRoot(r) || r.Type === 'Submittal');
+    else if (viewFilter === 'designReviews') filtered = rows.filter((r) => isRoot(r) || r.Type === 'DesignReview');
     else if (viewFilter === 'tasksFollowSubmittals') {
       const taskIdsToShow = taskIdsWithLinks;
       const submittalIdsToShow = submittalIdsWithLinks;
@@ -324,7 +369,11 @@ function ScheduleUnified({ projectId, project }) {
     // Contract section grouping (dropdown): only affects submittals – show only submittals in selected section
     if (contractSectionGroup) {
       filtered = filtered.filter(
-        (r) => isRoot(r) || r.Type === 'Task' || (r.Type === 'Submittal' && (r.ContractSection || '') === contractSectionGroup)
+        (r) =>
+          isRoot(r) ||
+          r.Type === 'Task' ||
+          r.Type === 'DesignReview' ||
+          (r.Type === 'Submittal' && (r.ContractSection || '') === contractSectionGroup)
       );
     }
 
@@ -332,7 +381,7 @@ function ScheduleUnified({ projectId, project }) {
     if (filterFunctionId !== '' && filterFunctionId != null) {
       const fid = Number(filterFunctionId);
       filtered = filtered.filter(
-        (r) => isRoot(r) || (r.FunctionId != null && r.FunctionId === fid)
+        (r) => isRoot(r) || r.Type === 'DesignReview' || (r.FunctionId != null && r.FunctionId === fid)
       );
     }
 
@@ -518,10 +567,10 @@ function ScheduleUnified({ projectId, project }) {
       args.taskbarElement.classList.add('e-preventEdit');
     }
     if (args) {
-      args.taskbarBgColor = replannedColor;
+      args.taskbarBgColor = args?.data?.Type === 'DesignReview' ? DESIGN_REVIEW_COLOR : replannedColor;
       args.baselineColor = baselineColor;
       // Zero-duration items (e.g. submittals) render as milestones (diamonds); use same replanned color
-      args.milestoneColor = replannedColor;
+      args.milestoneColor = args?.data?.Type === 'DesignReview' ? DESIGN_REVIEW_COLOR : replannedColor;
     }
   };
 
@@ -538,9 +587,11 @@ function ScheduleUnified({ projectId, project }) {
     }
   ];
   const actionBegin = (args) => {
-    const isSectionRow = args.data && (args.data.Type === 'Section' || (typeof args.data.TaskID === 'number' && args.data.TaskID < 0));
-    if (args.requestType === 'delete' && isSectionRow) args.cancel = true;
-    if ((args.requestType === 'openEditDialog' || args.requestType === 'beginEdit') && isSectionRow) args.cancel = true;
+    const rowType = args?.data?.Type;
+    const isSectionRow = args.data && (rowType === 'Section' || (typeof args.data.TaskID === 'number' && args.data.TaskID < 0));
+    const isReadOnlyRow = rowType === 'DesignReview' || isSectionRow;
+    if (args.requestType === 'delete' && isReadOnlyRow) args.cancel = true;
+    if ((args.requestType === 'openEditDialog' || args.requestType === 'beginEdit') && isReadOnlyRow) args.cancel = true;
   };
 
   const actionComplete = (args) => {
@@ -853,9 +904,10 @@ function ScheduleUnified({ projectId, project }) {
                 onChange={(e) => setViewFilter(e.target.value)}
                 style={selectStyle}
               >
-                <option value="all">All (Tasks & Submittals)</option>
+                <option value="all">All (Tasks, Submittals & Design Reviews)</option>
                 <option value="tasks">Tasks only</option>
                 <option value="submittals">Submittals only</option>
+                <option value="designReviews">Design reviews only</option>
                 <option value="tasksFollowSubmittals">Tasks that follow submittals</option>
               </select>
             </div>
