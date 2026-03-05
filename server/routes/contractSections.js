@@ -51,7 +51,23 @@ router.get('/:id', requirePermission('project_config', 'view'), async (req, res)
     if (result.recordset.length === 0) {
       return res.status(404).json({ error: 'Contract section not found' });
     }
-    res.json(result.recordset[0]);
+    const section = result.recordset[0];
+    const projectId = section.ProjectId;
+
+    // Project-ownership check: user may only access sections in projects they can access
+    if (!req.isAdmin && projectId != null) {
+      const proj = await pool.request()
+        .input('pid', sql.Int, projectId)
+        .query('SELECT CompanyId FROM dbo.Projects WHERE Id = @pid');
+      const projectCompanyId = proj.recordset.length > 0 ? proj.recordset[0].CompanyId : null;
+      const companyMatch = req.companyId != null && projectCompanyId === req.companyId;
+      const projectInList = req.accessibleProjectIds && req.accessibleProjectIds.includes(projectId);
+      if (!companyMatch && !projectInList) {
+        return res.status(403).json({ error: 'Access denied to this resource' });
+      }
+    }
+
+    res.json(section);
   } catch (err) {
     console.error('GET /api/contract-sections/:id error:', err);
     res.status(500).json({ error: 'Failed to fetch contract section' });

@@ -973,7 +973,7 @@ function Submittals({ projectId, initialSubmittalId, onSubmittalOpened }) {
     'Add',
     { text: 'Copy', tooltipText: 'Copy Selected Item', id: 'copyItem', prefixIcon: 'e-copy' },
     { text: 'Expand All', tooltipText: 'Expand All Groups', id: 'expandAll', prefixIcon: 'e-expand' },
-    { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse' }
+    { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse-2' }
   ];
   const editSettings = { allowEditing: false, allowAdding: true, allowDeleting: false };
 

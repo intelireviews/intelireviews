@@ -45,6 +45,10 @@ function resolveEmailForLookup(decoded) {
  * Middleware that validates Azure AD / Microsoft Entra ID tokens.
  * Extracts user info from the validated token and attaches it to req.user.
  * Falls back to x-username header in development when no token is provided.
+ *
+ * Security: Production must run with NODE_ENV=production so that invalid/missing
+ * tokens are rejected. The x-username header is for display and dev fallback only;
+ * authorization decisions must use the validated token (oid/email), never x-username.
  */
 function authMiddleware(req, res, next) {
   const authHeader = req.headers.authorization;
@@ -70,7 +74,8 @@ function authMiddleware(req, res, next) {
         const aud = decodedPayload?.aud ?? '(none)';
         const iss = decodedPayload?.iss ?? '(none)';
         console.error(`Token validation failed on ${req.method} ${req.path}:`, err.message, '| token aud:', aud, '| token iss:', iss, '| expected audience:', clientId);
-        // In development, fall back to x-username so data still loads (e.g. wrong token audience)
+        // In development only: fall back to x-username so data still loads (e.g. wrong token audience).
+        // Do not use x-username for authorization; production must use NODE_ENV=production.
         if (process.env.NODE_ENV !== 'production') {
           const devUser = req.headers['x-username'] || 'system';
           req.user = {
@@ -152,6 +157,7 @@ function authMiddleware(req, res, next) {
       next();
     });
   } else if (process.env.NODE_ENV !== 'production') {
+    // Dev only: no Bearer token; use x-username for req.user (not used for authorization).
     const devUser = req.headers['x-username'] || 'system';
     req.user = {
       username: devUser,

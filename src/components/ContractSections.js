@@ -103,7 +103,7 @@ function ContractSections({ projectId }) {
     'Update', 
     'Cancel',
     { text: 'Expand All', tooltipText: 'Expand All Groups', id: 'expandAll', prefixIcon: 'e-expand' },
-    { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse' }
+    { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse-2' }
   ];
   const editSettings = { allowEditing: true, allowAdding: true, allowDeleting: false };
 

@@ -30,6 +30,20 @@ const TOOLBAR_SETTINGS = {
   ],
 };
 
+// Main document page (no workflow/design-review): view-only — no comments, organizer, undo, form designer
+const VIEW_ONLY_TOOLBAR_SETTINGS = {
+  showTooltip: true,
+  toolbarItems: [
+    'PageNavigationTool',
+    'MagnificationTool',
+    'PanTool',
+    'SelectionTool',
+    'SearchOption',
+    'PrintOption',
+    'DownloadOption',
+  ],
+};
+
 const COLLAB_POLL_INTERVAL_MS = 5000;
 const COLLAB_SAVE_DEBOUNCE_MS = 1500;
 const PDF_FETCH_TIMEOUT_MS = 120000; // 2 min for large files
@@ -46,6 +60,8 @@ const PDFViewer = forwardRef(function PDFViewer({
   const [documentUrl, setDocumentUrl] = useState(null);
 
   const collabEnabled = !!((workflowId || designReviewId) && documentId);
+  const restrictToViewOnly = !workflowId && !designReviewId;
+  const effectiveReadOnly = readOnly || restrictToViewOnly;
   const savingRef = useRef(false);
   const importingRef = useRef(false);
   const saveTimerRef = useRef(null);
@@ -277,17 +293,17 @@ const PDFViewer = forwardRef(function PDFViewer({
       importingRef.current = false;
       const annotations = viewer.annotationCollection || [];
       for (const annot of annotations) {
-        const shouldLock = readOnly || annot.author !== currentUserName;
+        const shouldLock = effectiveReadOnly || annot.author !== currentUserName;
         annot.annotationSettings = annot.annotationSettings || {};
         annot.annotationSettings.isLock = shouldLock;
         try { viewer.annotation.editAnnotation(annot); } catch (_) { /* best effort */ }
       }
     }, 150);
-  }, [readOnly, currentUserName, filterAnnotationsByAuthor]);
+  }, [effectiveReadOnly, currentUserName, filterAnnotationsByAuthor]);
 
   // ── Collaborative: save annotations to server (debounced) ──
   const saveAnnotations = useCallback(async () => {
-    if (!collabEnabled || readOnly || savingRef.current) return;
+    if (!collabEnabled || effectiveReadOnly || savingRef.current) return;
     const viewer = viewerRef.current;
     if (!viewer || typeof viewer.exportAnnotationsAsObject !== 'function') return;
     savingRef.current = true;
@@ -319,7 +335,7 @@ const PDFViewer = forwardRef(function PDFViewer({
     } finally {
       savingRef.current = false;
     }
-  }, [collabEnabled, readOnly, workflowId, designReviewId, documentId, notifyAnnotationsChange, fetchAnnotations, extractOthersJson]);
+  }, [collabEnabled, effectiveReadOnly, workflowId, designReviewId, documentId, notifyAnnotationsChange, fetchAnnotations, extractOthersJson]);
   saveAnnotationsRef.current = saveAnnotations;
 
   const debouncedSave = useCallback(() => {
@@ -393,8 +409,8 @@ const PDFViewer = forwardRef(function PDFViewer({
   }, [collabEnabled, currentUserName, debouncedSave]);
 
   const handleAnnotationChange = useCallback(() => {
-    if (collabEnabled && !readOnly && !importingRef.current) debouncedSave();
-  }, [collabEnabled, readOnly, debouncedSave]);
+    if (collabEnabled && !effectiveReadOnly && !importingRef.current) debouncedSave();
+  }, [collabEnabled, effectiveReadOnly, debouncedSave]);
 
   // ── PageOrganizer: persist modified PDF to blob after organizer Save ──
   const pageOrganizerDirtyRef = useRef(false);
@@ -428,7 +444,7 @@ const PDFViewer = forwardRef(function PDFViewer({
   }, [documentId, usePending]);
 
   useEffect(() => {
-    if (readOnly) return;
+    if (effectiveReadOnly) return;
     const container = document.getElementById('pdfViewer');
     if (!container) return;
 
@@ -443,7 +459,7 @@ const PDFViewer = forwardRef(function PDFViewer({
     });
     observer.observe(container, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class'] });
     return () => observer.disconnect();
-  }, [readOnly, uploadCurrentPdf]);
+  }, [effectiveReadOnly, uploadCurrentPdf]);
 
   // ── Document load handler ──
   const handleDocumentLoad = useCallback(async () => {
@@ -512,8 +528,8 @@ const PDFViewer = forwardRef(function PDFViewer({
             id="pdfViewer"
             resourceUrl="https://cdn.syncfusion.com/ej2/32.2.7/dist/ej2-pdfviewer-lib"
             documentPath={documentUrl}
-            toolbarSettings={TOOLBAR_SETTINGS}
-            enablePageOrganizer={!readOnly}
+            toolbarSettings={effectiveReadOnly ? VIEW_ONLY_TOOLBAR_SETTINGS : TOOLBAR_SETTINGS}
+            enablePageOrganizer={!effectiveReadOnly}
             style={{ height: '100%', width: '100%' }}
             documentLoad={handleDocumentLoad}
             documentLoadFailed={(args) => {

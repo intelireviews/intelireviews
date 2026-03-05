@@ -55,6 +55,28 @@ async function isAccountAdmin(req) {
   return false;
 }
 
+/** True if user can manage project membership (add/remove people to/from projects). */
+async function isProjectAdminOrAccountAdmin(req) {
+  if (await isAccountAdmin(req)) return true;
+  if (!req.user) return false;
+  const pool = await getPool();
+  if (!(await tableExists(pool, 'Members'))) return false;
+  const emailOrUsername = req.user.email || req.user.username || '';
+  if (req.user.oid) {
+    const r = await pool.request()
+      .input('oid', sql.NVarChar(100), req.user.oid)
+      .query("SELECT 1 FROM dbo.Members WHERE AzureAdOid = @oid AND AccountRole = 'project_admin'");
+    if (r.recordset.length > 0) return true;
+  }
+  if (emailOrUsername) {
+    const r = await pool.request()
+      .input('email', sql.NVarChar(200), emailOrUsername)
+      .query("SELECT 1 FROM dbo.Members WHERE Email = @email AND AccountRole = 'project_admin'");
+    if (r.recordset.length > 0) return true;
+  }
+  return false;
+}
+
 async function getCurrentMember(req) {
   if (!req.user) return null;
   const pool = await getPool();
@@ -340,7 +362,20 @@ router.get('/:id', async (req, res) => {
         WHERE m.Id = @id
       `);
     if (r.recordset.length === 0) return res.status(404).json({ error: 'Member not found' });
-    res.json(r.recordset[0]);
+    const member = r.recordset[0];
+
+    // Restrict access: account admin, same company, or self only
+    if (await isAccountAdmin(req)) {
+      return res.json(member);
+    }
+    const me = await getCurrentMember(req);
+    if (me && me.Id === parseInt(req.params.id, 10)) {
+      return res.json(member);
+    }
+    if (req.companyId != null && member.CompanyId != null && member.CompanyId === req.companyId) {
+      return res.json(member);
+    }
+    return res.status(403).json({ error: 'Access denied to this member' });
   } catch (err) {
     console.error('GET /api/members/:id error:', err);
     res.status(500).json({ error: err.message });
@@ -615,6 +650,9 @@ router.get('/:id/projects', async (req, res) => {
 // POST /api/members/:id/projects
 router.post('/:id/projects', async (req, res) => {
   try {
+    if (!(await isProjectAdminOrAccountAdmin(req))) {
+      return res.status(403).json({ error: 'Only project admins or account admins can add members to projects' });
+    }
     const { projectId, roleTemplateId } = req.body;
     if (!projectId || !roleTemplateId) {
       return res.status(400).json({ error: 'projectId and roleTemplateId are required' });
@@ -666,6 +704,9 @@ router.post('/:id/projects', async (req, res) => {
 // PUT /api/members/:id/projects/:pid
 router.put('/:id/projects/:pid', async (req, res) => {
   try {
+    if (!(await isProjectAdminOrAccountAdmin(req))) {
+      return res.status(403).json({ error: 'Only project admins or account admins can update project membership' });
+    }
     const { roleTemplateId } = req.body;
     if (!roleTemplateId) return res.status(400).json({ error: 'roleTemplateId is required' });
     const pool = await getPool();
@@ -690,6 +731,9 @@ router.put('/:id/projects/:pid', async (req, res) => {
 // DELETE /api/members/:id/projects/:pid
 router.delete('/:id/projects/:pid', async (req, res) => {
   try {
+    if (!(await isProjectAdminOrAccountAdmin(req))) {
+      return res.status(403).json({ error: 'Only project admins or account admins can remove members from projects' });
+    }
     const pool = await getPool();
     if (!(await tableExists(pool, 'ProjectMembers'))) return res.status(503).json({ error: 'Member schema not deployed yet' });
     await pool.request()

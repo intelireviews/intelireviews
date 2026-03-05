@@ -1163,7 +1163,7 @@ function SubmittalKPIs({ projectId = 1 }) {
                     groupSettings={{ showDropArea: true, showGroupedColumn: true }}
                     toolbar={[
                       { text: 'Expand All', tooltipText: 'Expand All Groups', id: 'expandAll', prefixIcon: 'e-expand' },
-                      { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse' }
+                      { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse-2' }
                     ]}
                     toolbarClick={(args) => {
                       if (args.item.id === 'expandAll' && overdueGridRef.current?.groupModule) {
@@ -1285,7 +1285,7 @@ function SubmittalKPIs({ projectId = 1 }) {
                         groupSettings={{ showDropArea: true, showGroupedColumn: true }}
                         toolbar={[
                           { text: 'Expand All', tooltipText: 'Expand All Groups', id: 'expandAll', prefixIcon: 'e-expand' },
-                          { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse' }
+                          { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse-2' }
                         ]}
                         toolbarClick={(args) => {
                           if (args.item.id === 'expandAll' && pendingResubmittalGridRef.current?.groupModule) {
@@ -1412,7 +1412,7 @@ function SubmittalKPIs({ projectId = 1 }) {
                     groupSettings={{ showDropArea: true, showGroupedColumn: true }}
                     toolbar={[
                       { text: 'Expand All', tooltipText: 'Expand All Groups', id: 'expandAll', prefixIcon: 'e-expand' },
-                      { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse' }
+                      { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse-2' }
                     ]}
                     toolbarClick={(args) => {
                       if (args.item.id === 'expandAll' && pendingReviewGridRef.current?.groupModule) {

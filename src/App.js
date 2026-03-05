@@ -1,6 +1,7 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import API_BASE_URL from './config/api';
 import { getAuthHeaders } from './utils/auth';
+import { buildModuleAccess, canViewTab, getFirstAllowedTab } from './utils/permissionUtils';
 import './App.css';
 import Documents from './components/Documents';
 import Submittals from './components/Submittals';
@@ -129,6 +130,8 @@ function App({ instance }) {
   const [pdfViewerDocId, setPdfViewerDocId] = useState(null);
   const [pdfViewerDocTitle, setPdfViewerDocTitle] = useState(null);
   const [documentUrlParams, setDocumentUrlParams] = useState(null);
+  const [meData, setMeData] = useState(null);
+  const [meLoading, setMeLoading] = useState(true);
 
   const handleNavigateToEcr = useCallback((docId, autoEditId) => {
     setEcrFilterDocId(docId || null);
@@ -222,6 +225,46 @@ function App({ instance }) {
   useEffect(() => {
     fetchProjects();
   }, []);
+
+  // Fetch current member and permissions for role-based UI visibility
+  useEffect(() => {
+    let cancelled = false;
+    setMeLoading(true);
+    (async () => {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(`${API_BASE_URL}/api/members/me`, { headers });
+        if (cancelled) return;
+        if (res.ok) {
+          const data = await res.json();
+          setMeData(data);
+        } else {
+          setMeData(null);
+        }
+      } catch (_) {
+        if (!cancelled) setMeData(null);
+      } finally {
+        if (!cancelled) setMeLoading(false);
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
+
+  const isAccountAdmin = Boolean(meData?.member?.AccountRole === 'account_admin');
+  const moduleAccess = useMemo(
+    () => buildModuleAccess(meData?.permissions ?? null, selectedProject),
+    [meData?.permissions, selectedProject]
+  );
+  const canView = useCallback((tabKey) => canViewTab(tabKey, moduleAccess, isAccountAdmin), [moduleAccess, isAccountAdmin]);
+
+  // Redirect to first allowed tab when current tab is not allowed (e.g. after permissions load or project change)
+  useEffect(() => {
+    if (meLoading) return;
+    if (!canView(activeTab)) {
+      const first = getFirstAllowedTab(moduleAccess, isAccountAdmin, 'documents');
+      setActiveTab(first);
+    }
+  }, [meLoading, activeTab, canView, moduleAccess, isAccountAdmin]);
 
   const selectedProjectData = projects.find(p => p.Id === selectedProject);
 
@@ -394,398 +437,488 @@ function App({ instance }) {
             <div className="sidebar-divider" style={{ margin: '0 15px' }}></div>
             <div className="sidebar-nav">
                   <div className="nav-section">
-                    {/* My Tasks - always visible at top */}
-                    <button
-                      className={`nav-item ${activeTab === 'mytasks' ? 'active' : ''}`}
-                      onClick={() => setActiveTab('mytasks')}
-                      style={{ marginBottom: '4px' }}
-                    >
-                      <span className="e-icons e-check-box nav-sf-icon"></span>
-                      <span className="nav-label">My Tasks</span>
-                    </button>
+                    {/* My Tasks - gated by tasks */}
+                    {canView('mytasks') && (
+                      <button
+                        className={`nav-item ${activeTab === 'mytasks' ? 'active' : ''}`}
+                        onClick={() => setActiveTab('mytasks')}
+                        style={{ marginBottom: '4px' }}
+                      >
+                        <span className="e-icons e-check-box nav-sf-icon"></span>
+                        <span className="nav-label">My Tasks</span>
+                      </button>
+                    )}
 
                     {/* Work Content Section */}
-                    <div className="nav-dropdown-section">
-                      <button 
-                        className="nav-dropdown-header"
-                        onClick={() => toggleSection('workContent')}
-                      >
-                        <span className={`e-icons ${expandedSections.workContent ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
-                        <span className="nav-dropdown-title">Engineering Plan</span>
-                      </button>
-                      {expandedSections.workContent && (
-                        <div className="nav-dropdown-items">
-                          <button 
-                            className={`nav-item ${activeTab === 'documents' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('documents')}
-                          >
-                            <span className="e-icons e-file-document nav-sf-icon"></span>
-                            <span className="nav-label">Documents</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'tasks' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('tasks')}
-                          >
-                            <span className="e-icons e-check nav-sf-icon"></span>
-                            <span className="nav-label">Tasks</span>
-                          </button>
-                          <button
-                            className={`nav-item ${activeTab === 'ecr' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('ecr')}
-                          >
-                            <span className="e-icons e-edit nav-sf-icon"></span>
-                            <span className="nav-label">Eng. Change Requests</span>
-                          </button>
-                          <button
-                            className={`nav-item ${activeTab === 'designreviews' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('designreviews')}
-                          >
-                            <span className="e-icons e-review nav-sf-icon"></span>
-                            <span className="nav-label">Design Reviews</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                    {(canView('documents') || canView('tasks') || canView('ecr') || canView('designreviews')) && (
+                      <div className="nav-dropdown-section">
+                        <button 
+                          className="nav-dropdown-header"
+                          onClick={() => toggleSection('workContent')}
+                        >
+                          <span className={`e-icons ${expandedSections.workContent ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
+                          <span className="nav-dropdown-title">Engineering Plan</span>
+                        </button>
+                        {expandedSections.workContent && (
+                          <div className="nav-dropdown-items">
+                            {canView('documents') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'documents' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('documents')}
+                              >
+                                <span className="e-icons e-file-document nav-sf-icon"></span>
+                                <span className="nav-label">Documents</span>
+                              </button>
+                            )}
+                            {canView('tasks') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'tasks' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('tasks')}
+                              >
+                                <span className="e-icons e-check nav-sf-icon"></span>
+                                <span className="nav-label">Tasks</span>
+                              </button>
+                            )}
+                            {canView('ecr') && (
+                              <button
+                                className={`nav-item ${activeTab === 'ecr' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('ecr')}
+                              >
+                                <span className="e-icons e-edit nav-sf-icon"></span>
+                                <span className="nav-label">Eng. Change Requests</span>
+                              </button>
+                            )}
+                            {canView('designreviews') && (
+                              <button
+                                className={`nav-item ${activeTab === 'designreviews' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('designreviews')}
+                              >
+                                <span className="e-icons e-review nav-sf-icon"></span>
+                                <span className="nav-label">Design Reviews</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* Submittals Section */}
-                    <div className="nav-dropdown-section">
-                      <button 
-                        className="nav-dropdown-header"
-                        onClick={() => toggleSection('submittals')}
-                      >
-                        <span className={`e-icons ${expandedSections.submittals ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
-                        <span className="nav-dropdown-title">Contract & Submittals</span>
-                      </button>
-                      {expandedSections.submittals && (
-                        <div className="nav-dropdown-items">
-                          <button 
-                            className={`nav-item ${activeTab === 'submittals' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('submittals')}
-                          >
-                            <span className="e-icons e-export nav-sf-icon"></span>
-                            <span className="nav-label">Submittals</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'contracts' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('contracts')}
-                          >
-                            <span className="e-icons e-paste nav-sf-icon"></span>
-                            <span className="nav-label">Contract Sections</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                    {(canView('submittals') || canView('contracts')) && (
+                      <div className="nav-dropdown-section">
+                        <button 
+                          className="nav-dropdown-header"
+                          onClick={() => toggleSection('submittals')}
+                        >
+                          <span className={`e-icons ${expandedSections.submittals ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
+                          <span className="nav-dropdown-title">Contract & Submittals</span>
+                        </button>
+                        {expandedSections.submittals && (
+                          <div className="nav-dropdown-items">
+                            {canView('submittals') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'submittals' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('submittals')}
+                              >
+                                <span className="e-icons e-export nav-sf-icon"></span>
+                                <span className="nav-label">Submittals</span>
+                              </button>
+                            )}
+                            {canView('contracts') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'contracts' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('contracts')}
+                              >
+                                <span className="e-icons e-paste nav-sf-icon"></span>
+                                <span className="nav-label">Contract Sections</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* Project Management Section */}
-                    <div className="nav-dropdown-section">
-                      <button 
-                        className="nav-dropdown-header"
-                        onClick={() => toggleSection('projectManagement')}
-                      >
-                        <span className={`e-icons ${expandedSections.projectManagement ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
-                        <span className="nav-dropdown-title">Project Management</span>
-                      </button>
-                      {expandedSections.projectManagement && (
-                        <div className="nav-dropdown-items">
-                          <button 
-                            className={`nav-item ${activeTab === 'rfis' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('rfis')}
-                          >
-                            <span className="e-icons e-description nav-sf-icon"></span>
-                            <span className="nav-label">RFIs</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'letters' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('letters')}
-                          >
-                            <span className="e-icons e-mail nav-sf-icon"></span>
-                            <span className="nav-label">Letters</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                    {(canView('rfis') || canView('letters')) && (
+                      <div className="nav-dropdown-section">
+                        <button 
+                          className="nav-dropdown-header"
+                          onClick={() => toggleSection('projectManagement')}
+                        >
+                          <span className={`e-icons ${expandedSections.projectManagement ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
+                          <span className="nav-dropdown-title">Project Management</span>
+                        </button>
+                        {expandedSections.projectManagement && (
+                          <div className="nav-dropdown-items">
+                            {canView('rfis') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'rfis' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('rfis')}
+                              >
+                                <span className="e-icons e-description nav-sf-icon"></span>
+                                <span className="nav-label">RFIs</span>
+                              </button>
+                            )}
+                            {canView('letters') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'letters' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('letters')}
+                              >
+                                <span className="e-icons e-mail nav-sf-icon"></span>
+                                <span className="nav-label">Letters</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* Engineering Section */}
-                    <div className="nav-dropdown-section">
-                      <button 
-                        className="nav-dropdown-header"
-                        onClick={() => toggleSection('engineering')}
-                      >
-                        <span className={`e-icons ${expandedSections.engineering ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
-                        <span className="nav-dropdown-title">Engineering</span>
-                      </button>
-                      {expandedSections.engineering && (
-                        <div className="nav-dropdown-items">
-                          <button 
-                            className={`nav-item ${activeTab === 'schedule' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('schedule')}
-                          >
-                            <Calendar size={14} className="nav-icon-svg" />
-                            <span className="nav-label">Engineering Schedule</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'capacity' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('capacity')}
-                          >
-                            <BarChart2 size={14} className="nav-icon-svg" />
-                            <span className="nav-label">Engineering Capacity</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'scheduleUnified' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('scheduleUnified')}
-                          >
-                            <Calendar size={14} className="nav-icon-svg" />
-                            <span className="nav-label">Unified Schedule</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                    {(canView('schedule') || canView('capacity') || canView('scheduleUnified')) && (
+                      <div className="nav-dropdown-section">
+                        <button 
+                          className="nav-dropdown-header"
+                          onClick={() => toggleSection('engineering')}
+                        >
+                          <span className={`e-icons ${expandedSections.engineering ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
+                          <span className="nav-dropdown-title">Engineering</span>
+                        </button>
+                        {expandedSections.engineering && (
+                          <div className="nav-dropdown-items">
+                            {canView('schedule') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'schedule' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('schedule')}
+                              >
+                                <Calendar size={14} className="nav-icon-svg" />
+                                <span className="nav-label">Engineering Schedule</span>
+                              </button>
+                            )}
+                            {canView('capacity') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'capacity' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('capacity')}
+                              >
+                                <BarChart2 size={14} className="nav-icon-svg" />
+                                <span className="nav-label">Engineering Capacity</span>
+                              </button>
+                            )}
+                            {canView('scheduleUnified') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'scheduleUnified' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('scheduleUnified')}
+                              >
+                                <Calendar size={14} className="nav-icon-svg" />
+                                <span className="nav-label">Unified Schedule</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* KPIs Section */}
-                    <div className="nav-dropdown-section">
-                      <button 
-                        className="nav-dropdown-header"
-                        onClick={() => toggleSection('kpisSection')}
-                      >
-                        <span className={`e-icons ${expandedSections.kpisSection ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
-                        <span className="nav-dropdown-title">KPIs</span>
-                      </button>
-                      {expandedSections.kpisSection && (
-                        <div className="nav-dropdown-items">
-                          <button 
-                            className={`nav-item ${activeTab === 'kpis' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('kpis')}
-                          >
-                            <TrendingUp size={14} className="nav-icon-svg" />
-                            <span className="nav-label">Project KPIs</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'rfikpis' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('rfikpis')}
-                          >
-                            <TrendingUp size={14} className="nav-icon-svg" />
-                            <span className="nav-label">RFI KPIs</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'submittalkpis' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('submittalkpis')}
-                          >
-                            <TrendingUp size={14} className="nav-icon-svg" />
-                            <span className="nav-label">Submittal KPIs</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'letterkpis' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('letterkpis')}
-                          >
-                            <TrendingUp size={14} className="nav-icon-svg" />
-                            <span className="nav-label">Letter KPIs</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'documentrevisionkpis' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('documentrevisionkpis')}
-                          >
-                            <TrendingUp size={14} className="nav-icon-svg" />
-                            <span className="nav-label">Document Revision KPIs</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'ecrkpis' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('ecrkpis')}
-                          >
-                            <TrendingUp size={14} className="nav-icon-svg" />
-                            <span className="nav-label">ECR KPIs</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                    {(canView('kpis') || canView('rfikpis') || canView('submittalkpis') || canView('letterkpis') || canView('documentrevisionkpis') || canView('ecrkpis')) && (
+                      <div className="nav-dropdown-section">
+                        <button 
+                          className="nav-dropdown-header"
+                          onClick={() => toggleSection('kpisSection')}
+                        >
+                          <span className={`e-icons ${expandedSections.kpisSection ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
+                          <span className="nav-dropdown-title">KPIs</span>
+                        </button>
+                        {expandedSections.kpisSection && (
+                          <div className="nav-dropdown-items">
+                            {canView('kpis') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'kpis' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('kpis')}
+                              >
+                                <TrendingUp size={14} className="nav-icon-svg" />
+                                <span className="nav-label">Project KPIs</span>
+                              </button>
+                            )}
+                            {canView('rfikpis') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'rfikpis' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('rfikpis')}
+                              >
+                                <TrendingUp size={14} className="nav-icon-svg" />
+                                <span className="nav-label">RFI KPIs</span>
+                              </button>
+                            )}
+                            {canView('submittalkpis') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'submittalkpis' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('submittalkpis')}
+                              >
+                                <TrendingUp size={14} className="nav-icon-svg" />
+                                <span className="nav-label">Submittal KPIs</span>
+                              </button>
+                            )}
+                            {canView('letterkpis') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'letterkpis' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('letterkpis')}
+                              >
+                                <TrendingUp size={14} className="nav-icon-svg" />
+                                <span className="nav-label">Letter KPIs</span>
+                              </button>
+                            )}
+                            {canView('documentrevisionkpis') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'documentrevisionkpis' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('documentrevisionkpis')}
+                              >
+                                <TrendingUp size={14} className="nav-icon-svg" />
+                                <span className="nav-label">Document Revision KPIs</span>
+                              </button>
+                            )}
+                            {canView('ecrkpis') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'ecrkpis' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('ecrkpis')}
+                              >
+                                <TrendingUp size={14} className="nav-icon-svg" />
+                                <span className="nav-label">ECR KPIs</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* Project Setup Section */}
-                    <div className="nav-dropdown-section">
-                      <button 
-                        className="nav-dropdown-header"
-                        onClick={() => toggleSection('projectSetup')}
-                      >
-                        <span className={`e-icons ${expandedSections.projectSetup ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
-                        <span className="nav-dropdown-title">Project Setup</span>
-                      </button>
-                      {expandedSections.projectSetup && (
-                        <div className="nav-dropdown-items">
-                          <button 
-                            className={`nav-item ${activeTab === 'tasktypemgmt' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('tasktypemgmt')}
-                          >
-                            <span className="e-icons e-check nav-sf-icon"></span>
-                            <span className="nav-label">Task Types</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'wbs' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('wbs')}
-                          >
-                            <Network size={14} className="nav-icon-svg" />
-                            <span className="nav-label">WBS Items</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'groups' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('groups')}
-                          >
-                            <span className="e-icons e-grid-view nav-sf-icon"></span>
-                            <span className="nav-label">Groups</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'functions' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('functions')}
-                          >
-                            <span className="e-icons e-people nav-sf-icon"></span>
-                            <span className="nav-label">Functions</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'submittalstatuses' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('submittalstatuses')}
-                          >
-                            <span className="e-icons e-undo nav-sf-icon"></span>
-                            <span className="nav-label">Submittal Return Status</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'submittaltype' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('submittaltype')}
-                          >
-                            <span className="e-icons e-list-unordered nav-sf-icon"></span>
-                            <span className="nav-label">Submittal Type</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'designreviewtypes' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('designreviewtypes')}
-                          >
-                            <span className="e-icons e-list-unordered nav-sf-icon"></span>
-                            <span className="nav-label">Design Review Types</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'rfistatusmgmt' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('rfistatusmgmt')}
-                          >
-                            <span className="e-icons e-circle-check nav-sf-icon"></span>
-                            <span className="nav-label">RFI Status</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'letterstatusmgmt' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('letterstatusmgmt')}
-                          >
-                            <span className="e-icons e-circle-check nav-sf-icon"></span>
-                            <span className="nav-label">Letter Status</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                    {(canView('tasktypemgmt') || canView('wbs') || canView('groups') || canView('functions') || canView('submittalstatuses') || canView('submittaltype') || canView('designreviewtypes') || canView('rfistatusmgmt') || canView('letterstatusmgmt')) && (
+                      <div className="nav-dropdown-section">
+                        <button 
+                          className="nav-dropdown-header"
+                          onClick={() => toggleSection('projectSetup')}
+                        >
+                          <span className={`e-icons ${expandedSections.projectSetup ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
+                          <span className="nav-dropdown-title">Project Setup</span>
+                        </button>
+                        {expandedSections.projectSetup && (
+                          <div className="nav-dropdown-items">
+                            {canView('tasktypemgmt') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'tasktypemgmt' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('tasktypemgmt')}
+                              >
+                                <span className="e-icons e-check nav-sf-icon"></span>
+                                <span className="nav-label">Task Types</span>
+                              </button>
+                            )}
+                            {canView('wbs') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'wbs' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('wbs')}
+                              >
+                                <Network size={14} className="nav-icon-svg" />
+                                <span className="nav-label">WBS Items</span>
+                              </button>
+                            )}
+                            {canView('groups') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'groups' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('groups')}
+                              >
+                                <span className="e-icons e-grid-view nav-sf-icon"></span>
+                                <span className="nav-label">Groups</span>
+                              </button>
+                            )}
+                            {canView('functions') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'functions' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('functions')}
+                              >
+                                <span className="e-icons e-people nav-sf-icon"></span>
+                                <span className="nav-label">Functions</span>
+                              </button>
+                            )}
+                            {canView('submittalstatuses') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'submittalstatuses' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('submittalstatuses')}
+                              >
+                                <span className="e-icons e-undo nav-sf-icon"></span>
+                                <span className="nav-label">Submittal Return Status</span>
+                              </button>
+                            )}
+                            {canView('submittaltype') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'submittaltype' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('submittaltype')}
+                              >
+                                <span className="e-icons e-list-unordered nav-sf-icon"></span>
+                                <span className="nav-label">Submittal Type</span>
+                              </button>
+                            )}
+                            {canView('designreviewtypes') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'designreviewtypes' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('designreviewtypes')}
+                              >
+                                <span className="e-icons e-list-unordered nav-sf-icon"></span>
+                                <span className="nav-label">Design Review Types</span>
+                              </button>
+                            )}
+                            {canView('rfistatusmgmt') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'rfistatusmgmt' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('rfistatusmgmt')}
+                              >
+                                <span className="e-icons e-circle-check nav-sf-icon"></span>
+                                <span className="nav-label">RFI Status</span>
+                              </button>
+                            )}
+                            {canView('letterstatusmgmt') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'letterstatusmgmt' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('letterstatusmgmt')}
+                              >
+                                <span className="e-icons e-circle-check nav-sf-icon"></span>
+                                <span className="nav-label">Letter Status</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* Divider before System Management */}
-                    <div className="sidebar-divider system-divider"></div>
+                    {(canView('projects') || canView('documenttype') || canView('producttype') || canView('submittalstatusmgmt') || canView('documentstatusmgmt') || canView('ecrstatusmgmt')) && (
+                      <div className="sidebar-divider system-divider"></div>
+                    )}
 
                     {/* System Management Section */}
-                    <div className="nav-dropdown-section">
-                      <button 
-                        className="nav-dropdown-header"
-                        onClick={() => toggleSection('systemManagement')}
-                      >
-                        <span className={`e-icons ${expandedSections.systemManagement ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
-                        <span className="nav-dropdown-title">System Management</span>
-                      </button>
-                      {expandedSections.systemManagement && (
-                        <div className="nav-dropdown-items">
-                          <button 
-                            className={`nav-item ${activeTab === 'projects' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('projects')}
-                          >
-                            <span className="e-icons e-folder nav-sf-icon"></span>
-                            <span className="nav-label">Projects</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'documenttype' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('documenttype')}
-                          >
-                            <span className="e-icons e-copy nav-sf-icon"></span>
-                            <span className="nav-label">Document Type</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'producttype' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('producttype')}
-                          >
-                            <span className="e-icons e-settings nav-sf-icon"></span>
-                            <span className="nav-label">Product Type</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'submittalstatusmgmt' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('submittalstatusmgmt')}
-                          >
-                            <span className="e-icons e-circle-check nav-sf-icon"></span>
-                            <span className="nav-label">Submittal Status</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'documentstatusmgmt' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('documentstatusmgmt')}
-                          >
-                            <span className="e-icons e-circle-check nav-sf-icon"></span>
-                            <span className="nav-label">Document Status</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'ecrstatusmgmt' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('ecrstatusmgmt')}
-                          >
-                            <span className="e-icons e-circle-check nav-sf-icon"></span>
-                            <span className="nav-label">ECR Status</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                    {(canView('projects') || canView('documenttype') || canView('producttype') || canView('submittalstatusmgmt') || canView('documentstatusmgmt') || canView('ecrstatusmgmt')) && (
+                      <div className="nav-dropdown-section">
+                        <button 
+                          className="nav-dropdown-header"
+                          onClick={() => toggleSection('systemManagement')}
+                        >
+                          <span className={`e-icons ${expandedSections.systemManagement ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
+                          <span className="nav-dropdown-title">System Management</span>
+                        </button>
+                        {expandedSections.systemManagement && (
+                          <div className="nav-dropdown-items">
+                            {canView('projects') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'projects' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('projects')}
+                              >
+                                <span className="e-icons e-folder nav-sf-icon"></span>
+                                <span className="nav-label">Projects</span>
+                              </button>
+                            )}
+                            {canView('documenttype') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'documenttype' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('documenttype')}
+                              >
+                                <span className="e-icons e-copy nav-sf-icon"></span>
+                                <span className="nav-label">Document Type</span>
+                              </button>
+                            )}
+                            {canView('producttype') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'producttype' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('producttype')}
+                              >
+                                <span className="e-icons e-settings nav-sf-icon"></span>
+                                <span className="nav-label">Product Type</span>
+                              </button>
+                            )}
+                            {canView('submittalstatusmgmt') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'submittalstatusmgmt' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('submittalstatusmgmt')}
+                              >
+                                <span className="e-icons e-circle-check nav-sf-icon"></span>
+                                <span className="nav-label">Submittal Status</span>
+                              </button>
+                            )}
+                            {canView('documentstatusmgmt') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'documentstatusmgmt' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('documentstatusmgmt')}
+                              >
+                                <span className="e-icons e-circle-check nav-sf-icon"></span>
+                                <span className="nav-label">Document Status</span>
+                              </button>
+                            )}
+                            {canView('ecrstatusmgmt') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'ecrstatusmgmt' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('ecrstatusmgmt')}
+                              >
+                                <span className="e-icons e-circle-check nav-sf-icon"></span>
+                                <span className="nav-label">ECR Status</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* Company Management Section */}
-                    <div className="nav-dropdown-section">
-                      <button 
-                        className="nav-dropdown-header"
-                        onClick={() => toggleSection('companyManagement')}
-                      >
-                        <span className={`e-icons ${expandedSections.companyManagement ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
-                        <span className="nav-dropdown-title">Company Management</span>
-                      </button>
-                      {expandedSections.companyManagement && (
-                        <div className="nav-dropdown-items">
-                          <button 
-                            className={`nav-item ${activeTab === 'companies' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('companies')}
-                          >
-                            <span className="e-icons e-organisation-chart nav-sf-icon"></span>
-                            <span className="nav-label">Companies</span>
-                          </button>
-                          <button 
-                            className={`nav-item ${activeTab === 'members' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('members')}
-                          >
-                            <span className="e-icons e-people nav-sf-icon"></span>
-                            <span className="nav-label">Members</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                    {(canView('companies') || canView('members')) && (
+                      <div className="nav-dropdown-section">
+                        <button 
+                          className="nav-dropdown-header"
+                          onClick={() => toggleSection('companyManagement')}
+                        >
+                          <span className={`e-icons ${expandedSections.companyManagement ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
+                          <span className="nav-dropdown-title">Company Management</span>
+                        </button>
+                        {expandedSections.companyManagement && (
+                          <div className="nav-dropdown-items">
+                            {canView('companies') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'companies' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('companies')}
+                              >
+                                <span className="e-icons e-organisation-chart nav-sf-icon"></span>
+                                <span className="nav-label">Companies</span>
+                              </button>
+                            )}
+                            {canView('members') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'members' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('members')}
+                              >
+                                <span className="e-icons e-people nav-sf-icon"></span>
+                                <span className="nav-label">Members</span>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* Monitoring Section */}
-                    <div className="nav-dropdown-section">
-                      <button 
-                        className="nav-dropdown-header"
-                        onClick={() => toggleSection('monitoring')}
-                      >
-                        <span className={`e-icons ${expandedSections.monitoring ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
-                        <span className="nav-dropdown-title">Monitoring</span>
-                      </button>
-                      {expandedSections.monitoring && (
-                        <div className="nav-dropdown-items">
-                          <button 
-                            className={`nav-item ${activeTab === 'systemmonitor' ? 'active' : ''}`}
-                            onClick={() => setActiveTab('systemmonitor')}
-                          >
-                            <Activity size={14} className="nav-icon-svg" />
-                            <span className="nav-label">System Status</span>
-                          </button>
-                        </div>
-                      )}
-                    </div>
+                    {canView('systemmonitor') && (
+                      <div className="nav-dropdown-section">
+                        <button 
+                          className="nav-dropdown-header"
+                          onClick={() => toggleSection('monitoring')}
+                        >
+                          <span className={`e-icons ${expandedSections.monitoring ? 'e-chevron-down' : 'e-chevron-right'} nav-dropdown-sf-icon`}></span>
+                          <span className="nav-dropdown-title">Monitoring</span>
+                        </button>
+                        {expandedSections.monitoring && (
+                          <div className="nav-dropdown-items">
+                            <button 
+                              className={`nav-item ${activeTab === 'systemmonitor' ? 'active' : ''}`}
+                              onClick={() => setActiveTab('systemmonitor')}
+                            >
+                              <Activity size={14} className="nav-icon-svg" />
+                              <span className="nav-label">System Status</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
             </div>
             <div className="resize-handle" onMouseDown={handleMouseDown}></div>
@@ -836,6 +969,10 @@ function App({ instance }) {
                 </h1>
           </div>
           <div className="content-body">
+            {!canView(activeTab) ? (
+              <div style={{ padding: '2rem', color: '#666' }}>{meLoading ? 'Loading permissions...' : 'You do not have access to this section.'}</div>
+            ) : (
+              <>
             {activeTab === 'documents' && <Documents projectId={selectedProject} documentNumberPrefix={selectedProjectData?.DocumentNumberPrefix} documentUrlParams={documentUrlParams} onClearDocumentUrlParams={() => setDocumentUrlParams(null)} onNavigateToEcr={handleNavigateToEcr} onOpenPdfViewer={handleOpenPdfViewer} />}
             {activeTab === 'pdfviewer' && <PDFViewer documentId={pdfViewerDocId} documentTitle={pdfViewerDocTitle} onBack={() => setActiveTab('documents')} />}
             {activeTab === 'rfis' && <RFI key={selectedProject} projectId={selectedProject} initialRfiId={initialRfiId} onRfiOpened={() => setInitialRfiId(null)} />}
@@ -899,6 +1036,8 @@ function App({ instance }) {
             {activeTab === 'companies' && <CompanyManagement />}
             {activeTab === 'members' && <Members projectId={selectedProject} />}
             {activeTab === 'systemmonitor' && <SystemMonitor />}
+              </>
+            )}
           </div>
         </div>
       </div>

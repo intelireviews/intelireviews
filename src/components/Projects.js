@@ -134,7 +134,7 @@ function Projects() {
     'Update',
     'Cancel',
     { text: 'Expand All', tooltipText: 'Expand All', id: 'expandAll', prefixIcon: 'e-expand' },
-    { text: 'Collapse All', tooltipText: 'Collapse All', id: 'collapseAll', prefixIcon: 'e-collapse' }
+    { text: 'Collapse All', tooltipText: 'Collapse All', id: 'collapseAll', prefixIcon: 'e-collapse-2' }
   ], []);
   const editSettings = useMemo(() => ({ allowEditing: true, allowAdding: true, allowDeleting: true }), []);
   const selectionSettings = useMemo(() => ({ type: 'Single' }), []);

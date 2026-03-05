@@ -1092,7 +1092,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       { text: 'Assign Task', id: 'assignTask' },
       { text: 'Remove Task', id: 'removeTask' },
       { text: 'Expand All', tooltipText: 'Expand All Groups', id: 'expandAll', prefixIcon: 'e-expand' },
-      { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse' }
+      { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse-2' }
     ];
     return items;
   }, [gridSelectionSummary]);

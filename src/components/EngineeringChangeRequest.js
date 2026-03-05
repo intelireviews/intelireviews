@@ -503,7 +503,7 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
   };
   const toolbar = [
     { text: 'Expand All', tooltipText: 'Expand All Groups', id: 'expandAll', prefixIcon: 'e-expand' },
-    { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse' },
+    { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse-2' },
     { text: 'Edit', tooltipText: 'Edit selected ECR', id: 'editEcr', prefixIcon: 'e-edit' },
     { text: 'Delete', tooltipText: 'Delete selected ECR(s)', id: 'deleteEcr', prefixIcon: 'e-delete' }
   ];

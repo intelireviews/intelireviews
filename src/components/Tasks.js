@@ -120,7 +120,7 @@ function Tasks({ projectId }) {
     { text: 'Spread Hours', tooltipText: 'Smart spread hours to linked documents (preserves overrides)', id: 'spreadHours' },
     { text: 'Re-spread All', tooltipText: 'Reset all overrides and spread hours evenly', id: 'respreadHours' },
     { text: 'Expand All', tooltipText: 'Expand All Groups', id: 'expandAll', prefixIcon: 'e-expand' },
-    { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse' }
+    { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse-2' }
   ];
   const editSettings = { allowEditing: true, allowAdding: true, allowDeleting: true };
 

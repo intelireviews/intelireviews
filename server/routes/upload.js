@@ -67,8 +67,8 @@ const designOfRecordMulter = multer({
   }
 });
 
-// Check blob storage connection status
-router.get('/status', async (req, res) => {
+// Check blob storage connection status (auth-only; any authenticated user may check)
+router.get('/status', requirePermission('documents', 'view'), async (req, res) => {
   const status = await checkConnection();
   res.json(status);
 });
