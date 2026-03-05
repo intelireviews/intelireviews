@@ -113,6 +113,9 @@ router.get('/me', async (req, res) => {
       member = await autoCreateMember(req);
     }
     if (!member) return res.status(404).json({ error: 'Member record not found' });
+    if (member.Status === 'inactive') {
+      return res.status(403).json({ error: 'Your account is inactive. Contact an administrator to be re-invited.' });
+    }
 
     if (member.CompanyId && await tableExists(pool, 'Companies')) {
       const co = await pool.request()

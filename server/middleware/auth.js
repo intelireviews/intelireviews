@@ -99,62 +99,83 @@ function authMiddleware(req, res, next) {
         roles: decoded.roles || [],
       };
 
-      // Auto-associate member and update LastLoginAt / activate on first login (fire-and-forget)
-      if (decoded.oid) {
-        setImmediate(async () => {
-          try {
-            const { getPool: gp, sql: s } = require('../db');
-            const p = await gp();
-            const email = emailForLookup || decoded.preferred_username || decoded.email || '';
+      (async () => {
+        try {
+          const { getPool: gp, sql: s } = require('../db');
+          const p = await gp();
+          let member = null;
+          const byOid = await p.request()
+            .input('oid', s.NVarChar(100), decoded.oid)
+            .query('SELECT Id, Status FROM dbo.Members WHERE AzureAdOid = @oid');
+          if (byOid.recordset.length > 0) member = byOid.recordset[0];
+          if (!member && emailForLookup) {
+            const byEmail = await p.request()
+              .input('email', s.NVarChar(256), emailForLookup)
+              .query('SELECT Id, Status FROM dbo.Members WHERE Email = @email');
+            if (byEmail.recordset.length > 0) member = byEmail.recordset[0];
+          }
+          if (member && member.Status === 'inactive') {
+            return res.status(403).json({ error: 'Your account is inactive. Contact an administrator to be re-invited.' });
+          }
 
-            // Try by OID first
-            const existing = await p.request()
-              .input('oid', s.NVarChar(100), decoded.oid)
-              .query('SELECT Id FROM dbo.Members WHERE AzureAdOid = @oid');
-            if (existing.recordset.length > 0) {
-              await p.request()
-                .input('oid', s.NVarChar(100), decoded.oid)
-                .query("UPDATE dbo.Members SET LastLoginAt = GETUTCDATE(), Status = 'active' WHERE AzureAdOid = @oid");
-              return;
-            }
+          // Auto-associate member and update LastLoginAt / activate when invited (fire-and-forget)
+          if (decoded.oid) {
+            setImmediate(async () => {
+              try {
+                const email = emailForLookup || decoded.preferred_username || decoded.email || '';
 
-            // Try by email (covers invited members with placeholder OIDs)
-            if (email) {
-              const byEmail = await p.request()
-                .input('email', s.NVarChar(256), email)
-                .query('SELECT Id, AzureAdOid FROM dbo.Members WHERE Email = @email');
-              if (byEmail.recordset.length > 0) {
+                // Try by OID first
+                const existing = await p.request()
+                  .input('oid', s.NVarChar(100), decoded.oid)
+                  .query('SELECT Id, Status FROM dbo.Members WHERE AzureAdOid = @oid');
+                if (existing.recordset.length > 0) {
+                  await p.request()
+                    .input('oid', s.NVarChar(100), decoded.oid)
+                    .query("UPDATE dbo.Members SET LastLoginAt = GETUTCDATE(), Status = CASE WHEN Status IN ('invited','pending_invitation') THEN 'active' ELSE Status END WHERE AzureAdOid = @oid");
+                  return;
+                }
+
+                // Try by email (covers invited members with placeholder OIDs)
+                if (email) {
+                  const byEmail = await p.request()
+                    .input('email', s.NVarChar(256), email)
+                    .query('SELECT Id, AzureAdOid, Status FROM dbo.Members WHERE Email = @email');
+                  if (byEmail.recordset.length > 0) {
+                    await p.request()
+                      .input('oid', s.NVarChar(100), decoded.oid)
+                      .input('id', s.Int, byEmail.recordset[0].Id)
+                      .query("UPDATE dbo.Members SET AzureAdOid = @oid, LastLoginAt = GETUTCDATE(), Status = CASE WHEN Status IN ('invited','pending_invitation') THEN 'active' ELSE Status END WHERE Id = @id");
+                    return;
+                  }
+                }
+
+                // No existing record -- auto-create
+                let companyId = null;
+                if (decoded.tid) {
+                  const co = await p.request()
+                    .input('tid', s.NVarChar(100), decoded.tid)
+                    .query('SELECT Id FROM dbo.Companies WHERE AzureTenantId = @tid');
+                  if (co.recordset.length > 0) companyId = co.recordset[0].Id;
+                }
                 await p.request()
                   .input('oid', s.NVarChar(100), decoded.oid)
-                  .input('id', s.Int, byEmail.recordset[0].Id)
-                  .query("UPDATE dbo.Members SET AzureAdOid = @oid, LastLoginAt = GETUTCDATE(), Status = 'active' WHERE Id = @id");
-                return;
-              }
-            }
+                  .input('email', s.NVarChar(256), email)
+                  .input('name', s.NVarChar(256), decoded.name || email)
+                  .input('companyId', s.Int, companyId)
+                  .query(`
+                    INSERT INTO dbo.Members (AzureAdOid, Email, DisplayName, CompanyId, AccountRole, MemberType, Status, LastLoginAt)
+                    SELECT @oid, @email, @name, @companyId, 'member', 'internal', 'active', GETUTCDATE()
+                    WHERE NOT EXISTS (SELECT 1 FROM dbo.Members WHERE AzureAdOid = @oid)
+                  `);
+              } catch (_) { /* best effort */ }
+            });
+          }
 
-            // No existing record -- auto-create
-            let companyId = null;
-            if (decoded.tid) {
-              const co = await p.request()
-                .input('tid', s.NVarChar(100), decoded.tid)
-                .query('SELECT Id FROM dbo.Companies WHERE AzureTenantId = @tid');
-              if (co.recordset.length > 0) companyId = co.recordset[0].Id;
-            }
-            await p.request()
-              .input('oid', s.NVarChar(100), decoded.oid)
-              .input('email', s.NVarChar(256), email)
-              .input('name', s.NVarChar(256), decoded.name || email)
-              .input('companyId', s.Int, companyId)
-              .query(`
-                INSERT INTO dbo.Members (AzureAdOid, Email, DisplayName, CompanyId, AccountRole, MemberType, Status, LastLoginAt)
-                SELECT @oid, @email, @name, @companyId, 'member', 'internal', 'active', GETUTCDATE()
-                WHERE NOT EXISTS (SELECT 1 FROM dbo.Members WHERE AzureAdOid = @oid)
-              `);
-          } catch (_) { /* best effort */ }
-        });
-      }
-
-      next();
+          next();
+        } catch (_) {
+          next();
+        }
+      })();
     });
   } else if (process.env.NODE_ENV !== 'production') {
     // Dev only: no Bearer token; use x-username for req.user (not used for authorization).
