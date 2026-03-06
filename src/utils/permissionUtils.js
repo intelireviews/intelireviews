@@ -72,6 +72,7 @@ export const TAB_TO_MODULES = {
   companies: ['company_admin'],
   members: ['member_admin'],
   systemmonitor: ['subscription_admin'],
+  aiusage: ['subscription_admin'],
 };
 
 /**

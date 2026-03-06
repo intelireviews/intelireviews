@@ -39,6 +39,7 @@ import NotificationBell from './components/NotificationBell';
 import ActionItemsList from './components/ActionItemsList';
 import SubscriptionGate from './components/SubscriptionGate';
 import SystemMonitor from './components/SystemMonitor';
+import AIUsagePage from './components/AIUsagePage';
 import PDFViewer from './components/PDFViewer';
 import DesignReviews from './components/DesignReviews';
 import DesignReviewTypes from './components/DesignReviewTypes';
@@ -915,6 +916,15 @@ function App({ instance }) {
                               <Activity size={14} className="nav-icon-svg" />
                               <span className="nav-label">System Status</span>
                             </button>
+                            {canView('aiusage') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'aiusage' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('aiusage')}
+                              >
+                                <Activity size={14} className="nav-icon-svg" />
+                                <span className="nav-label">AI Usage & Billing</span>
+                              </button>
+                            )}
                           </div>
                         )}
                       </div>
@@ -965,6 +975,7 @@ function App({ instance }) {
                   {activeTab === 'users' && 'Users (Legacy)'}
                   {activeTab === 'usercontrol' && 'User Control (Legacy)'}
                   {activeTab === 'systemmonitor' && 'System Status'}
+                  {activeTab === 'aiusage' && 'AI Usage & Billing'}
                   {activeTab === 'pdfviewer' && 'PDF Viewer'}
                 </h1>
           </div>
@@ -1036,6 +1047,7 @@ function App({ instance }) {
             {activeTab === 'companies' && <CompanyManagement />}
             {activeTab === 'members' && <Members projectId={selectedProject} />}
             {activeTab === 'systemmonitor' && <SystemMonitor />}
+            {activeTab === 'aiusage' && <AIUsagePage selectedProject={selectedProject} />}
               </>
             )}
           </div>
