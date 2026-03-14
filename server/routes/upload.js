@@ -811,11 +811,11 @@ router.post('/rfi-attachment/:rfiId', requirePermission('rfis', 'create'), rfiAt
       return res.status(400).json({ error: 'No file uploaded' });
     }
 
-    // Get the ProjectId and CompanyId for this RFI
+    // Get the ProjectId, CompanyId, and Status for this RFI
     const pool = await getPool();
     const rfiResult = await pool.request()
       .input('rfiId', sql.Int, rfiId)
-      .query(`SELECT r.ProjectId, p.CompanyId 
+      .query(`SELECT r.ProjectId, p.CompanyId, r.Status 
               FROM dbo.RFIs r 
               JOIN dbo.Projects p ON r.ProjectId = p.Id 
               WHERE r.Id = @rfiId`);
@@ -824,7 +824,12 @@ router.post('/rfi-attachment/:rfiId', requirePermission('rfis', 'create'), rfiAt
       return res.status(404).json({ error: 'RFI not found' });
     }
 
-    const { ProjectId: projectId, CompanyId: companyId } = rfiResult.recordset[0];
+    const rfiRow = rfiResult.recordset[0];
+    if (rfiRow.Status === 'Closed') {
+      return res.status(403).json({ error: 'Cannot add attachments to a Closed RFI.' });
+    }
+
+    const { ProjectId: projectId, CompanyId: companyId } = rfiRow;
 
     // Upload to blob storage with company/project folder structure
     const folderPath = `companies/${companyId}/projects/${projectId}/rfi-attachments`;
@@ -943,10 +948,17 @@ router.delete('/rfi-attachment/:id', requirePermission('rfis', 'admin'), async (
     const pool = await getPool();
     const result = await pool.request()
       .input('id', sql.Int, req.params.id)
-      .query('SELECT FileUrl FROM dbo.RFIAttachments WHERE Id = @id');
+      .query(`SELECT a.FileUrl, r.Status AS RfiStatus 
+              FROM dbo.RFIAttachments a 
+              JOIN dbo.RFIs r ON a.RFIId = r.Id 
+              WHERE a.Id = @id`);
 
     if (result.recordset.length === 0) {
       return res.status(404).json({ error: 'Attachment not found' });
+    }
+
+    if (result.recordset[0].RfiStatus === 'Closed') {
+      return res.status(403).json({ error: 'Cannot delete attachments from a Closed RFI.' });
     }
 
     const fileUrl = result.recordset[0].FileUrl;

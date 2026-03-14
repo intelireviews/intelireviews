@@ -47,3 +47,10 @@ export const COLOR_PALETTE = [
 ];
 
 export const DEFAULT_STATUS = 'Active';
+
+/** Hardcoded RFI statuses (Draft → Under Review → Closed; rejected workflow goes back to Draft) */
+export const RFI_STATUSES = [
+  { name: 'Draft', color: '#FFFF00', order: 1, icon: 'draft', iconClass: 'e-edit' },
+  { name: 'Under Review', color: '#FF0000', order: 2, icon: 'review', iconClass: 'e-description' },
+  { name: 'Closed', color: '#80FF80', order: 3, icon: 'check', iconClass: 'e-circle-check' },
+];

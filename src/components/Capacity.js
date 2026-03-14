@@ -1,8 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { GanttComponent, Inject, Selection, DayMarkers, Toolbar, Edit, Filter, Sort, Resize } from '@syncfusion/ej2-react-gantt';
 import { DatePickerComponent } from '@syncfusion/ej2-react-calendars';
+import { useTimeControlFilter } from '../context/TimeControlFilterContext';
 
-function Capacity() {
+function Capacity({ projectId }) {
+  const { excludedUserEmails } = useTimeControlFilter();
   const [startDate, setStartDate] = useState(new Date('2024-01-01'));
   const [endDate, setEndDate] = useState(new Date('2024-12-31'));
   const [capacityData, setCapacityData] = useState([]);
@@ -11,20 +13,27 @@ function Capacity() {
   // Generate capacity data for Gantt chart
   useEffect(() => {
     generateCapacityData();
-  }, [startDate, endDate]);
+  }, [startDate, endDate, excludedUserEmails]);
 
   const generateCapacityData = () => {
     // Sample team members - in real app this would come from a users/team API
-    const teamMembers = [
-      { resourceId: 1, resourceName: 'John Smith', role: 'Project Manager' },
-      { resourceId: 2, resourceName: 'Jane Doe', role: 'Structural Engineer' },
-      { resourceId: 3, resourceName: 'Mike Brown', role: 'HVAC Engineer' },
-      { resourceId: 4, resourceName: 'Sarah Wilson', role: 'Electrical Engineer' },
-      { resourceId: 5, resourceName: 'David Lee', role: 'Quality Inspector' },
-      { resourceId: 6, resourceName: 'Lisa Chen', role: 'Safety Officer' },
-      { resourceId: 7, resourceName: 'Tom Anderson', role: 'Site Supervisor' },
-      { resourceId: 8, resourceName: 'Mark Taylor', role: 'Materials Coordinator' }
+    const allTeamMembers = [
+      { resourceId: 1, resourceName: 'John Smith', role: 'Project Manager', email: 'john.smith@example.com' },
+      { resourceId: 2, resourceName: 'Jane Doe', role: 'Structural Engineer', email: 'jane.doe@example.com' },
+      { resourceId: 3, resourceName: 'Mike Brown', role: 'HVAC Engineer', email: 'mike.brown@example.com' },
+      { resourceId: 4, resourceName: 'Sarah Wilson', role: 'Electrical Engineer', email: 'sarah.wilson@example.com' },
+      { resourceId: 5, resourceName: 'David Lee', role: 'Quality Inspector', email: 'david.lee@example.com' },
+      { resourceId: 6, resourceName: 'Lisa Chen', role: 'Safety Officer', email: 'lisa.chen@example.com' },
+      { resourceId: 7, resourceName: 'Tom Anderson', role: 'Site Supervisor', email: 'tom.anderson@example.com' },
+      { resourceId: 8, resourceName: 'Mark Taylor', role: 'Materials Coordinator', email: 'mark.taylor@example.com' }
     ];
+
+    const excludedSet = excludedUserEmails && excludedUserEmails.length > 0
+      ? new Set(excludedUserEmails.map(e => String(e).toLowerCase()))
+      : null;
+    const teamMembers = excludedSet
+      ? allTeamMembers.filter(m => !excludedSet.has(String(m.email || '').toLowerCase()))
+      : allTeamMembers;
 
     setResources(teamMembers);
 
@@ -236,6 +245,11 @@ function Capacity() {
         {/* Date Period Selector */}
         <div className="capacity-controls" style={{ marginBottom: '20px', padding: '15px', background: '#f8f9fa', border: '1px solid #e9ecef', borderRadius: '4px' }}>
           <h3 style={{ margin: '0 0 15px 0', fontSize: '16px', color: '#495057' }}>Resource Capacity Planning</h3>
+          {excludedUserEmails && excludedUserEmails.length > 0 && (
+            <div style={{ marginBottom: '12px', fontSize: '13px', color: '#666' }}>
+              Showing {resources.length} user{resources.length !== 1 ? 's' : ''} ({excludedUserEmails.length} excluded from Time Control)
+            </div>
+          )}
           <div style={{ display: 'flex', gap: '20px', alignItems: 'center', flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
               <label style={{ fontSize: '14px', fontWeight: '500', color: '#495057' }}>Start Date:</label>

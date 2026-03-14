@@ -1,0 +1,28 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2018-05-01/subscriptionDeploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "budgetName": { "type": "string", "defaultValue": "Monthly50Dollars" },
+    "amount": { "type": "int", "defaultValue": 50 },
+    "startDate": { "type": "string", "defaultValue": "2025-03-01" },
+    "endDate": { "type": "string", "defaultValue": "2026-12-31" },
+    "contactEmails": { "type": "array", "defaultValue": [] }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Consumption/budgets",
+      "apiVersion": "2023-11-01",
+      "name": "[parameters('budgetName')]",
+      "properties": {
+        "timePeriod": {
+          "startDate": "[parameters('startDate')]",
+          "endDate": "[parameters('endDate')]"
+        },
+        "timeGrain": "Monthly",
+        "amount": "[parameters('amount')]",
+        "category": "Cost",
+        "notifications": {}
+      }
+    }
+  ]
+}

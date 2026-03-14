@@ -185,6 +185,38 @@ router.get('/me/photo', async (req, res) => {
   }
 });
 
+// GET /api/members/:id/photo - fetch Azure AD photo for a member by Member Id
+router.get('/:id/photo', async (req, res) => {
+  try {
+    if (!req.user) return res.status(401).json({ error: 'Authentication required' });
+    if (!graph || !graph.isGraphConfigured() || !graph.getUserPhoto) {
+      return res.status(404).json({ error: 'Graph API not configured', reason: 'graph_config' });
+    }
+    const memberId = parseInt(req.params.id, 10);
+    if (!Number.isInteger(memberId) || memberId <= 0) {
+      return res.status(400).json({ error: 'Invalid member ID' });
+    }
+    const pool = await getPool();
+    const r = await pool.request()
+      .input('memberId', sql.Int, memberId)
+      .query('SELECT AzureAdOid FROM dbo.Members WHERE Id = @memberId');
+    if (r.recordset.length === 0) return res.status(404).json({ error: 'Member not found', reason: 'member_not_found' });
+    const oid = r.recordset[0].AzureAdOid;
+    if (!oid || (typeof oid === 'string' && oid.startsWith('pending-'))) {
+      return res.status(404).json({ error: 'No photo available', reason: 'member_no_oid' });
+    }
+    const dataUri = await graph.getUserPhoto(oid);
+    if (!dataUri) {
+      console.warn(`[members/:id/photo] Graph returned no photo for member ${memberId} (oid=${oid?.substring?.(0, 8)}...)`);
+      return res.status(404).json({ error: 'No photo available', reason: 'graph_no_photo' });
+    }
+    res.json({ photo: dataUri });
+  } catch (err) {
+    console.error('GET /api/members/:id/photo error:', err.message);
+    res.status(404).json({ error: 'Photo not available', reason: err.message });
+  }
+});
+
 // GET /api/members/me/settings
 router.get('/me/settings', async (req, res) => {
   try {
@@ -273,7 +305,8 @@ router.get('/by-project/:projectId', async (req, res) => {
       .input('projectId', sql.Int, req.params.projectId)
       .query(`
         SELECT pm.Id, pm.MemberId, pm.RoleTemplateId, pm.AddedBy, pm.AddedAt,
-               m.Email AS MemberEmail, m.DisplayName AS MemberName, m.CompanyId
+               m.Email AS MemberEmail, m.DisplayName AS MemberName, m.CompanyId,
+               m.AzureAdOid AS MemberAzureAdOid
                ${hasRoleTemplates ? ", rt.Name AS RoleName" : ", NULL AS RoleName"}
         FROM dbo.ProjectMembers pm
         JOIN dbo.Members m ON pm.MemberId = m.Id

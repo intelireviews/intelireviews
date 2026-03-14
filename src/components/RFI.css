@@ -587,6 +587,12 @@
   color: #1565c0;
 }
 
+.rte-preview-expand-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  color: #999;
+}
+
 /* When maximized, give text previews more room */
 .rfi-modal-maximized .rte-preview-box {
   min-height: 200px;

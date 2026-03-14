@@ -8,6 +8,8 @@ import Submittals from './components/Submittals';
 import Schedule from './components/Schedule';
 import ScheduleUnified from './components/ScheduleUnified';
 import Capacity from './components/Capacity';
+import ActualHours from './components/ActualHours';
+import EngineeringCapacity from './components/EngineeringCapacity';
 import KPIs from './components/KPIs';
 import Tasks from './components/Tasks';
 import Projects from './components/Projects';
@@ -18,7 +20,6 @@ import Groups from './components/Groups';
 import Functions from './components/Functions';
 import ProductType from './components/ProductType';
 import RFI from './components/RFI';
-import RFIStatusMgmt from './components/RFIStatusMgmt';
 import RFIKPIs from './components/RFIKPIs';
 import SubmittalKPIs from './components/SubmittalKPIs';
 import SubmittalStatuses from './components/SubmittalStatuses';
@@ -38,8 +39,8 @@ import ECRKPIs from './components/ECRKPIs';
 import NotificationBell from './components/NotificationBell';
 import ActionItemsList from './components/ActionItemsList';
 import SubscriptionGate from './components/SubscriptionGate';
+import { TimeControlFilterProvider } from './context/TimeControlFilterContext';
 import SystemMonitor from './components/SystemMonitor';
-import AIUsagePage from './components/AIUsagePage';
 import PDFViewer from './components/PDFViewer';
 import DesignReviews from './components/DesignReviews';
 import DesignReviewTypes from './components/DesignReviewTypes';
@@ -131,6 +132,7 @@ function App({ instance }) {
   const [pdfViewerDocId, setPdfViewerDocId] = useState(null);
   const [pdfViewerDocTitle, setPdfViewerDocTitle] = useState(null);
   const [documentUrlParams, setDocumentUrlParams] = useState(null);
+  const [rfiUrlParams, setRfiUrlParams] = useState(null);
   const [meData, setMeData] = useState(null);
   const [meLoading, setMeLoading] = useState(true);
 
@@ -175,15 +177,36 @@ function App({ instance }) {
   const sidebarRef = useRef(null);
   const projectSelectorRef = useRef(null);
 
-  // Check for rfiId URL parameter to open RFI directly
+  // Check for rfiId and workflow params in URL (from email deep links)
   useEffect(() => {
     const urlParams = new URLSearchParams(window.location.search);
     const rfiId = urlParams.get('rfiId');
+    const workflowId = urlParams.get('workflowId');
+    const workflowStepId = urlParams.get('workflowStepId');
+    const showRejection = urlParams.get('showRejection') === '1';
     if (rfiId) {
+      const projectIdFromPath = (window.location.pathname.match(/\/projects\/(\d+)/) || [])[1];
+      if (projectIdFromPath && projectIdFromPath !== String(selectedProject)) {
+        setSelectedProject(parseInt(projectIdFromPath, 10));
+      }
       setActiveTab('rfis');
       setInitialRfiId(parseInt(rfiId, 10));
-      // Clear the URL parameter without reloading
-      window.history.replaceState({}, document.title, window.location.pathname);
+      if (workflowId || workflowStepId || showRejection) {
+        setRfiUrlParams({
+          rfiId: parseInt(rfiId, 10),
+          workflowId: workflowId ? parseInt(workflowId, 10) : null,
+          workflowStepId: workflowStepId ? parseInt(workflowStepId, 10) : null,
+          showRejection,
+        });
+      }
+      if (typeof window !== 'undefined' && window.history.replaceState) {
+        const u = new URL(window.location.href);
+        u.searchParams.delete('rfiId');
+        u.searchParams.delete('workflowId');
+        u.searchParams.delete('workflowStepId');
+        u.searchParams.delete('showRejection');
+        window.history.replaceState({}, '', u.pathname + u.search);
+      }
     }
     // Check for submittalId URL parameter to open Submittal directly
     const submittalId = urlParams.get('submittalId');
@@ -333,6 +356,7 @@ function App({ instance }) {
       </UnauthenticatedTemplate>
       <AuthenticatedTemplate>
       <SubscriptionGate>
+      <TimeControlFilterProvider projectId={selectedProject}>
       <div className="app">
         <AppBarComponent colorMode="Light" cssClass="custom-appbar">
           <ButtonComponent cssClass="e-inherit" iconCss="e-icons e-menu" onClick={toggleSidebar} />
@@ -349,7 +373,23 @@ function App({ instance }) {
               setActiveTab('ecr');
             } else if (entityType === 'RFI') {
               setInitialRfiId(entityId);
+              setRfiUrlParams(options?.workflowId || options?.workflowStepId ? {
+                rfiId: entityId,
+                workflowId: options?.workflowId || null,
+                workflowStepId: options?.workflowStepId || null,
+                showRejection: options?.showRejection || false,
+              } : null);
               setActiveTab('rfis');
+              if (options?.workflowId || options?.workflowStepId) {
+                if (typeof window !== 'undefined' && window.history.replaceState) {
+                  const u = new URL(window.location.href);
+                  u.searchParams.set('rfiId', String(entityId));
+                  if (options?.workflowId) u.searchParams.set('workflowId', String(options.workflowId));
+                  if (options?.workflowStepId) u.searchParams.set('workflowStepId', String(options.workflowStepId));
+                  if (options?.showRejection) u.searchParams.set('showRejection', '1');
+                  window.history.replaceState({}, '', u.pathname + u.search);
+                }
+              }
             } else if (entityType === 'Submittal') {
               setInitialSubmittalId(entityId);
               setActiveTab('submittals');
@@ -451,7 +491,7 @@ function App({ instance }) {
                     )}
 
                     {/* Work Content Section */}
-                    {(canView('documents') || canView('tasks') || canView('ecr') || canView('designreviews')) && (
+                    {(canView('documents') || canView('tasks') || canView('actualHours') || canView('ecr') || canView('designreviews')) && (
                       <div className="nav-dropdown-section">
                         <button 
                           className="nav-dropdown-header"
@@ -477,7 +517,16 @@ function App({ instance }) {
                                 onClick={() => setActiveTab('tasks')}
                               >
                                 <span className="e-icons e-check nav-sf-icon"></span>
-                                <span className="nav-label">Tasks</span>
+                                <span className="nav-label">Engineering Budget</span>
+                              </button>
+                            )}
+                            {canView('actualHours') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'actualHours' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('actualHours')}
+                              >
+                                <BarChart2 size={14} className="nav-icon-svg" />
+                                <span className="nav-label">Time Control</span>
                               </button>
                             )}
                             {canView('ecr') && (
@@ -574,7 +623,7 @@ function App({ instance }) {
                     )}
 
                     {/* Engineering Section */}
-                    {(canView('schedule') || canView('capacity') || canView('scheduleUnified')) && (
+                    {(canView('schedule') || canView('capacity') || canView('scheduleUnified') || canView('engineeringCapacity')) && (
                       <div className="nav-dropdown-section">
                         <button 
                           className="nav-dropdown-header"
@@ -600,7 +649,7 @@ function App({ instance }) {
                                 onClick={() => setActiveTab('capacity')}
                               >
                                 <BarChart2 size={14} className="nav-icon-svg" />
-                                <span className="nav-label">Engineering Capacity</span>
+                                <span className="nav-label">Obsolete</span>
                               </button>
                             )}
                             {canView('scheduleUnified') && (
@@ -610,6 +659,15 @@ function App({ instance }) {
                               >
                                 <Calendar size={14} className="nav-icon-svg" />
                                 <span className="nav-label">Unified Schedule</span>
+                              </button>
+                            )}
+                            {canView('engineeringCapacity') && (
+                              <button 
+                                className={`nav-item ${activeTab === 'engineeringCapacity' ? 'active' : ''}`}
+                                onClick={() => setActiveTab('engineeringCapacity')}
+                              >
+                                <BarChart2 size={14} className="nav-icon-svg" />
+                                <span className="nav-label">Engineering Capacity</span>
                               </button>
                             )}
                           </div>
@@ -689,7 +747,7 @@ function App({ instance }) {
                     )}
 
                     {/* Project Setup Section */}
-                    {(canView('tasktypemgmt') || canView('wbs') || canView('groups') || canView('functions') || canView('submittalstatuses') || canView('submittaltype') || canView('designreviewtypes') || canView('rfistatusmgmt') || canView('letterstatusmgmt')) && (
+                    {(canView('tasktypemgmt') || canView('wbs') || canView('groups') || canView('functions') || canView('submittalstatuses') || canView('submittaltype') || canView('designreviewtypes') || canView('letterstatusmgmt')) && (
                       <div className="nav-dropdown-section">
                         <button 
                           className="nav-dropdown-header"
@@ -761,15 +819,6 @@ function App({ instance }) {
                               >
                                 <span className="e-icons e-list-unordered nav-sf-icon"></span>
                                 <span className="nav-label">Design Review Types</span>
-                              </button>
-                            )}
-                            {canView('rfistatusmgmt') && (
-                              <button 
-                                className={`nav-item ${activeTab === 'rfistatusmgmt' ? 'active' : ''}`}
-                                onClick={() => setActiveTab('rfistatusmgmt')}
-                              >
-                                <span className="e-icons e-circle-check nav-sf-icon"></span>
-                                <span className="nav-label">RFI Status</span>
                               </button>
                             )}
                             {canView('letterstatusmgmt') && (
@@ -916,15 +965,6 @@ function App({ instance }) {
                               <Activity size={14} className="nav-icon-svg" />
                               <span className="nav-label">System Status</span>
                             </button>
-                            {canView('aiusage') && (
-                              <button 
-                                className={`nav-item ${activeTab === 'aiusage' ? 'active' : ''}`}
-                                onClick={() => setActiveTab('aiusage')}
-                              >
-                                <Activity size={14} className="nav-icon-svg" />
-                                <span className="nav-label">AI Usage & Billing</span>
-                              </button>
-                            )}
                           </div>
                         )}
                       </div>
@@ -939,13 +979,14 @@ function App({ instance }) {
                 <h1>
                   {activeTab === 'documents' && 'Documents'}
                   {activeTab === 'rfis' && 'RFIs'}
-                  {activeTab === 'rfistatusmgmt' && 'RFI Status'}
                   {activeTab === 'letters' && 'Letters'}
                   {activeTab === 'letterstatusmgmt' && 'Letter Status'}
                   {activeTab === 'submittals' && 'Submittals'}
                   {activeTab === 'schedule' && 'Engineering Schedule'}
-                  {activeTab === 'capacity' && 'Engineering Capacity'}
+                  {activeTab === 'actualHours' && 'Time Control'}
+                  {activeTab === 'capacity' && 'Obsolete'}
                   {activeTab === 'scheduleUnified' && 'Unified Schedule'}
+                  {activeTab === 'engineeringCapacity' && 'Engineering Capacity'}
                   {activeTab === 'kpis' && 'Project KPIs'}
                   {activeTab === 'rfikpis' && 'RFI KPIs'}
                   {activeTab === 'submittalkpis' && 'Submittal KPIs'}
@@ -953,7 +994,7 @@ function App({ instance }) {
                   {activeTab === 'documentrevisionkpis' && 'Document Revision KPIs'}
                   {activeTab === 'ecrkpis' && 'ECR KPIs'}
                   {activeTab === 'submittalstatuses' && 'Submittal Return Status'}
-                  {activeTab === 'tasks' && 'Project Tasks'}
+                  {activeTab === 'tasks' && 'Engineering Budget'}
                   {activeTab === 'mytasks' && 'My Tasks'}
                   {activeTab === 'ecr' && 'Engineering Change Requests'}
                   {activeTab === 'designreviews' && 'Design Reviews'}
@@ -975,7 +1016,6 @@ function App({ instance }) {
                   {activeTab === 'users' && 'Users (Legacy)'}
                   {activeTab === 'usercontrol' && 'User Control (Legacy)'}
                   {activeTab === 'systemmonitor' && 'System Status'}
-                  {activeTab === 'aiusage' && 'AI Usage & Billing'}
                   {activeTab === 'pdfviewer' && 'PDF Viewer'}
                 </h1>
           </div>
@@ -986,14 +1026,25 @@ function App({ instance }) {
               <>
             {activeTab === 'documents' && <Documents projectId={selectedProject} documentNumberPrefix={selectedProjectData?.DocumentNumberPrefix} documentUrlParams={documentUrlParams} onClearDocumentUrlParams={() => setDocumentUrlParams(null)} onNavigateToEcr={handleNavigateToEcr} onOpenPdfViewer={handleOpenPdfViewer} />}
             {activeTab === 'pdfviewer' && <PDFViewer documentId={pdfViewerDocId} documentTitle={pdfViewerDocTitle} onBack={() => setActiveTab('documents')} />}
-            {activeTab === 'rfis' && <RFI key={selectedProject} projectId={selectedProject} initialRfiId={initialRfiId} onRfiOpened={() => setInitialRfiId(null)} />}
-            {activeTab === 'rfistatusmgmt' && <RFIStatusMgmt key={selectedProject} projectId={selectedProject} />}
+            {activeTab === 'rfis' && <RFI key={selectedProject} projectId={selectedProject} currentMemberId={meData?.member?.Id} isAccountAdmin={isAccountAdmin} hasRfisAdmin={moduleAccess?.rfis === 'admin'} initialRfiId={initialRfiId} rfiUrlParams={rfiUrlParams} onRfiOpened={() => setInitialRfiId(null)} onRfiUrlParamsConsumed={() => {
+              setRfiUrlParams(null);
+              if (typeof window !== 'undefined' && window.history.replaceState) {
+                const u = new URL(window.location.href);
+                u.searchParams.delete('rfiId');
+                u.searchParams.delete('workflowId');
+                u.searchParams.delete('workflowStepId');
+                u.searchParams.delete('showRejection');
+                window.history.replaceState({}, '', u.pathname + u.search);
+              }
+            }} />}
             {activeTab === 'letters' && <Letters key={selectedProject} selectedProject={selectedProjectData} />}
             {activeTab === 'letterstatusmgmt' && <LetterStatusMgmt />}
             {activeTab === 'submittals' && <Submittals projectId={selectedProject} initialSubmittalId={initialSubmittalId} onSubmittalOpened={() => setInitialSubmittalId(null)} />}
             {activeTab === 'schedule' && <Schedule projectId={selectedProject} />}
-            {activeTab === 'capacity' && <Capacity />}
+            {activeTab === 'actualHours' && <ActualHours projectId={selectedProject} />}
+            {activeTab === 'capacity' && <Capacity projectId={selectedProject} />}
             {activeTab === 'scheduleUnified' && <ScheduleUnified projectId={selectedProject} project={selectedProjectData} />}
+            {activeTab === 'engineeringCapacity' && <EngineeringCapacity projectId={selectedProject} />}
             {activeTab === 'kpis' && <KPIs />}
             {activeTab === 'rfikpis' && <RFIKPIs projectId={selectedProject} />}
             {activeTab === 'submittalkpis' && <SubmittalKPIs projectId={selectedProject} />}
@@ -1021,7 +1072,23 @@ function App({ instance }) {
                 }
               } else if (entityType === 'RFI') {
                 setInitialRfiId(entityId);
+                setRfiUrlParams(options?.workflowId || options?.workflowStepId ? {
+                  rfiId: entityId,
+                  workflowId: options?.workflowId || null,
+                  workflowStepId: options?.workflowStepId || null,
+                  showRejection: options?.showRejection || false,
+                } : null);
                 setActiveTab('rfis');
+                if (options?.workflowId || options?.workflowStepId) {
+                  if (typeof window !== 'undefined' && window.history.replaceState) {
+                    const u = new URL(window.location.href);
+                    u.searchParams.set('rfiId', String(entityId));
+                    if (options?.workflowId) u.searchParams.set('workflowId', String(options.workflowId));
+                    if (options?.workflowStepId) u.searchParams.set('workflowStepId', String(options.workflowStepId));
+                    if (options?.showRejection) u.searchParams.set('showRejection', '1');
+                    window.history.replaceState({}, '', u.pathname + u.search);
+                  }
+                }
               } else if (entityType === 'Submittal') {
                 setInitialSubmittalId(entityId);
                 setActiveTab('submittals');
@@ -1047,13 +1114,13 @@ function App({ instance }) {
             {activeTab === 'companies' && <CompanyManagement />}
             {activeTab === 'members' && <Members projectId={selectedProject} />}
             {activeTab === 'systemmonitor' && <SystemMonitor />}
-            {activeTab === 'aiusage' && <AIUsagePage selectedProject={selectedProject} />}
               </>
             )}
           </div>
         </div>
       </div>
       </div>
+      </TimeControlFilterProvider>
       </SubscriptionGate>
       </AuthenticatedTemplate>
     </MsalProvider>

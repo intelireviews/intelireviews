@@ -12,6 +12,8 @@ const useStorageKey = process.env.USE_STORAGE_KEY === 'true';
 let cachedDelegationKey = null;
 let delegationKeyExpiry = null;
 const DELEGATION_KEY_CACHE_MS = 60 * 60 * 1000; // 1 hour
+// Buffer for clock skew between server and Azure (minutes). Avoids "Signature not valid in the specified time frame".
+const CLOCK_SKEW_BUFFER_MINUTES = 15;
 
 /**
  * Extract the blob name (path within the container) from a full blob URL.
@@ -158,8 +160,8 @@ async function getUserDelegationKeyCached() {
     return cachedDelegationKey;
   }
 
-  const startsOn = new Date();
-  const expiresOn = new Date(startsOn.getTime() + DELEGATION_KEY_CACHE_MS);
+  const startsOn = new Date(now.getTime() - CLOCK_SKEW_BUFFER_MINUTES * 60 * 1000);
+  const expiresOn = new Date(now.getTime() + DELEGATION_KEY_CACHE_MS);
   cachedDelegationKey = await blobServiceClient.getUserDelegationKey(startsOn, expiresOn);
   delegationKeyExpiry = expiresOn;
   return cachedDelegationKey;
@@ -183,8 +185,10 @@ async function generateSasUrl(blobUrl, expiryMinutes = 60, versionId = null) {
 
     const blobName = extractBlobName(blobUrl);
 
-    const startsOn = new Date();
-    const expiresOn = new Date(startsOn.getTime() + expiryMinutes * 60 * 1000);
+    const now = new Date();
+    // Start validity in the past to tolerate server clock being ahead of Azure
+    const startsOn = new Date(now.getTime() - CLOCK_SKEW_BUFFER_MINUTES * 60 * 1000);
+    const expiresOn = new Date(now.getTime() + expiryMinutes * 60 * 1000);
 
     let sasToken;
 
@@ -291,6 +295,54 @@ async function listBlobVersions(blobUrl) {
 }
 
 /**
+ * List blob names under a prefix (folder path).
+ * @param {string} prefix - Folder path (e.g. "companies/1/knowledge-source/15200/")
+ * @param {number} limit - Optional max items to return (0 = no limit)
+ * @returns {Promise<Array<{name: string, url: string}>>}
+ */
+async function listBlobsByPrefix(prefix, limit = 0) {
+  try {
+    if (!containerClient) {
+      await initializeBlobStorage();
+    }
+    const cleanPrefix = prefix.replace(/^\/+|\/+$/g, '');
+    const list = [];
+    const iter = containerClient.listBlobsFlat({ prefix: cleanPrefix });
+    for await (const item of iter) {
+      list.push({
+        name: item.name,
+        url: `https://${azureConfig.accountName}.blob.core.windows.net/${azureConfig.containerName}/${item.name}`,
+      });
+      if (limit > 0 && list.length >= limit) break;
+    }
+    return list;
+  } catch (error) {
+    console.error('[BlobStorage] listBlobsByPrefix failed:', error.message);
+    return [];
+  }
+}
+
+/**
+ * Check whether a blob currently exists.
+ * @param {string} blobUrl - Full blob URL or blob name
+ * @returns {Promise<boolean>}
+ */
+async function blobExists(blobUrl) {
+  try {
+    if (!containerClient) {
+      await initializeBlobStorage();
+    }
+    const blobName = extractBlobName(blobUrl);
+    if (!blobName) return false;
+    const blobClient = containerClient.getBlockBlobClient(blobName);
+    return await blobClient.exists();
+  } catch (error) {
+    console.warn('[BlobStorage] blobExists failed:', error.message);
+    return false;
+  }
+}
+
+/**
  * Stream a file from blob storage directly to an Express response (avoids buffering entire file in memory).
  * @param {string} blobUrl - The full URL or blob name
  * @param {import('express').Response} res - Express response object
@@ -320,5 +372,7 @@ module.exports = {
   checkConnection,
   downloadFileBuffer,
   streamFileToResponse,
-  listBlobVersions
+  listBlobVersions,
+  listBlobsByPrefix,
+  blobExists,
 };

@@ -228,6 +228,43 @@ async function getCurrentMember(pool, oid) {
   return r.recordset.length > 0 ? r.recordset[0] : null;
 }
 
+async function checkAccountAdmin(pool, oid, email) {
+  const adminParts = ["SELECT 1 FROM dbo.Members WHERE AzureAdOid = @oid AND AccountRole = 'account_admin'"];
+  const appAdminExists = await pool.request().query("SELECT OBJECT_ID('dbo.AppAdmin', 'U') AS tid");
+  if (appAdminExists.recordset[0]?.tid != null) {
+    adminParts.push("SELECT 1 FROM dbo.AppAdmin WHERE AzureAdOid = @oid");
+  }
+  const adminCheck = await pool.request()
+    .input('oid', sql.NVarChar(100), oid)
+    .query(adminParts.join(' UNION ALL '));
+  if (adminCheck.recordset.length > 0) return true;
+  if (email) {
+    const r = await pool.request()
+      .input('email', sql.NVarChar(200), email)
+      .query("SELECT 1 FROM dbo.Members WHERE Email = @email AND AccountRole = 'account_admin'");
+    if (r.recordset.length > 0) return true;
+  }
+  return false;
+}
+
+async function hasRfisAdminForProject(pool, memberId, projectId) {
+  const pmExists = await pool.request().query("SELECT OBJECT_ID('dbo.ProjectMembers', 'U') AS tid");
+  const rtpExists = await pool.request().query("SELECT OBJECT_ID('dbo.RoleTemplatePermissions', 'U') AS tid");
+  if (pmExists.recordset[0]?.tid == null || rtpExists.recordset[0]?.tid == null) return false;
+  const r = await pool.request()
+    .input('memberId', sql.Int, memberId)
+    .input('projectId', sql.Int, projectId)
+    .input('module', sql.NVarChar(50), 'rfis')
+    .query(`
+      SELECT rtp.AccessLevel
+      FROM dbo.ProjectMembers pm
+      JOIN dbo.RoleTemplatePermissions rtp ON rtp.RoleTemplateId = pm.RoleTemplateId
+      WHERE pm.MemberId = @memberId AND pm.ProjectId = @projectId AND rtp.Module = @module
+    `);
+  const levels = { none: 0, view: 1, create: 2, edit: 3, admin: 4 };
+  return r.recordset.some(row => (levels[row.AccessLevel] || 0) >= 4);
+}
+
 const APP_BASE_URL = process.env.MSAL_REDIRECT_URI || 'https://inteliplanning.azurewebsites.net';
 const EMAIL_SENDER = process.env.INVITE_SENDER_EMAIL || 'admin@intelireviews.com';
 
@@ -424,6 +461,151 @@ router.get('/', async (req, res) => {
   }
 });
 
+// ─── Shared handler: remove approver step (used by DELETE and POST /remove) ───
+async function handleRemoveStep(req, res) {
+  try {
+    const pool = await getPool();
+    await ensureTables(pool);
+    const username = getUsername(req);
+    const oid = getOid(req);
+    const { id, stepId } = req.params;
+
+    const currentMember = await getCurrentMember(pool, oid);
+    const performerName = currentMember ? currentMember.DisplayName : username;
+
+    const stepResult = await pool.request()
+      .input('stepId', sql.Int, parseInt(stepId, 10))
+      .input('workflowId', sql.Int, parseInt(id, 10))
+      .query('SELECT * FROM dbo.ApprovalWorkflowSteps WHERE Id = @stepId AND WorkflowId = @workflowId');
+    if (stepResult.recordset.length === 0) return res.status(404).json({ error: 'Step not found' });
+    const step = stepResult.recordset[0];
+
+    if (!['Pending', 'InProgress'].includes(step.Status)) {
+      return res.status(400).json({ error: 'Cannot remove: this approver has already closed/approved.' });
+    }
+
+    const countResult = await pool.request()
+      .input('workflowId', sql.Int, parseInt(id, 10))
+      .query('SELECT COUNT(*) AS cnt FROM dbo.ApprovalWorkflowSteps WHERE WorkflowId = @workflowId');
+    const totalSteps = countResult.recordset[0]?.cnt || 0;
+    if (totalSteps < 2) {
+      return res.status(400).json({ error: 'Cannot remove: at least one approver must remain in the workflow.' });
+    }
+
+    await pool.request().input('workflowStepId', sql.Int, step.Id).query(`
+      UPDATE dbo.UserActionItems SET Status = 'Dismissed', ModifiedDate = GETDATE() WHERE WorkflowStepId = @workflowStepId
+    `);
+
+    await pool.request()
+      .input('stepId', sql.Int, step.Id)
+      .input('workflowId', sql.Int, parseInt(id, 10))
+      .query('DELETE FROM dbo.ApprovalWorkflowSteps WHERE Id = @stepId AND WorkflowId = @workflowId');
+
+    if (step.Status === 'InProgress') {
+      const nextResult = await pool.request()
+        .input('workflowId', sql.Int, parseInt(id, 10))
+        .query(`
+          SELECT * FROM dbo.ApprovalWorkflowSteps
+          WHERE WorkflowId = @workflowId AND Status = 'Pending'
+          ORDER BY StepOrder, Id
+        `);
+      if (nextResult.recordset.length > 0) {
+        const nextStep = nextResult.recordset[0];
+        await pool.request()
+          .input('nsId', sql.Int, nextStep.Id)
+          .query("UPDATE dbo.ApprovalWorkflowSteps SET Status = 'InProgress', ModifiedDate = GETDATE() WHERE Id = @nsId");
+        const wfResult = await pool.request().input('id', sql.Int, parseInt(id, 10)).query('SELECT * FROM dbo.ApprovalWorkflows WHERE Id = @id');
+        const workflow = wfResult.recordset[0];
+        const approverResult = await pool.request().input('memberId', sql.Int, nextStep.ApproverMemberId).query('SELECT AzureAdOid FROM dbo.Members WHERE Id = @memberId');
+        const approverOid = approverResult.recordset[0]?.AzureAdOid;
+        const nextStepActionUrl = workflow.EntityType === 'Document'
+          ? `/projects/${workflow.ProjectId}/documents?approveDoc=${workflow.EntityId}&workflowId=${workflow.Id}&workflowStepId=${nextStep.Id}`
+          : workflow.EntityType === 'RFI'
+            ? `/projects/${workflow.ProjectId}?rfiId=${workflow.EntityId}&workflowId=${workflow.Id}&workflowStepId=${nextStep.Id}`
+            : null;
+        const nsBaseMsg = `${step.ApproverName} was removed. Your approval is now needed.`;
+        const nsDocLabel = workflow.EntityType === 'Document' ? await getDocumentLabel(pool, workflow.EntityId) : null;
+        const nsDocPrefix = buildDocPrefix(nsDocLabel);
+        await createNotification(pool, {
+          recipientMemberId: nextStep.ApproverMemberId,
+          recipientOid: approverOid,
+          projectId: workflow.ProjectId,
+          type: 'ApprovalRequest',
+          entityType: workflow.EntityType,
+          entityId: workflow.EntityId,
+          workflowId: workflow.Id,
+          stepId: nextStep.Id,
+          title: `Approval requested: ${workflow.EntityType} #${workflow.EntityId}`,
+          message: nsDocPrefix ? `${nsDocPrefix}\n${nsBaseMsg}` : nsBaseMsg,
+          actionUrl: nextStepActionUrl
+        });
+        await createActionItem(pool, {
+          assigneeMemberId: nextStep.ApproverMemberId,
+          assigneeOid: approverOid,
+          projectId: workflow.ProjectId,
+          entityType: workflow.EntityType,
+          entityId: workflow.EntityId,
+          workflowId: workflow.Id,
+          stepId: nextStep.Id,
+          actionType: 'PendingResponse',
+          title: `Approve ${workflow.EntityType} #${workflow.EntityId}`,
+          description: nsDocPrefix ? `${nsDocPrefix}\n${nsBaseMsg}` : nsBaseMsg,
+          dueDate: workflow.DueDate,
+          priority: 'Normal'
+        });
+      } else {
+        // No next Pending step: if all remaining steps are Approved, mark workflow complete
+        const remaining = await pool.request()
+          .input('workflowId', sql.Int, parseInt(id, 10))
+          .query('SELECT Status FROM dbo.ApprovalWorkflowSteps WHERE WorkflowId = @workflowId');
+        const allApproved = remaining.recordset.length > 0 && remaining.recordset.every(r => r.Status === 'Approved');
+        if (allApproved) {
+          const wfRow = await pool.request().input('id', sql.Int, parseInt(id, 10)).query('SELECT EntityType, EntityId FROM dbo.ApprovalWorkflows WHERE Id = @id');
+          const wf = wfRow.recordset[0];
+          const wfCompleteStatus = wf?.EntityType === 'RFI' ? 'Closed' : 'Approved';
+          await pool.request()
+            .input('id', sql.Int, parseInt(id, 10))
+            .input('username', sql.NVarChar(100), username)
+            .input('status', sql.NVarChar(50), wfCompleteStatus)
+            .query("UPDATE dbo.ApprovalWorkflows SET Status = @status, CompletedDate = GETDATE(), ModifiedBy = @username, ModifiedDate = GETDATE() WHERE Id = @id");
+          if (wf && wf.EntityType === 'RFI' && wf.EntityId) {
+            await pool.request()
+              .input('entityId', sql.Int, wf.EntityId)
+              .input('username', sql.NVarChar(100), username)
+              .query("UPDATE dbo.RFIs SET Status = 'Closed', ModifiedBy = @username, ModifiedDate = GETDATE() WHERE Id = @entityId");
+          }
+        }
+      }
+    }
+
+    await logAudit(pool, {
+      workflowId: parseInt(id, 10),
+      stepId: step.Id,
+      action: 'StepRemoved',
+      performedBy: performerName,
+      details: `Removed approver: ${step.ApproverName}`
+    });
+
+    const fullResult = await pool.request()
+      .input('id', sql.Int, parseInt(id, 10))
+      .query(`SELECT s.*, m.Email AS ApproverEmail FROM dbo.ApprovalWorkflowSteps s
+              LEFT JOIN dbo.Members m ON s.ApproverMemberId = m.Id
+              WHERE s.WorkflowId = @id ORDER BY s.StepOrder, s.Id`);
+    const wfRow = (await pool.request().input('id', sql.Int, parseInt(id, 10)).query('SELECT * FROM dbo.ApprovalWorkflows WHERE Id = @id')).recordset[0];
+    wfRow.Steps = fullResult.recordset;
+    res.json(wfRow);
+  } catch (err) {
+    console.error('Remove step error:', err);
+    res.status(500).json({ error: err.message });
+  }
+}
+
+// ─── DELETE /api/workflows/:id/steps/:stepId ─── Remove approver
+router.delete('/:id/steps/:stepId', handleRemoveStep);
+
+// ─── POST /api/workflows/:id/steps/:stepId/remove ─── Remove approver (fallback for environments that block DELETE)
+router.post('/:id/steps/:stepId/remove', handleRemoveStep);
+
 // ─── GET /api/workflows/:id ───
 router.get('/:id', async (req, res) => {
   try {
@@ -497,26 +679,19 @@ router.post('/', async (req, res) => {
     const initiatorName = currentMember ? currentMember.DisplayName : username;
     const initiatorMemberId = currentMember ? currentMember.Id : null;
 
-    // Cancel any existing active workflow for this entity (and clean up their annotation blobs)
+    // Block creation if an active workflow already exists (prevent redundant workflows)
     const prevActiveWfs = await pool.request()
       .input('entityType', sql.NVarChar(50), entityType)
       .input('entityId', sql.Int, entityId)
       .query(`
-        SELECT Id FROM dbo.ApprovalWorkflows
+        SELECT Id, Status FROM dbo.ApprovalWorkflows
         WHERE EntityType = @entityType AND EntityId = @entityId AND Status IN ('Pending', 'InProgress')
       `);
-    for (const prevWf of prevActiveWfs.recordset) {
-      await cleanupAnnotationBlobs(pool, prevWf.Id);
+    if (prevActiveWfs.recordset.length > 0) {
+      return res.status(409).json({
+        error: 'An approval workflow is already in progress for this item. Cancel the existing workflow before starting a new one.'
+      });
     }
-    await pool.request()
-      .input('entityType', sql.NVarChar(50), entityType)
-      .input('entityId', sql.Int, entityId)
-      .input('username', sql.NVarChar(100), username)
-      .query(`
-        UPDATE dbo.ApprovalWorkflows
-        SET Status = 'Cancelled', ModifiedBy = @username, ModifiedDate = GETDATE()
-        WHERE EntityType = @entityType AND EntityId = @entityId AND Status IN ('Pending', 'InProgress')
-      `);
 
     // Create workflow
     const wfResult = await pool.request()
@@ -571,7 +746,11 @@ router.post('/', async (req, res) => {
       const createdStep = stepResult.recordset[0];
 
       if (isFirst) {
-        const actionUrl = entityType === 'Document' ? `/projects/${projectId}/documents?approveDoc=${entityId}&workflowId=${workflow.Id}&workflowStepId=${createdStep.Id}` : null;
+        const actionUrl = entityType === 'Document'
+          ? `/projects/${projectId}/documents?approveDoc=${entityId}&workflowId=${workflow.Id}&workflowStepId=${createdStep.Id}`
+          : entityType === 'RFI'
+            ? `/projects/${projectId}?rfiId=${entityId}&workflowId=${workflow.Id}&workflowStepId=${createdStep.Id}`
+            : null;
         const docLabel = entityType === 'Document' ? await getDocumentLabel(pool, entityId) : null;
         const docPrefix = buildDocPrefix(docLabel);
         const baseMsg = `${initiatorName} has requested your approval.`;
@@ -621,6 +800,18 @@ router.post('/', async (req, res) => {
         .query(`
           UPDATE dbo.EngineeringChangeRequests
           SET Status = 'Pending Response', ModifiedBy = @username, ModifiedDate = GETDATE()
+          WHERE Id = @entityId
+        `);
+    }
+
+    // Update the RFI status to 'Under Review' when workflow starts
+    if (entityType === 'RFI') {
+      await pool.request()
+        .input('entityId', sql.Int, entityId)
+        .input('username', sql.NVarChar(100), username)
+        .query(`
+          UPDATE dbo.RFIs
+          SET Status = 'Under Review', ModifiedBy = @username, ModifiedDate = GETDATE()
           WHERE Id = @entityId
         `);
     }
@@ -684,6 +875,23 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
       return res.status(400).json({ error: 'This step is not currently active' });
     }
 
+    // For RFI workflows, restrict who can close: only the current approver, project RFI admin, or system admin
+    const wfPreResult = await pool.request()
+      .input('workflowId', sql.Int, parseInt(id, 10))
+      .query('SELECT EntityType, ProjectId FROM dbo.ApprovalWorkflows WHERE Id = @workflowId');
+    const wfPre = wfPreResult.recordset[0];
+    if (wfPre && wfPre.EntityType === 'RFI') {
+      if (!currentMember) {
+        return res.status(403).json({ error: 'Only the assigned responder, project RFI admin, or system admin can close this RFI' });
+      }
+      const isAccountAdmin = await checkAccountAdmin(pool, oid, req.user?.email || req.user?.username);
+      const isCurrentApprover = step.ApproverMemberId != null && currentMember.Id === step.ApproverMemberId;
+      const hasRfisAdmin = wfPre.ProjectId != null && await hasRfisAdminForProject(pool, currentMember.Id, wfPre.ProjectId);
+      if (!isAccountAdmin && !isCurrentApprover && !hasRfisAdmin) {
+        return res.status(403).json({ error: 'Only the assigned responder, project RFI admin, or system admin can close this RFI' });
+      }
+    }
+
     if (decision === 'Approved') {
       const hasMarkups = await workflowHasAnnotations(pool, parseInt(id, 10));
       if (hasMarkups) {
@@ -737,6 +945,19 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
       .query('SELECT * FROM dbo.ApprovalWorkflows WHERE Id = @id');
     const workflow = wfResult.recordset[0];
 
+    // Persist decision comments to RFI entity for display in Section II
+    if (workflow.EntityType === 'RFI' && workflow.EntityId && comments != null) {
+      await pool.request()
+        .input('entityId', sql.Int, workflow.EntityId)
+        .input('comments', sql.NVarChar(sql.MAX), comments)
+        .input('username', sql.NVarChar(100), username)
+        .query(`
+          UPDATE dbo.RFIs
+          SET ResponderComments = @comments, ModifiedBy = @username, ModifiedDate = GETDATE()
+          WHERE Id = @entityId
+        `);
+    }
+
     if (decision === 'Approved') {
       // Check if there are more steps
       const nextSteps = await pool.request()
@@ -765,7 +986,11 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
             .query('SELECT AzureAdOid FROM dbo.Members WHERE Id = @memberId');
           const approverOid = approverResult.recordset[0]?.AzureAdOid;
 
-          const nextStepActionUrl = workflow.EntityType === 'Document' ? `/projects/${workflow.ProjectId}/documents?approveDoc=${workflow.EntityId}&workflowId=${workflow.Id}&workflowStepId=${ns.Id}` : null;
+          const nextStepActionUrl = workflow.EntityType === 'Document'
+            ? `/projects/${workflow.ProjectId}/documents?approveDoc=${workflow.EntityId}&workflowId=${workflow.Id}&workflowStepId=${ns.Id}`
+            : workflow.EntityType === 'RFI'
+              ? `/projects/${workflow.ProjectId}?rfiId=${workflow.EntityId}&workflowId=${workflow.Id}&workflowStepId=${ns.Id}`
+              : null;
           const nsBaseMsg = `${deciderName} approved step ${step.StepOrder}. Your approval is now needed.`;
           await createNotification(pool, {
             recipientMemberId: ns.ApproverMemberId,
@@ -797,13 +1022,15 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
           });
         }
       } else {
-        // All steps completed — workflow approved
+        // All steps completed — workflow approved (or Closed for RFI)
+        const wfCompleteStatus = workflow.EntityType === 'RFI' ? 'Closed' : 'Approved';
         await pool.request()
           .input('id', sql.Int, workflow.Id)
           .input('username', sql.NVarChar(100), username)
+          .input('status', sql.NVarChar(50), wfCompleteStatus)
           .query(`
             UPDATE dbo.ApprovalWorkflows
-            SET Status = 'Approved', CompletedDate = GETDATE(), ModifiedBy = @username, ModifiedDate = GETDATE()
+            SET Status = @status, CompletedDate = GETDATE(), ModifiedBy = @username, ModifiedDate = GETDATE()
             WHERE Id = @id
           `);
 
@@ -814,6 +1041,17 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
             .query(`
               UPDATE dbo.EngineeringChangeRequests
               SET Status = 'Approved', ModifiedBy = @username, ModifiedDate = GETDATE()
+              WHERE Id = @entityId
+            `);
+        }
+
+        if (workflow.EntityType === 'RFI') {
+          await pool.request()
+            .input('entityId', sql.Int, workflow.EntityId)
+            .input('username', sql.NVarChar(100), username)
+            .query(`
+              UPDATE dbo.RFIs
+              SET Status = 'Closed', ModifiedBy = @username, ModifiedDate = GETDATE()
               WHERE Id = @entityId
             `);
         }
@@ -921,6 +1159,17 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
           `);
       }
 
+      if (workflow.EntityType === 'RFI') {
+        await pool.request()
+          .input('entityId', sql.Int, workflow.EntityId)
+          .input('username', sql.NVarChar(100), username)
+          .query(`
+            UPDATE dbo.RFIs
+            SET Status = 'Draft', ModifiedBy = @username, ModifiedDate = GETDATE()
+            WHERE Id = @entityId
+          `);
+      }
+
       const rejDocLabel = workflow.EntityType === 'Document' ? await getDocumentLabel(pool, workflow.EntityId) : null;
       const rejDocPrefix = buildDocPrefix(rejDocLabel);
 
@@ -969,7 +1218,9 @@ router.post('/:id/steps/:stepId/decide', async (req, res) => {
 
         const rejectionActionUrl = workflow.EntityType === 'Document'
           ? `/projects/${workflow.ProjectId}/documents?approveDoc=${workflow.EntityId}&showRejection=1&workflowId=${workflow.Id}`
-          : null;
+          : workflow.EntityType === 'RFI'
+            ? `/projects/${workflow.ProjectId}?rfiId=${workflow.EntityId}&workflowId=${workflow.Id}&showRejection=1`
+            : null;
 
         const rejBaseMsg = `${deciderName}: ${comments || 'No comments provided.'}`;
         await createNotification(pool, {
@@ -1026,6 +1277,15 @@ router.post('/:id/cancel', async (req, res) => {
     const currentMember = await getCurrentMember(pool, oid);
     const performerName = currentMember ? currentMember.DisplayName : username;
 
+    const approvedCheck = await pool.request()
+      .input('workflowId', sql.Int, parseInt(id, 10))
+      .query(`SELECT COUNT(*) AS cnt FROM dbo.ApprovalWorkflowSteps WHERE WorkflowId = @workflowId AND Status = 'Approved'`);
+    if ((approvedCheck.recordset[0]?.cnt || 0) > 0) {
+      return res.status(400).json({
+        error: 'Cannot cancel: one or more approvers have already closed. The workflow cannot be reversed.'
+      });
+    }
+
     await pool.request()
       .input('id', sql.Int, parseInt(id, 10))
       .input('username', sql.NVarChar(100), username)
@@ -1066,6 +1326,16 @@ router.post('/:id/cancel', async (req, res) => {
           .input('username', sql.NVarChar(100), username)
           .query(`
             UPDATE dbo.EngineeringChangeRequests
+            SET Status = 'Draft', ModifiedBy = @username, ModifiedDate = GETDATE()
+            WHERE Id = @entityId
+          `);
+      }
+      if (wf.EntityType === 'RFI') {
+        await pool.request()
+          .input('entityId', sql.Int, wf.EntityId)
+          .input('username', sql.NVarChar(100), username)
+          .query(`
+            UPDATE dbo.RFIs
             SET Status = 'Draft', ModifiedBy = @username, ModifiedDate = GETDATE()
             WHERE Id = @entityId
           `);
@@ -1351,3 +1621,4 @@ router.post('/:id/documents/:docId/annotations', async (req, res) => {
 });
 
 module.exports = router;
+module.exports.handleRemoveStep = handleRemoveStep;

@@ -1,5 +1,6 @@
 import React, { useRef, useEffect, useState, useCallback, forwardRef, useImperativeHandle } from 'react';
 import { PdfViewerComponent, Toolbar, Magnification, Navigation, LinkAnnotation, BookmarkView, ThumbnailView, Print, TextSelection, TextSearch, Annotation, FormFields, FormDesigner, PageOrganizer, Inject } from '@syncfusion/ej2-react-pdfviewer';
+import html2canvas from 'html2canvas';
 import API_BASE_URL from '../config/api';
 import { getAuthHeaders } from '../utils/auth';
 import { safeParseJson } from '../utils/fetchHelpers';
@@ -48,6 +49,115 @@ const COLLAB_POLL_INTERVAL_MS = 5000;
 const COLLAB_SAVE_DEBOUNCE_MS = 1500;
 const PDF_FETCH_TIMEOUT_MS = 120000; // 2 min for large files
 
+/**
+ * Find the visible PDF canvas (matches AIRealtime approach).
+ * Tries container first, then document so we always find the PDF content canvas.
+ */
+function findVisiblePDFCanvas(container = null) {
+  const selectors = [
+    '[data-pdf-viewer] .e-pv-page canvas',
+    '.e-pv-page canvas',
+    '[data-pdf-viewer] canvas[style*="display: block"]',
+    '[data-pdf-viewer] canvas',
+    '.e-pv-viewer canvas',
+    '#pdfViewer .e-pv-page canvas',
+    '#pdfViewer canvas',
+    'canvas',
+  ];
+  for (const selector of selectors) {
+    const root = container || document;
+    const canvases = root.querySelectorAll(selector);
+    for (let i = 0; i < canvases.length; i++) {
+      const canvas = canvases[i];
+      const rect = canvas.getBoundingClientRect();
+      const isVisible =
+        rect.width > 0 &&
+        rect.height > 0 &&
+        rect.top < window.innerHeight &&
+        rect.bottom > 0 &&
+        rect.left < window.innerWidth &&
+        rect.right > 0;
+      if (isVisible && canvas.width > 100 && canvas.height > 100) return canvas;
+    }
+  }
+  // Fallback: search document (like AIRealtime) when container scoping finds nothing
+  if (container) {
+    for (const selector of selectors) {
+      const canvases = document.querySelectorAll(selector);
+      for (let i = 0; i < canvases.length; i++) {
+        const canvas = canvases[i];
+        if (!container.contains(canvas)) continue;
+        const rect = canvas.getBoundingClientRect();
+        const isVisible =
+          rect.width > 0 && rect.height > 0 &&
+          rect.top < window.innerHeight && rect.bottom > 0 &&
+          rect.left < window.innerWidth && rect.right > 0;
+        if (isVisible && canvas.width > 100 && canvas.height > 100) return canvas;
+      }
+    }
+    const allCanvases = container.querySelectorAll('canvas');
+    for (let i = 0; i < allCanvases.length; i++) {
+      const canvas = allCanvases[i];
+      const rect = canvas.getBoundingClientRect();
+      if (canvas.width > 100 && canvas.height > 100 &&
+          (canvas.closest('[data-pdf-viewer]') || canvas.closest('.e-pv-viewer') || canvas.closest('#pdfViewer'))) {
+        if (rect.width > 0 && rect.height > 0) return canvas;
+      }
+    }
+  }
+  return null;
+}
+
+/** Return true if canvas is mostly black (annotation layer often is). */
+function isCanvasMostlyBlack(canvas, thresholdPercent = 80) {
+  if (!canvas || !canvas.getContext) return true;
+  try {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return true;
+    const imageData = ctx.getImageData(0, 0, Math.min(200, canvas.width), Math.min(200, canvas.height));
+    const pixels = imageData.data;
+    let black = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i] < 10 && pixels[i + 1] < 10 && pixels[i + 2] < 10) black++;
+    }
+    return (black / (pixels.length / 4)) * 100 > thresholdPercent;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Capture the viewport-visible portion of the PDF canvas as a data URL (screen capture).
+ */
+function captureVisiblePDFContent(canvas) {
+  if (!canvas || !canvas.getContext) return null;
+  const rect = canvas.getBoundingClientRect();
+  const viewport = {
+    left: Math.max(0, rect.left),
+    top: Math.max(0, rect.top),
+    right: Math.min(window.innerWidth, rect.right),
+    bottom: Math.min(window.innerHeight, rect.bottom),
+  };
+  const visibleWidth = viewport.right - viewport.left;
+  const visibleHeight = viewport.bottom - viewport.top;
+  if (visibleWidth <= 0 || visibleHeight <= 0) return null;
+  const sourceX = Math.max(0, -rect.left);
+  const sourceY = Math.max(0, -rect.top);
+  const sourceWidth = Math.min(canvas.width, visibleWidth * (canvas.width / rect.width));
+  const sourceHeight = Math.min(canvas.height, visibleHeight * (canvas.height / rect.height));
+  const visibleCanvas = document.createElement('canvas');
+  visibleCanvas.width = sourceWidth;
+  visibleCanvas.height = sourceHeight;
+  const ctx = visibleCanvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.drawImage(
+    canvas,
+    sourceX, sourceY, sourceWidth, sourceHeight,
+    0, 0, sourceWidth, sourceHeight
+  );
+  return visibleCanvas.toDataURL('image/png', 1.0);
+}
+
 const PDFViewer = forwardRef(function PDFViewer({
   documentId, documentTitle, onBack, usePending, showBackButton = true,
   initialAnnotationJson,
@@ -80,6 +190,96 @@ const PDFViewer = forwardRef(function PDFViewer({
   documentIdRef.current = documentId;
 
   useImperativeHandle(ref, () => ({
+    /**
+     * Return the visible PDF canvas bounding rect (for aligning snippet overlay).
+     * @returns {{ left: number, top: number, width: number, height: number } | null}
+     */
+    getVisibleCanvasRect() {
+      const container = document.getElementById('pdfViewer');
+      const canvas = findVisiblePDFCanvas(container || document);
+      if (!canvas) return null;
+      const r = canvas.getBoundingClientRect();
+      return { left: r.left, top: r.top, width: r.width, height: r.height };
+    },
+    /**
+     * Capture the current page as image (matches AIRealtime: canvas first, then html2canvas, then exportAsImage).
+     * @param {{ width?: number, height?: number }} options - Size for exportAsImage fallback.
+     * @returns {Promise<string|null>} - data:image/png;base64,... or null if unavailable.
+     */
+    async captureCurrentPageAsImage(options = {}) {
+      const container = document.getElementById('pdfViewer');
+      let dataUrl = null;
+
+      // 1) Canvas capture (same as AIRealtime) – find visible PDF canvas, skip mostly-black (annotation layer)
+      const pdfCanvas = findVisiblePDFCanvas(container || document);
+      if (pdfCanvas) {
+        if (!isCanvasMostlyBlack(pdfCanvas)) {
+          dataUrl = captureVisiblePDFContent(pdfCanvas);
+        }
+        if (!dataUrl) {
+          const altCanvas = document.querySelector('[data-pdf-viewer] .e-pv-page canvas') ||
+            document.querySelector('.e-pv-page canvas') ||
+            document.querySelector('#pdfViewer .e-pv-page canvas');
+          if (altCanvas && altCanvas !== pdfCanvas && !isCanvasMostlyBlack(altCanvas)) {
+            dataUrl = captureVisiblePDFContent(altCanvas);
+          }
+        }
+      }
+
+      // 2) html2canvas fallback on viewer container (like AIRealtime when canvas is wrong/black)
+      if (!dataUrl || dataUrl === 'data:,') {
+        const pdfContainer = pdfCanvas?.parentElement ||
+          document.querySelector('[data-pdf-viewer] .e-pv-page') ||
+          document.querySelector('.e-pv-page') ||
+          document.querySelector('#pdfViewer .e-pv-viewer-container') ||
+          document.querySelector('#pdfViewer .e-pv-viewer') ||
+          container;
+        if (pdfContainer && pdfContainer !== document.body) {
+          try {
+            const rect = pdfContainer.getBoundingClientRect();
+            const visibleWidth = Math.max(100, Math.min(window.innerWidth, rect.right) - Math.max(0, rect.left));
+            const visibleHeight = Math.max(100, Math.min(window.innerHeight, rect.bottom) - Math.max(0, rect.top));
+            const canvas = await html2canvas(pdfContainer, {
+              useCORS: true,
+              allowTaint: true,
+              background: '#ffffff',
+              logging: false,
+              width: visibleWidth || 1200,
+              height: visibleHeight || 900,
+            });
+            if (canvas && canvas.width > 0 && canvas.height > 0) {
+              dataUrl = canvas.toDataURL('image/png', 1.0);
+            }
+          } catch (err) {
+            console.warn('PDFViewer captureCurrentPageAsImage html2canvas:', err);
+          }
+        }
+      }
+
+      // 3) Syncfusion exportAsImage as last resort
+      if (!dataUrl || dataUrl === 'data:,') {
+        const viewer = container?.ej2_instances?.[0] || viewerRef.current;
+        if (viewer && typeof viewer.exportAsImage === 'function') {
+          const pageIndex = viewer.currentPageNumber != null ? viewer.currentPageNumber : 1;
+          const w = options.width ?? 1200;
+          const h = options.height ?? Math.round((1200 * 11) / 8.5);
+          let size;
+          try {
+            size = typeof viewer.Size === 'function' ? new viewer.Size(w, h) : { width: w, height: h };
+          } catch {
+            size = { width: w, height: h };
+          }
+          try {
+            const value = await viewer.exportAsImage(pageIndex, size);
+            if (value) dataUrl = value.startsWith('data:') ? value : `data:image/png;base64,${value}`;
+          } catch (err) {
+            console.warn('PDFViewer captureCurrentPageAsImage exportAsImage:', err);
+          }
+        }
+      }
+
+      return dataUrl && dataUrl !== 'data:,' ? dataUrl : null;
+    },
     getAnnotationData() {
       const viewer = viewerRef.current;
       if (viewer && typeof viewer.exportAnnotationsAsObject === 'function') {
@@ -490,7 +690,7 @@ const PDFViewer = forwardRef(function PDFViewer({
   }, [collabEnabled, fetchAnnotations, importAndLock, initialAnnotationJson, notifyAnnotationsChange, extractOthersJson]);
 
   return (
-    <div className="pdfviewer-page">
+    <div className="pdfviewer-page" data-pdf-viewer>
       {(showBackButton || documentTitle) && (
         <div className="pdfviewer-toolbar">
           {showBackButton && (

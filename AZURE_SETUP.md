@@ -84,6 +84,19 @@ From your Azure AD app registration:
 - Regularly rotate your application secrets
 - Configure appropriate API permissions in Azure AD
 
+### 6. Graph API Permissions (for user photos in Documents grid)
+
+The server uses **client credentials flow** to call Microsoft Graph. To show Azure AD profile photos in the Documents Resource column (not just the signed-in user in the header), add:
+
+1. In [Microsoft Entra admin center](https://entra.microsoft.com) → **App registrations** → select your app
+2. Go to **API permissions** → **Add a permission**
+3. Select **Microsoft Graph** → **Application permissions** (not Delegated)
+4. Search for and select **User.Read.All**
+5. Click **Add permissions**
+6. Click **Grant admin consent for [your org]** → **Yes**
+
+After admin consent, `/api/members/:id/photo` will return Azure AD photos for any project member. No code changes or restart needed—permissions take effect immediately.
+
 ## Troubleshooting
 
 ### Common Issues

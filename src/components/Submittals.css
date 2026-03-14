@@ -288,7 +288,7 @@
 .submittal-rte-preview-wrapper {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .submittal-rte-preview-box {

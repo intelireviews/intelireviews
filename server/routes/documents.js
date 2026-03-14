@@ -36,14 +36,16 @@ async function getStatusId(pool, statusName) {
 }
 
 // Helper: smart spread hours from task's active budget to non-overridden documents
+// Also spreads BaselineHours to BaselinePlannedHours for non-overridden docs
 async function smartSpreadHours(pool, taskId) {
   if (!taskId) return;
-  // Get the task's active budget
+  // Get the task's active budget and baseline hours
   const taskResult = await pool.request()
     .input('taskId', sql.Int, taskId)
-    .query('SELECT ISNULL(ReplannedHours, BaselineHours) AS ActiveBudget FROM dbo.ProjectTasks WHERE Id = @taskId');
+    .query('SELECT ISNULL(ReplannedHours, BaselineHours) AS ActiveBudget, ISNULL(BaselineHours, 0) AS BaselineHours FROM dbo.ProjectTasks WHERE Id = @taskId');
   if (taskResult.recordset.length === 0) return;
   const activeBudget = parseFloat(taskResult.recordset[0].ActiveBudget) || 0;
+  const baselineHours = parseFloat(taskResult.recordset[0].BaselineHours) || 0;
 
   // Get sum of overridden hours
   const overriddenResult = await pool.request()
@@ -61,11 +63,13 @@ async function smartSpreadHours(pool, taskId) {
 
   const remainingHours = activeBudget - lockedHours;
   const hoursPerDoc = remainingHours / spreadCount;
+  const baselinePerDoc = baselineHours / spreadCount;
 
   await pool.request()
     .input('taskId', sql.Int, taskId)
     .input('hours', sql.Float, hoursPerDoc)
-    .query('UPDATE dbo.Documents SET PlannedHours = @hours WHERE TaskId = @taskId AND HoursOverridden = 0');
+    .input('baselineHours', sql.Float, baselinePerDoc)
+    .query('UPDATE dbo.Documents SET PlannedHours = @hours, BaselinePlannedHours = @baselineHours WHERE TaskId = @taskId AND HoursOverridden = 0');
 }
 
 // Seed data per project (all for ProjectId 1) - GroupNumber will be resolved to GroupId at seed time
@@ -211,6 +215,21 @@ async function ensureTableExists() {
       `);
       if (hoCheck.recordset.length === 0) {
         await pool.request().query(`ALTER TABLE dbo.Documents ADD HoursOverridden BIT NOT NULL DEFAULT 0`);
+      }
+
+      // Migration: add BaselinePlannedHours, CurrentStartDate, CurrentFinishDate (Engineering Budget refactor)
+      const newBudgetCols = [
+        { name: 'BaselinePlannedHours', def: 'BaselinePlannedHours FLOAT NULL DEFAULT 0' },
+        { name: 'CurrentStartDate', def: 'CurrentStartDate DATE NULL' },
+        { name: 'CurrentFinishDate', def: 'CurrentFinishDate DATE NULL' }
+      ];
+      for (const { name, def } of newBudgetCols) {
+        const colCheck = await pool.request().query(`
+          SELECT 1 AS found FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Documents') AND name = '${name}'
+        `);
+        if (colCheck.recordset.length === 0) {
+          await pool.request().query(`ALTER TABLE dbo.Documents ADD ${def}`);
+        }
       }
 
       // Migration: add GroupId column and backfill from [Group] string
@@ -363,6 +382,53 @@ async function ensureTableExists() {
       }
     }
 
+    // Resource column (person assigned) - for capacity planning. Created as ResourceMemberId or migrated from AssigneeMemberId
+    const resourceColCheck = await pool.request().query(`
+      SELECT 1 AS found FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Documents') AND name = 'ResourceMemberId'
+    `);
+    const assigneeColCheck = await pool.request().query(`
+      SELECT 1 AS found FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Documents') AND name = 'AssigneeMemberId'
+    `);
+    if (resourceColCheck.recordset.length === 0) {
+      if (assigneeColCheck.recordset.length > 0) {
+        const fkExists = await pool.request().query(`SELECT 1 AS found FROM sys.foreign_keys WHERE name = 'FK_Documents_AssigneeMember'`);
+        if (fkExists.recordset.length > 0) {
+          await pool.request().query(`ALTER TABLE dbo.Documents DROP CONSTRAINT FK_Documents_AssigneeMember`);
+        }
+        const idxExists = await pool.request().query(`SELECT 1 AS found FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.Documents') AND name = 'IX_Documents_AssigneeMemberId'`);
+        if (idxExists.recordset.length > 0) {
+          await pool.request().query(`DROP INDEX IX_Documents_AssigneeMemberId ON dbo.Documents`);
+        }
+        await pool.request().query(`EXEC sp_rename 'dbo.Documents.AssigneeMemberId', 'ResourceMemberId', 'COLUMN'`);
+        const newFk = await pool.request().query(`SELECT 1 AS found FROM sys.foreign_keys WHERE name = 'FK_Documents_ResourceMember'`);
+        if (newFk.recordset.length === 0) {
+          await pool.request().query(`
+            ALTER TABLE dbo.Documents WITH CHECK ADD CONSTRAINT FK_Documents_ResourceMember
+            FOREIGN KEY (ResourceMemberId) REFERENCES dbo.Members (Id) ON DELETE SET NULL
+          `);
+        }
+        const newIdx = await pool.request().query(`SELECT 1 AS found FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.Documents') AND name = 'IX_Documents_ResourceMemberId'`);
+        if (newIdx.recordset.length === 0) {
+          await pool.request().query(`CREATE NONCLUSTERED INDEX IX_Documents_ResourceMemberId ON dbo.Documents (ResourceMemberId)`);
+        }
+        console.log('Documents: migrated AssigneeMemberId to ResourceMemberId');
+      } else {
+        await pool.request().query(`ALTER TABLE dbo.Documents ADD ResourceMemberId INT NULL`);
+        const fkCheck = await pool.request().query(`SELECT 1 AS found FROM sys.foreign_keys WHERE name = 'FK_Documents_ResourceMember'`);
+        if (fkCheck.recordset.length === 0) {
+          await pool.request().query(`
+            ALTER TABLE dbo.Documents WITH CHECK ADD CONSTRAINT FK_Documents_ResourceMember
+            FOREIGN KEY (ResourceMemberId) REFERENCES dbo.Members (Id) ON DELETE SET NULL
+          `);
+        }
+        const idxCheck = await pool.request().query(`SELECT 1 AS found FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.Documents') AND name = 'IX_Documents_ResourceMemberId'`);
+        if (idxCheck.recordset.length === 0) {
+          await pool.request().query(`CREATE NONCLUSTERED INDEX IX_Documents_ResourceMemberId ON dbo.Documents (ResourceMemberId)`);
+        }
+        console.log('Documents: added ResourceMemberId column');
+      }
+    }
+
     // Ensure "Pending Approval" document status exists (for document approval workflow)
     const pendingApprovalCheck = await pool.request()
       .input('StatusName', sql.NVarChar(150), 'Pending Approval')
@@ -442,7 +508,14 @@ router.get('/', requirePermission('documents', 'view'), async (req, res) => {
              d.DateReleased, d.DateRevised, d.ReleasedBy, d.RevisedBy,
              d.ReleaseDocLink, d.ReleaseDocVersionId,
              d.PendingApprovalDocLink, d.PendingApprovalVersionId,
-             d.PlannedHours,
+             d.PlannedHours, d.BaselinePlannedHours,
+             d.BaselineStartDate, d.BaselineFinishDate,
+             d.CurrentStartDate, d.CurrentFinishDate,
+             d.ActualStartDate, d.ActualFinishDate,
+             d.ResourceMemberId,
+             am.DisplayName AS ResourceDisplayName,
+             am.Email AS ResourceEmail,
+             am.AzureAdOid AS ResourceAzureAdOid,
              drm.RevisionType, drm.RevisionCause, drm.RevisionDocType, drm.RevisionDocNumber,
              drm.RevisionHours, drm.RevisionDescription,
              drm.ItemsUnderConstruction, drm.ItemsManufactured, drm.ItemsDelivered,
@@ -463,6 +536,7 @@ router.get('/', requirePermission('documents', 'view'), async (req, res) => {
       LEFT JOIN dbo.DocumentTypes dt ON d.DocTypeId = dt.Type
       LEFT JOIN dbo.DocumentStatus ds ON d.DocumentStatusId = ds.Id
       LEFT JOIN dbo.Groups g ON d.GroupId = g.Id
+      LEFT JOIN dbo.Members am ON d.ResourceMemberId = am.Id
       LEFT JOIN dbo.ProjectTasks pt ON d.TaskId = pt.Id
       LEFT JOIN dbo.SubmittalDocuments sd ON sd.DocumentId = d.Id
         AND (sd.IsRemoved IS NULL OR sd.IsRemoved = 0)
@@ -512,7 +586,14 @@ router.get('/:id/full', requirePermission('documents', 'view'), async (req, res)
                d.DateReleased, d.DateRevised, d.ReleasedBy, d.RevisedBy,
                d.ReleaseDocLink, d.ReleaseDocVersionId,
                d.PendingApprovalDocLink, d.PendingApprovalVersionId,
-               d.PlannedHours,
+               d.PlannedHours, d.BaselinePlannedHours,
+               d.BaselineStartDate, d.BaselineFinishDate,
+               d.CurrentStartDate, d.CurrentFinishDate,
+               d.ActualStartDate, d.ActualFinishDate,
+               d.ResourceMemberId,
+               am.DisplayName AS ResourceDisplayName,
+               am.Email AS ResourceEmail,
+               am.AzureAdOid AS ResourceAzureAdOid,
                drm.RevisionType, drm.RevisionCause, drm.RevisionDocType, drm.RevisionDocNumber,
                drm.RevisionHours, drm.RevisionDescription,
                drm.ItemsUnderConstruction, drm.ItemsManufactured, drm.ItemsDelivered,
@@ -533,6 +614,7 @@ router.get('/:id/full', requirePermission('documents', 'view'), async (req, res)
         LEFT JOIN dbo.DocumentTypes dt ON d.DocTypeId = dt.Type
         LEFT JOIN dbo.DocumentStatus ds ON d.DocumentStatusId = ds.Id
         LEFT JOIN dbo.Groups g ON d.GroupId = g.Id
+        LEFT JOIN dbo.Members am ON d.ResourceMemberId = am.Id
         LEFT JOIN dbo.ProjectTasks pt ON d.TaskId = pt.Id
         LEFT JOIN dbo.SubmittalDocuments sd ON sd.DocumentId = d.Id
           AND (sd.IsRemoved IS NULL OR sd.IsRemoved = 0)
@@ -560,12 +642,16 @@ router.get('/:id', requirePermission('documents', 'view'), async (req, res) => {
       .input('id', sql.Int, req.params.id)
       .query(`
         SELECT d.*, ds.StatusName AS DocumentStatus, ds.Color AS DocumentStatusColor, ds.Icon AS DocumentStatusIcon,
+               am.DisplayName AS ResourceDisplayName,
+               am.Email AS ResourceEmail,
+               am.AzureAdOid AS ResourceAzureAdOid,
                drm.RevisionType, drm.RevisionCause, drm.RevisionDocType, drm.RevisionDocNumber,
                drm.RevisionHours, drm.RevisionDescription,
                drm.ItemsUnderConstruction, drm.ItemsManufactured, drm.ItemsDelivered,
                drm.ProjectPhase, drm.PriceChange, drm.ScheduleChange, drm.RevisionPriority
         FROM dbo.Documents d
         LEFT JOIN dbo.DocumentStatus ds ON d.DocumentStatusId = ds.Id
+        LEFT JOIN dbo.Members am ON d.ResourceMemberId = am.Id
         OUTER APPLY (SELECT TOP 1 * FROM dbo.DocumentRevisionMetadata m WHERE m.DocumentId = d.Id ORDER BY m.Id DESC) drm
         WHERE d.Id = @id
       `);
@@ -657,14 +743,23 @@ router.post('/', requirePermission('documents', 'create'), async (req, res) => {
       .input('TaskId', sql.Int, taskId)
       .input('GroupId', sql.Int, d.GroupId || null)
       .input('PlannedHours', sql.Float, d.PlannedHours || 0)
+      .input('BaselinePlannedHours', sql.Float, d.BaselinePlannedHours != null ? d.BaselinePlannedHours : 0)
+      .input('BaselineStartDate', sql.Date, d.BaselineStartDate ? new Date(d.BaselineStartDate) : null)
+      .input('BaselineFinishDate', sql.Date, d.BaselineFinishDate ? new Date(d.BaselineFinishDate) : null)
+      .input('CurrentStartDate', sql.Date, d.CurrentStartDate ? new Date(d.CurrentStartDate) : null)
+      .input('CurrentFinishDate', sql.Date, d.CurrentFinishDate ? new Date(d.CurrentFinishDate) : null)
+      .input('ActualStartDate', sql.Date, d.ActualStartDate ? new Date(d.ActualStartDate) : null)
+      .input('ActualFinishDate', sql.Date, d.ActualFinishDate ? new Date(d.ActualFinishDate) : null)
       .input('CreatedBy', sql.NVarChar(100), username)
       .query(`
         INSERT INTO dbo.Documents (ProjectId, DocNumber, DocTitle, RevInternal, DocTypeId,
-          DocumentStatusId, TaskId, GroupId, PlannedHours,
+          DocumentStatusId, TaskId, GroupId, PlannedHours, BaselinePlannedHours,
+          BaselineStartDate, BaselineFinishDate, CurrentStartDate, CurrentFinishDate, ActualStartDate, ActualFinishDate,
           CreatedBy, ModifiedBy)
         OUTPUT INSERTED.*
         VALUES (@ProjectId, @DocNumber, @DocTitle, @RevInternal, @DocTypeId,
-          @DocumentStatusId, @TaskId, @GroupId, @PlannedHours,
+          @DocumentStatusId, @TaskId, @GroupId, @PlannedHours, @BaselinePlannedHours,
+          @BaselineStartDate, @BaselineFinishDate, @CurrentStartDate, @CurrentFinishDate, @ActualStartDate, @ActualFinishDate,
           @CreatedBy, @CreatedBy)
       `);
 
@@ -773,7 +868,7 @@ router.put('/:id', requirePermission('documents', 'edit'), async (req, res) => {
       hoursOverridden = hoursManuallyChanged ? 1 : (oldDoc.recordset.length > 0 ? oldDoc.recordset[0].HoursOverridden : 0);
     }
 
-    const result = await pool.request()
+    const req_ = pool.request()
       .input('Id', sql.Int, req.params.id)
       .input('DocNumber', sql.NVarChar(100), d.DocNumber)
       .input('DocTitle', sql.NVarChar(500), d.DocTitle)
@@ -784,13 +879,30 @@ router.put('/:id', requirePermission('documents', 'edit'), async (req, res) => {
       .input('GroupId', sql.Int, d.GroupId || null)
       .input('PlannedHours', sql.Float, plannedHours)
       .input('HoursOverridden', sql.Bit, hoursOverridden)
-      .input('ModifiedBy', sql.NVarChar(100), username)
-      .query(`
+      .input('ModifiedBy', sql.NVarChar(100), username);
+    // Budget/dates - allow explicit updates from frontend
+    if (d.BaselinePlannedHours !== undefined) req_.input('BaselinePlannedHours', sql.Float, d.BaselinePlannedHours);
+    if (d.BaselineStartDate !== undefined) req_.input('BaselineStartDate', sql.Date, d.BaselineStartDate ? new Date(d.BaselineStartDate) : null);
+    if (d.BaselineFinishDate !== undefined) req_.input('BaselineFinishDate', sql.Date, d.BaselineFinishDate ? new Date(d.BaselineFinishDate) : null);
+    if (d.CurrentStartDate !== undefined) req_.input('CurrentStartDate', sql.Date, d.CurrentStartDate ? new Date(d.CurrentStartDate) : null);
+    if (d.CurrentFinishDate !== undefined) req_.input('CurrentFinishDate', sql.Date, d.CurrentFinishDate ? new Date(d.CurrentFinishDate) : null);
+    if (d.ActualStartDate !== undefined) req_.input('ActualStartDate', sql.Date, d.ActualStartDate ? new Date(d.ActualStartDate) : null);
+    if (d.ActualFinishDate !== undefined) req_.input('ActualFinishDate', sql.Date, d.ActualFinishDate ? new Date(d.ActualFinishDate) : null);
+    const setBudget = [];
+    if (d.BaselinePlannedHours !== undefined) setBudget.push('BaselinePlannedHours = @BaselinePlannedHours');
+    if (d.BaselineStartDate !== undefined) setBudget.push('BaselineStartDate = @BaselineStartDate');
+    if (d.BaselineFinishDate !== undefined) setBudget.push('BaselineFinishDate = @BaselineFinishDate');
+    if (d.CurrentStartDate !== undefined) setBudget.push('CurrentStartDate = @CurrentStartDate');
+    if (d.CurrentFinishDate !== undefined) setBudget.push('CurrentFinishDate = @CurrentFinishDate');
+    if (d.ActualStartDate !== undefined) setBudget.push('ActualStartDate = @ActualStartDate');
+    if (d.ActualFinishDate !== undefined) setBudget.push('ActualFinishDate = @ActualFinishDate');
+    const budgetClause = setBudget.length > 0 ? ', ' + setBudget.join(', ') : '';
+    const result = await req_.query(`
         UPDATE dbo.Documents SET
           DocNumber = @DocNumber, DocTitle = @DocTitle, RevInternal = @RevInternal,
           DocTypeId = @DocTypeId,
           DocumentStatusId = @DocumentStatusId, TaskId = @TaskId, GroupId = @GroupId,
-          PlannedHours = @PlannedHours, HoursOverridden = @HoursOverridden,
+          PlannedHours = @PlannedHours, HoursOverridden = @HoursOverridden${budgetClause},
           ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE()
         OUTPUT INSERTED.*
         WHERE Id = @Id
@@ -837,10 +949,110 @@ router.patch('/:id', requirePermission('documents', 'edit'), async (req, res) =>
       }
     }
 
+    const resourceMemberIdRaw = fields.resourceMemberId !== undefined ? fields.resourceMemberId : fields.assigneeMemberId;
+    if (resourceMemberIdRaw !== undefined) {
+      const resourceMemberId = resourceMemberIdRaw === null || resourceMemberIdRaw === '' ? null : parseInt(resourceMemberIdRaw, 10);
+      if (resourceMemberId !== null && !Number.isNaN(resourceMemberId)) {
+        const doc = await pool.request().input('id', sql.Int, req.params.id).query('SELECT ProjectId FROM dbo.Documents WHERE Id = @id');
+        if (doc.recordset.length === 0) return res.status(404).json({ error: 'Document not found' });
+        const projectId = doc.recordset[0].ProjectId;
+        const pmCheck = await pool.request()
+          .input('projectId', sql.Int, projectId)
+          .input('memberId', sql.Int, resourceMemberId)
+          .query('SELECT 1 FROM dbo.ProjectMembers WHERE ProjectId = @projectId AND MemberId = @memberId');
+        if (pmCheck.recordset.length === 0) {
+          return res.status(400).json({ error: 'Resource must be a project member' });
+        }
+      }
+      setClauses.push('ResourceMemberId = @ResourceMemberId');
+      request.input('ResourceMemberId', sql.Int, resourceMemberId);
+    }
+
+    if (fields.TaskId !== undefined || fields.taskId !== undefined) {
+      const taskId = fields.TaskId !== undefined ? fields.TaskId : fields.taskId;
+      const taskIdVal = taskId === null || taskId === '' ? null : parseInt(taskId, 10);
+      if (taskIdVal !== null && !Number.isNaN(taskIdVal)) {
+        const docRow = await pool.request().input('id', sql.Int, req.params.id).query('SELECT ProjectId FROM dbo.Documents WHERE Id = @id');
+        if (docRow.recordset.length === 0) return res.status(404).json({ error: 'Document not found' });
+        const projectId = docRow.recordset[0].ProjectId;
+        const taskCheck = await pool.request()
+          .input('taskId', sql.Int, taskIdVal)
+          .input('projectId', sql.Int, projectId)
+          .query('SELECT 1 FROM dbo.ProjectTasks t WHERE t.Id = @taskId AND t.ProjectId = @projectId');
+        if (taskCheck.recordset.length === 0) {
+          return res.status(400).json({ error: 'Task must belong to the document project' });
+        }
+      }
+      setClauses.push('TaskId = @TaskId');
+      request.input('TaskId', sql.Int, taskIdVal);
+    }
+
+    if (fields.GroupId !== undefined || fields.groupId !== undefined) {
+      const groupId = fields.GroupId !== undefined ? fields.GroupId : fields.groupId;
+      const groupIdVal = groupId === null || groupId === '' ? null : parseInt(groupId, 10);
+      if (groupIdVal !== null && !Number.isNaN(groupIdVal)) {
+        const gCheck = await pool.request().input('groupId', sql.Int, groupIdVal).query('SELECT 1 FROM dbo.Groups WHERE Id = @groupId');
+        if (gCheck.recordset.length === 0) return res.status(400).json({ error: 'Invalid group' });
+      }
+      setClauses.push('GroupId = @GroupId');
+      request.input('GroupId', sql.Int, groupIdVal);
+    }
+
+    // Budget/schedule fields (for Gantt drag, etc.; also for Released/Obsolete budget edits)
+    if (fields.PlannedHours !== undefined) {
+      setClauses.push('PlannedHours = @PlannedHours');
+      request.input('PlannedHours', sql.Float, fields.PlannedHours);
+      setClauses.push('HoursOverridden = @HoursOverridden');
+      request.input('HoursOverridden', sql.Bit, fields.HoursOverridden ? 1 : 0);
+    } else if (fields.HoursOverridden !== undefined) {
+      setClauses.push('HoursOverridden = @HoursOverridden');
+      request.input('HoursOverridden', sql.Bit, fields.HoursOverridden ? 1 : 0);
+    }
+    if (fields.BaselinePlannedHours !== undefined) {
+      setClauses.push('BaselinePlannedHours = @BaselinePlannedHours');
+      request.input('BaselinePlannedHours', sql.Float, fields.BaselinePlannedHours);
+    }
+    if (fields.BaselineStartDate !== undefined) {
+      setClauses.push('BaselineStartDate = @BaselineStartDate');
+      request.input('BaselineStartDate', sql.Date, fields.BaselineStartDate ? new Date(fields.BaselineStartDate) : null);
+    }
+    if (fields.BaselineFinishDate !== undefined) {
+      setClauses.push('BaselineFinishDate = @BaselineFinishDate');
+      request.input('BaselineFinishDate', sql.Date, fields.BaselineFinishDate ? new Date(fields.BaselineFinishDate) : null);
+    }
+    if (fields.CurrentStartDate !== undefined) {
+      setClauses.push('CurrentStartDate = @CurrentStartDate');
+      request.input('CurrentStartDate', sql.Date, fields.CurrentStartDate ? new Date(fields.CurrentStartDate) : null);
+    }
+    if (fields.CurrentFinishDate !== undefined) {
+      setClauses.push('CurrentFinishDate = @CurrentFinishDate');
+      request.input('CurrentFinishDate', sql.Date, fields.CurrentFinishDate ? new Date(fields.CurrentFinishDate) : null);
+    }
+    if (fields.ActualStartDate !== undefined) {
+      setClauses.push('ActualStartDate = @ActualStartDate');
+      request.input('ActualStartDate', sql.Date, fields.ActualStartDate ? new Date(fields.ActualStartDate) : null);
+    }
+    if (fields.ActualFinishDate !== undefined) {
+      setClauses.push('ActualFinishDate = @ActualFinishDate');
+      request.input('ActualFinishDate', sql.Date, fields.ActualFinishDate ? new Date(fields.ActualFinishDate) : null);
+    }
+
+    let oldTaskId = null;
+    const taskIdInPayload = fields.TaskId !== undefined || fields.taskId !== undefined;
+    if (taskIdInPayload) {
+      const oldDoc = await pool.request().input('id', sql.Int, req.params.id).query('SELECT TaskId FROM dbo.Documents WHERE Id = @id');
+      oldTaskId = oldDoc.recordset.length > 0 ? oldDoc.recordset[0].TaskId : null;
+    }
+
     const result = await request.query(`
       UPDATE dbo.Documents SET ${setClauses.join(', ')} OUTPUT INSERTED.* WHERE Id = @id
     `);
     if (result.recordset.length === 0) return res.status(404).json({ error: 'Document not found' });
+
+    const newTaskId = result.recordset[0].TaskId;
+    if (taskIdInPayload && newTaskId) await smartSpreadHours(pool, newTaskId);
+    if (taskIdInPayload && oldTaskId && oldTaskId !== newTaskId) await smartSpreadHours(pool, oldTaskId);
+
     res.json(result.recordset[0]);
   } catch (err) {
     console.error('PATCH /api/documents/:id error:', err);
@@ -968,7 +1180,7 @@ router.post('/:id/revise', requirePermission('documents', 'edit'), async (req, r
       .input('ModifiedBy', sql.NVarChar(100), username)
       .query(`UPDATE dbo.Documents SET DocumentStatusId = @ObsoleteStatusId, DateRevised = GETDATE(), RevisedBy = @ModifiedBy, ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE() WHERE Id = @id`);
 
-    // 5. Create new revision (no metadata on Documents)
+    // 5. Create new revision (no metadata on Documents) - carry over budget/dates
     const newDoc = await pool.request()
       .input('ProjectId', sql.Int, doc.ProjectId)
       .input('DocNumber', sql.NVarChar(100), doc.DocNumber)
@@ -980,15 +1192,23 @@ router.post('/:id/revise', requirePermission('documents', 'edit'), async (req, r
       .input('TaskId', sql.Int, doc.TaskId || null)
       .input('GroupId', sql.Int, doc.GroupId || null)
       .input('PlannedHours', sql.Float, doc.PlannedHours || 0)
+      .input('BaselinePlannedHours', sql.Float, doc.BaselinePlannedHours != null ? doc.BaselinePlannedHours : 0)
       .input('HoursOverridden', sql.Bit, doc.HoursOverridden || 0)
+      .input('ResourceMemberId', sql.Int, doc.ResourceMemberId || null)
+      .input('BaselineStartDate', sql.Date, doc.BaselineStartDate ? new Date(doc.BaselineStartDate) : null)
+      .input('BaselineFinishDate', sql.Date, doc.BaselineFinishDate ? new Date(doc.BaselineFinishDate) : null)
+      .input('CurrentStartDate', sql.Date, doc.CurrentStartDate ? new Date(doc.CurrentStartDate) : null)
+      .input('CurrentFinishDate', sql.Date, doc.CurrentFinishDate ? new Date(doc.CurrentFinishDate) : null)
       .input('CreatedBy', sql.NVarChar(100), username)
       .query(`
         INSERT INTO dbo.Documents (ProjectId, DocNumber, DocTitle, RevInternal, DocTypeId,
-          DocumentStatusId, OriginalDocumentId, TaskId, GroupId, PlannedHours, HoursOverridden,
+          DocumentStatusId, OriginalDocumentId, TaskId, GroupId, PlannedHours, BaselinePlannedHours, HoursOverridden, ResourceMemberId,
+          BaselineStartDate, BaselineFinishDate, CurrentStartDate, CurrentFinishDate,
           DateRevised, RevisedBy, CreatedBy, ModifiedBy)
         OUTPUT INSERTED.*
         VALUES (@ProjectId, @DocNumber, @DocTitle, @RevInternal, @DocTypeId,
-          @DocumentStatusId, @OriginalDocumentId, @TaskId, @GroupId, @PlannedHours, @HoursOverridden,
+          @DocumentStatusId, @OriginalDocumentId, @TaskId, @GroupId, @PlannedHours, @BaselinePlannedHours, @HoursOverridden, @ResourceMemberId,
+          @BaselineStartDate, @BaselineFinishDate, @CurrentStartDate, @CurrentFinishDate,
           GETDATE(), @CreatedBy, @CreatedBy, @CreatedBy)
       `);
     const newDocRecord = newDoc.recordset[0];

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import API_BASE_URL from '../config/api';
 import { getAuthHeaders } from '../utils/auth';
-import { CheckCircle, XCircle, Clock, AlertTriangle, User } from 'lucide-react';
+import { CheckCircle, XCircle, Clock, AlertTriangle, User, Trash2 } from 'lucide-react';
 
 const WORKFLOWS_API = `${API_BASE_URL}/api/workflows`;
 
@@ -16,17 +16,37 @@ const STEP_STATUS_CONFIG = {
 const WF_STATUS_CONFIG = {
   InProgress: { color: '#1976d2', label: 'In Progress' },
   Approved: { color: '#388e3c', label: 'Approved' },
+  Closed: { color: '#388e3c', label: 'Closed' },
   Rejected: { color: '#c62828', label: 'Rejected' },
   Cancelled: { color: '#757575', label: 'Cancelled' },
   Pending: { color: '#f57c00', label: 'Pending' },
 };
 
-function ApprovalWorkflowPanel({ projectId, entityType, entityId, onStatusChange, onOpenReview }) {
+/** For RFI: display "Closed" (workflow uses Closed instead of Approved) */
+function getStepLabel(status, entityType) {
+  const config = STEP_STATUS_CONFIG[status] || STEP_STATUS_CONFIG.Pending;
+  if (entityType === 'RFI' && (status === 'Closed' || status === 'Approved')) return 'Closed';
+  return config.label;
+}
+
+function getWorkflowLabel(status, entityType) {
+  const config = WF_STATUS_CONFIG[status] || WF_STATUS_CONFIG.Pending;
+  if (entityType === 'RFI' && (status === 'Closed' || status === 'Approved')) return 'Closed';
+  return config.label;
+}
+
+function getDecisionLabel(decision, entityType) {
+  if (entityType === 'RFI' && (decision === 'Closed' || decision === 'Approved')) return 'Closed';
+  return decision || '';
+}
+
+function ApprovalWorkflowPanel({ projectId, entityType, entityId, onStatusChange, onOpenReview, refreshTrigger }) {
   const [workflow, setWorkflow] = useState(null);
   const [loading, setLoading] = useState(false);
   const [decisionComments, setDecisionComments] = useState('');
   const [deciding, setDeciding] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [removingStepId, setRemovingStepId] = useState(null);
   const [error, setError] = useState(null);
 
   const fetchWorkflow = useCallback(async () => {
@@ -58,7 +78,7 @@ function ApprovalWorkflowPanel({ projectId, entityType, entityId, onStatusChange
 
   useEffect(() => {
     fetchWorkflow();
-  }, [fetchWorkflow]);
+  }, [fetchWorkflow, refreshTrigger]);
 
   const handleDecision = async (stepId, decision) => {
     if (decision === 'Rejected' && !decisionComments.trim()) {
@@ -108,6 +128,35 @@ function ApprovalWorkflowPanel({ projectId, entityType, entityId, onStatusChange
     }
   };
 
+  const handleRemoveStep = async (stepId) => {
+    if (!workflow) return;
+    setRemovingStepId(stepId);
+    setError(null);
+    try {
+      const headers = await getAuthHeaders();
+      // Use POST /remove (DELETE can return 404 in some proxies/hosting)
+      const res = await fetch(`${WORKFLOWS_API}/${workflow.Id}/steps/${stepId}/remove`, {
+        method: 'POST',
+        headers,
+      });
+      const contentType = res.headers.get('content-type') || '';
+      let data;
+      if (contentType.includes('application/json')) {
+        data = await res.json();
+      } else {
+        await res.text();
+        throw new Error(res.ok ? 'Invalid response from server' : `Failed to remove approver (${res.status}). Restart the server to pick up the latest changes.`);
+      }
+      if (!res.ok) throw new Error(data.error || 'Failed to remove approver');
+      setWorkflow(data);
+      if (onStatusChange && data.Status) onStatusChange(data.Status);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setRemovingStepId(null);
+    }
+  };
+
   if (loading) {
     return (
       <div style={{ padding: '12px', color: '#999', fontSize: '13px', textAlign: 'center' }}>
@@ -125,8 +174,11 @@ function ApprovalWorkflowPanel({ projectId, entityType, entityId, onStatusChange
   }
 
   const wfConfig = WF_STATUS_CONFIG[workflow.Status] || WF_STATUS_CONFIG.Pending;
+  const wfLabel = getWorkflowLabel(workflow.Status, entityType);
   const steps = workflow.Steps || [];
   const activeStep = steps.find(s => s.Status === 'InProgress');
+  const hasApprovedStep = steps.some(s => s.Status === 'Approved');
+  const canCancel = workflow.Status === 'InProgress' && !hasApprovedStep;
 
   return (
     <div style={{ padding: '0' }}>
@@ -143,7 +195,7 @@ function ApprovalWorkflowPanel({ projectId, entityType, entityId, onStatusChange
               marginLeft: '8px', fontSize: '11px', fontWeight: 600, padding: '2px 8px',
               borderRadius: '10px', color: '#fff', background: wfConfig.color,
             }}>
-              {wfConfig.label}
+              {wfLabel}
             </span>
           </div>
           <div style={{ fontSize: '11px', color: '#999', marginTop: '2px' }}>
@@ -151,7 +203,7 @@ function ApprovalWorkflowPanel({ projectId, entityType, entityId, onStatusChange
             {workflow.DueDate && <> &middot; Due {new Date(workflow.DueDate).toLocaleDateString()}</>}
           </div>
         </div>
-        {workflow.Status === 'InProgress' && (
+        {canCancel && (
           <button
             onClick={handleCancel}
             disabled={cancelling}
@@ -175,6 +227,7 @@ function ApprovalWorkflowPanel({ projectId, entityType, entityId, onStatusChange
       <div style={{ position: 'relative', paddingLeft: '28px', marginBottom: '16px' }}>
         {steps.map((step, index) => {
           const config = STEP_STATUS_CONFIG[step.Status] || STEP_STATUS_CONFIG.Pending;
+          const stepLabel = getStepLabel(step.Status, entityType);
           const IconComp = config.icon;
           const isLast = index === steps.length - 1;
 
@@ -212,15 +265,32 @@ function ApprovalWorkflowPanel({ projectId, entityType, entityId, onStatusChange
                     fontSize: '10px', fontWeight: 500, padding: '1px 6px', borderRadius: '3px',
                     background: config.bg, color: config.color, marginLeft: 'auto',
                   }}>
-                    {config.label}
+                    {stepLabel}
                   </span>
+                  {(step.Status === 'Pending' || step.Status === 'InProgress') && (
+                    <button
+                      onClick={() => handleRemoveStep(step.Id)}
+                      disabled={removingStepId === step.Id}
+                      title="Remove this approver from the workflow"
+                      style={{
+                        padding: '2px 4px', marginLeft: '4px', border: 'none', background: 'none',
+                        cursor: removingStepId === step.Id ? 'default' : 'pointer',
+                        color: '#999', opacity: removingStepId === step.Id ? 0.5 : 1,
+                        display: 'flex', alignItems: 'center',
+                      }}
+                      onMouseEnter={(e) => { if (removingStepId !== step.Id) { e.currentTarget.style.color = '#c62828'; } }}
+                      onMouseLeave={(e) => { e.currentTarget.style.color = '#999'; }}
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  )}
                 </div>
                 {step.DecisionDate && (
                   <div style={{ fontSize: '11px', color: '#999', marginTop: '2px' }}>
-                    {step.Decision} on {new Date(step.DecisionDate).toLocaleDateString()}
+                    {getDecisionLabel(step.Decision, entityType)} on {new Date(step.DecisionDate).toLocaleDateString()}
                   </div>
                 )}
-                {step.DecisionComments && (
+                {step.DecisionComments && entityType !== 'RFI' && (
                   <div style={{
                     fontSize: '12px', color: '#555', marginTop: '4px', padding: '6px 8px',
                     background: '#f9f9f9', borderRadius: '4px', fontStyle: 'italic',
@@ -256,8 +326,22 @@ function ApprovalWorkflowPanel({ projectId, entityType, entityId, onStatusChange
         </div>
       )}
 
-      {/* Decision Panel (for active step) */}
-      {activeStep && workflow.Status === 'InProgress' && (
+      {/* For ECR and RFI, decisions are made in Section II - Responder */}
+      {(entityType === 'ECR' || entityType === 'RFI') && workflow.Status === 'InProgress' && (
+        <div style={{
+          padding: '12px 14px', background: '#fff8e1', borderRadius: '8px',
+          border: '1px solid #ffc107', fontSize: '13px', color: '#5d4e37',
+        }}>
+          {entityType === 'RFI' ? (
+            <>Close RFI from the <strong>Section II - Responder</strong> tab (Approver Response, Answered By, and Date Answered required).</>
+          ) : (
+            <>Approve or Reject this {entityType} from the <strong>Section II - Responder</strong> tab.</>
+          )}
+        </div>
+      )}
+
+      {/* Decision Panel (for active step) - hidden for ECR and RFI */}
+      {activeStep && workflow.Status === 'InProgress' && entityType !== 'ECR' && entityType !== 'RFI' && (
         <div style={{
           padding: '14px', background: '#f0f7ff', borderRadius: '8px',
           border: '1px solid #bbdefb',

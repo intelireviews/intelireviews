@@ -6,7 +6,15 @@ import { getAuthHeaders } from '../utils/auth';
 import { sanitizeHtml } from '../utils/sanitize';
 import ApprovalWorkflowDialog from './ApprovalWorkflowDialog';
 import ApprovalWorkflowPanel from './ApprovalWorkflowPanel';
+import IsolatedTextarea from './IsolatedTextarea';
 import './RFI.css';
+
+function ensureHtmlForRte(value) {
+  if (!value || !String(value).trim()) return '';
+  const s = String(value).trim();
+  if (s.startsWith('<') && s.includes('>')) return s;
+  return '<p>' + s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</p>';
+}
 
 const ECRS_API = `${API_BASE_URL}/api/ecrs`;
 const ECR_STATUS_API = `${API_BASE_URL}/api/ecr-status`;
@@ -60,6 +68,14 @@ const DEFAULT_ECR_FORM = {
   ResponderComments: ''
 };
 
+function htmlToPlain(html) {
+  if (!html || !String(html).trim()) return '';
+  if (typeof document === 'undefined') return String(html).replace(/<[^>]*>/g, '');
+  const div = document.createElement('div');
+  div.innerHTML = html;
+  return (div.textContent || div.innerText || '').trim();
+}
+
 function RichTextPreview({ value, label, onExpand }) {
   const isEmpty = !value || value.replace(/<[^>]*>/g, '').trim() === '';
   return (
@@ -83,7 +99,23 @@ function RichTextPreview({ value, label, onExpand }) {
 
 function RTEModal({ isOpen, label, value, onChange, onClose }) {
   const rteRef = useRef(null);
+  const valueRef = useRef(value);
+  valueRef.current = value;
   const [maximized, setMaximized] = useState(false);
+
+  const handleCreated = useCallback(() => {
+    if (rteRef.current) rteRef.current.value = valueRef.current ?? '';
+  }, []);
+
+  useEffect(() => {
+    if (!isOpen || value == null) return;
+    const apply = () => { if (rteRef.current) rteRef.current.value = valueRef.current ?? ''; };
+    const t1 = setTimeout(apply, 50);
+    const t2 = setTimeout(apply, 200);
+    const t3 = setTimeout(apply, 500);
+    return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); };
+  }, [isOpen, value]);
+
   const toolbarSettings = {
     items: [
       'Bold', 'Italic', 'Underline', 'StrikeThrough', '|',
@@ -96,11 +128,16 @@ function RTEModal({ isOpen, label, value, onChange, onClose }) {
       'Undo', 'Redo'
     ]
   };
+
   const handleDone = () => {
-    if (rteRef.current) onChange(rteRef.current.value || '');
+    if (rteRef.current) {
+      if (typeof rteRef.current.updateValue === 'function') rteRef.current.updateValue();
+      onChange(rteRef.current.value || '');
+    }
     setMaximized(false);
     onClose();
   };
+
   if (!isOpen) return null;
   return (
     <div className="rte-modal-overlay" onClick={handleDone}>
@@ -119,7 +156,7 @@ function RTEModal({ isOpen, label, value, onChange, onClose }) {
           </div>
         </div>
         <div className="rte-modal-body">
-          <RichTextEditorComponent ref={rteRef} value={value || ''} toolbarSettings={toolbarSettings} height="100%" placeholder={`Enter ${label.toLowerCase()}...`} saveInterval={0}>
+          <RichTextEditorComponent ref={rteRef} value={value || ''} created={handleCreated} toolbarSettings={toolbarSettings} height="100%" placeholder={`Enter ${label.toLowerCase()}...`} saveInterval={0}>
             <RTEInject services={[HtmlEditor, RTEToolbar, RTELink, RTEQuickToolbar]} />
           </RichTextEditorComponent>
         </div>
@@ -189,12 +226,15 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
   const [editingEcr, setEditingEcr] = useState(null);
   const [formData, setFormData] = useState({ ...DEFAULT_ECR_FORM });
   const [editorField, setEditorField] = useState(null);
+  const [editorOpenKey, setEditorOpenKey] = useState(0);
+  const rteFieldsLatestRef = useRef({});
   const [modalTab, setModalTab] = useState('requestor');
   const [selectedAttachment, setSelectedAttachment] = useState(null);
   const [saving, setSaving] = useState(false);
   const [modalMaximized, setModalMaximized] = useState(false);
   const [ecrStatuses, setEcrStatuses] = useState([]);
   const [showWorkflowDialog, setShowWorkflowDialog] = useState(false);
+  const [workflowRefreshTrigger, setWorkflowRefreshTrigger] = useState(0);
   const [auditTrail, setAuditTrail] = useState([]);
   const [auditLoading, setAuditLoading] = useState(false);
   const autoEditConsumedRef = useRef(false);
@@ -311,9 +351,14 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
     setTimeout(() => setNotification(null), 6000);
   }, []);
 
+  const handleEcrInputChange = (field, value) => {
+    if (['Description', 'ResponderComments'].includes(field)) rteFieldsLatestRef.current[field] = value;
+    setFormData(prev => ({ ...prev, [field]: value }));
+  };
+
   const openEditEcr = (ecr) => {
     setEditingEcr(ecr);
-    setFormData({
+    const data = {
       ChangeType: ecr.ChangeType || '',
       RequesterType: ecr.RequesterType || '',
       RequestedByPerson: ecr.RequestedByPerson || '',
@@ -324,7 +369,10 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
       AsBuiltRequired: !!(ecr.AsBuiltRequired),
       Description: ecr.Description || '',
       ResponderComments: ecr.ResponderComments || ''
-    });
+    };
+    rteFieldsLatestRef.current.Description = data.Description || '';
+    rteFieldsLatestRef.current.ResponderComments = data.ResponderComments || '';
+    setFormData(data);
     setModalTab('requestor');
     setShowModal(true);
   };
@@ -398,7 +446,13 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
     setSaving(true);
     try {
       const headers = await getAuthHeaders();
-      const response = await fetch(`${ECRS_API}/${editingEcr.Id}/approve`, { method: 'POST', headers });
+      const comments = (formData.ResponderComments || '').trim();
+      const body = comments ? { comments } : undefined;
+      const response = await fetch(`${ECRS_API}/${editingEcr.Id}/approve`, {
+        method: 'POST',
+        headers: comments ? { ...headers, 'Content-Type': 'application/json' } : headers,
+        body: body ? JSON.stringify(body) : undefined,
+      });
       const result = await parseResponse(response);
       if (!response.ok) {
         const msg = workflowErrorMessage(result, 'Failed to approve ECR');
@@ -418,10 +472,19 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
 
   const handleReject = async () => {
     if (!editingEcr) return;
+    const commentText = (formData.ResponderComments || '').replace(/<[^>]*>/g, '').trim();
+    if (!commentText) {
+      showNotif('Comments are required when rejecting.', 'error');
+      return;
+    }
     setSaving(true);
     try {
       const headers = await getAuthHeaders();
-      const response = await fetch(`${ECRS_API}/${editingEcr.Id}/reject`, { method: 'POST', headers });
+      const response = await fetch(`${ECRS_API}/${editingEcr.Id}/reject`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ comments: formData.ResponderComments.trim() }),
+      });
       const result = await parseResponse(response);
       if (!response.ok) {
         const msg = workflowErrorMessage(result, 'Failed to reject ECR');
@@ -463,6 +526,10 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
   };
 
   const handleToolbarClick = (args) => {
+    if (args.item.id === 'clearFilter') {
+      onClearFilter?.();
+      return;
+    }
     if (args.item.id === 'expandAll') {
       if (gridRef.current?.groupModule && gridRef.current.currentViewData && gridRef.current.currentViewData.length > 0) {
         gridRef.current.groupModule.expandAll();
@@ -501,12 +568,22 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
     showGroupedColumn: true,
     captionTemplate: groupCaptionTemplate
   };
-  const toolbar = [
-    { text: 'Expand All', tooltipText: 'Expand All Groups', id: 'expandAll', prefixIcon: 'e-expand' },
-    { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse-2' },
-    { text: 'Edit', tooltipText: 'Edit selected ECR', id: 'editEcr', prefixIcon: 'e-edit' },
-    { text: 'Delete', tooltipText: 'Delete selected ECR(s)', id: 'deleteEcr', prefixIcon: 'e-delete' }
-  ];
+  const toolbar = useMemo(() => {
+    const base = [
+      { text: 'Expand All', tooltipText: 'Expand All Groups', id: 'expandAll', prefixIcon: 'e-expand' },
+      { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse-2' },
+      { text: 'Edit', tooltipText: 'Edit selected ECR', id: 'editEcr', prefixIcon: 'e-edit' },
+      { text: 'Delete', tooltipText: 'Delete selected ECR(s)', id: 'deleteEcr', prefixIcon: 'e-delete' }
+    ];
+    if (filterDocId) {
+      return [
+        { text: 'Clear Filter', tooltipText: 'Show all ECRs', id: 'clearFilter', prefixIcon: 'e-clear-icon' },
+        '|',
+        ...base
+      ];
+    }
+    return base;
+  }, [filterDocId]);
 
   const detailTemplate = (props) => <ECRDocumentsDetail documents={props.Documents || []} />;
 
@@ -613,14 +690,9 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
         {filterDocId && (
           <div style={{
             padding: '8px 16px', backgroundColor: '#e3f2fd', borderRadius: '4px',
-            marginBottom: '8px', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '4px',
-            fontSize: '13px', color: '#1565c0', border: '1px solid #bbdefb'
+            marginBottom: '8px', fontSize: '13px', color: '#1565c0', border: '1px solid #bbdefb'
           }}>
-            <span>Showing requests for document <strong>{filterDocNumber}</strong></span>
-            <button onClick={onClearFilter} style={{
-              background: 'none', border: 'none', color: '#1976d2', cursor: 'pointer',
-              fontWeight: 600, fontSize: '13px', textDecoration: 'underline', padding: '0 4px'
-            }}>Show All</button>
+            Showing requests for document <strong>{filterDocNumber}</strong>
           </div>
         )}
 
@@ -830,11 +902,27 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
 
                   <div style={{ marginBottom: '16px' }}>
                     <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '4px' }}>Description (optional)</label>
-                    <RichTextPreview
-                      value={formData.Description}
-                      label="ECR Description"
-                      onExpand={() => setEditorField('Description')}
-                    />
+                    <div className="rte-preview-wrapper" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      <IsolatedTextarea
+                        value={htmlToPlain(formData.Description || '')}
+                        onChange={(v) => handleEcrInputChange('Description', ensureHtmlForRte(v))}
+                        placeholder="No content. Add text directly or click Expand to edit."
+                        rows={5}
+                        noResize
+                      />
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end' }}>
+                        <button
+                          onClick={() => { setEditorField('Description'); setEditorOpenKey(Date.now()); }}
+                          className="rte-preview-expand-btn"
+                          title="Open full editor for ECR Description"
+                        >
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/>
+                          </svg>
+                          Expand Editor
+                        </button>
+                      </div>
+                    </div>
                   </div>
 
                   {renderAttachmentGrid('Requestor')}
@@ -893,12 +981,31 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
                   </div>
 
                   <div style={{ marginBottom: '16px' }}>
-                    <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '4px' }}>Responder Comments</label>
-                    <RichTextPreview
-                      value={formData.ResponderComments}
-                      label="Responder Comments"
-                      onExpand={() => setEditorField('ResponderComments')}
-                    />
+                    <label style={{ fontWeight: 600, fontSize: '13px', color: '#333', display: 'block', marginBottom: '4px' }}>Approver Comments</label>
+                    <div className="rte-preview-wrapper" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                      <IsolatedTextarea
+                        value={htmlToPlain(formData.ResponderComments || '')}
+                        onChange={(v) => handleEcrInputChange('ResponderComments', ensureHtmlForRte(v))}
+                        placeholder="No content. Add comments (required for reject) or click Expand to edit."
+                        rows={3}
+                        noResize
+                      />
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+                        <span style={{ fontSize: '12px', color: '#666' }}>
+                          Add your response or decision notes. Required when rejecting. Use Expand for rich formatting.
+                        </span>
+                        <button
+                          onClick={() => { setEditorField('ResponderComments'); setEditorOpenKey(Date.now()); }}
+                          className="rte-preview-expand-btn"
+                          title="Open full editor for Approver Comments"
+                        >
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                            <path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/>
+                          </svg>
+                          Expand Editor
+                        </button>
+                      </div>
+                    </div>
                   </div>
 
                   {renderAttachmentGrid('Responder')}
@@ -910,9 +1017,11 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
                   projectId={projectId}
                   entityType="ECR"
                   entityId={editingEcr.Id}
+                  refreshTrigger={workflowRefreshTrigger}
                   onStatusChange={(newStatus) => {
                     setFormData(prev => ({ ...prev, Status: newStatus }));
                     fetchEcrs();
+                    setWorkflowRefreshTrigger(t => t + 1);
                   }}
                 />
               )}
@@ -1128,10 +1237,11 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
       )}
 
       <RTEModal
+        key={`ecr-rte-${editorField}-${editorOpenKey || 0}`}
         isOpen={!!editorField}
-        label={editorField === 'ResponderComments' ? 'Responder Comments' : 'ECR Description'}
-        value={editorField ? formData[editorField] : ''}
-        onChange={(html) => { if (editorField) setFormData(prev => ({ ...prev, [editorField]: html })); }}
+        label={editorField === 'ResponderComments' ? 'Approver Comments' : 'ECR Description'}
+        value={editorField ? ensureHtmlForRte(rteFieldsLatestRef.current[editorField] ?? formData[editorField] ?? '') : ''}
+        onChange={(html) => { if (editorField) handleEcrInputChange(editorField, html); }}
         onClose={() => setEditorField(null)}
       />
 
@@ -1151,6 +1261,7 @@ function EngineeringChangeRequest({ projectId, filterDocId, autoEditEcrId, onCle
         onWorkflowStarted={() => {
           setFormData(prev => ({ ...prev, Status: 'Pending Response' }));
           fetchEcrs();
+          setWorkflowRefreshTrigger(t => t + 1);
           setModalTab('workflow');
           showNotif('Approval workflow started. Approvers have been notified.', 'success');
         }}

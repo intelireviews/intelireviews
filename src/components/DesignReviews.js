@@ -2137,6 +2137,7 @@ function DesignReviews({ projectId }) {
                   )}
                 </>
               )}
+
             </div>
 
             <div className="dr-modal-footer">
@@ -2208,6 +2209,10 @@ function DesignReviews({ projectId }) {
           readOnly={isReadOnly}
           onClose={() => { setViewerDoc(null); loadReviewDetails(selectedReview?.Id); }}
           onSaveFailed={(msg) => showNotification(msg, 'error')}
+          projectId={selectedReview?.ProjectId}
+          groupNumber={selectedReview?.GroupId != null ? (groups.find((g) => g.Id === selectedReview.GroupId)?.GroupNumber) : undefined}
+          designTitle={selectedReview?.Title || formData?.Title}
+          reviewNumber={selectedReview?.ReviewNumber}
         />
       )}
     </div>

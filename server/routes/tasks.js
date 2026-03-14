@@ -7,23 +7,12 @@ function getUsername(req) {
   return (req.user && req.user.username) || 'system';
 }
 
-// Replanned (current) dates must be weekdays (Sat -> Fri, Sun -> Mon)
-function toWeekdayDate(val) {
-  if (val == null) return null;
-  const d = val instanceof Date ? val : new Date(val);
-  if (isNaN(d.getTime())) return null;
-  const day = d.getDay();
-  if (day === 0) { const m = new Date(d); m.setDate(m.getDate() + 1); return m; }
-  if (day === 6) { const m = new Date(d); m.setDate(m.getDate() - 1); return m; }
-  return d;
-}
-
 // Auto-create table on first use
 async function ensureTable(pool) {
   const check = await pool.request().query(`
     SELECT OBJECT_ID('dbo.ProjectTasks') AS tid
   `);
-  if (!check.recordset[0].tid) {
+    if (!check.recordset[0].tid) {
     await pool.request().query(`
       CREATE TABLE dbo.ProjectTasks (
         Id INT IDENTITY(1,1) PRIMARY KEY,
@@ -32,10 +21,6 @@ async function ensureTable(pool) {
         TaskTypeId INT NULL,
         ProductTypeId INT NULL,
         Description NVARCHAR(MAX) NULL,
-        BaselineStartDate DATE NULL,
-        BaselineFinishDate DATE NULL,
-        CurrentStartDate DATE NULL,
-        CurrentFinishDate DATE NULL,
         BaselineHours DECIMAL(10,2) NULL DEFAULT 0,
         ReplannedHours DECIMAL(10,2) NULL,
         CurrentHours DECIMAL(10,2) NULL DEFAULT 0,
@@ -97,6 +82,8 @@ async function ensureTable(pool) {
         ALTER TABLE dbo.ProjectTasks ADD ScheduleRelevance NVARCHAR(10) NOT NULL DEFAULT 'Yes'
       `);
     }
+    // Note: Dropping date columns (BaselineStartDate, BaselineFinishDate, CurrentStartDate, CurrentFinishDate)
+    // is done by database/migrations/008_document_budget_dates.sql after data migration to Documents.
   }
 }
 
@@ -139,45 +126,10 @@ router.get('/', requirePermission('tasks', 'view'), async (req, res) => {
 
     let query = `
       SELECT t.Id, t.ProjectId, t.WBSId, t.TaskTypeId, t.ProductTypeId, t.FunctionId, t.Description,
-             t.BaselineStartDate, t.BaselineFinishDate,
-             t.CurrentStartDate, t.CurrentFinishDate,
              t.BaselineHours, t.ReplannedHours, t.CurrentHours, t.KPIRelevance, t.ScheduleRelevance, t.IsActive,
              t.CreatedBy, t.ModifiedBy, t.CreatedDate, t.ModifiedDate,
              w.WBSNumber, tt.Name AS TaskType, pt.Name AS ProductType, fn.FunctionName,
-             (SELECT COUNT(*) FROM dbo.Documents d WHERE d.TaskId = t.Id) AS LinkedDocCount,
-             CASE WHEN EXISTS (
-               SELECT 1
-               FROM dbo.Documents d2
-               JOIN dbo.SubmittalDocuments sd ON sd.DocumentId = d2.Id
-                 AND (sd.IsRemoved IS NULL OR sd.IsRemoved = 0)
-               JOIN dbo.SubmittalItems si ON sd.SubmittalItemId = si.Id
-               WHERE d2.TaskId = t.Id
-                 AND (
-                   (t.BaselineFinishDate IS NOT NULL
-                    AND ISNULL(si.ActualRequiredDate, si.BaselineRequiredDate) IS NOT NULL
-                    AND ISNULL(si.ActualRequiredDate, si.BaselineRequiredDate) < t.BaselineFinishDate)
-                   OR
-                   (t.CurrentFinishDate IS NOT NULL
-                    AND ISNULL(si.ActualRequiredDate, si.BaselineRequiredDate) IS NOT NULL
-                    AND ISNULL(si.ActualRequiredDate, si.BaselineRequiredDate) < t.CurrentFinishDate)
-                 )
-             ) THEN 1 ELSE 0 END AS HasSubmittalDateConflict,
-             (SELECT MIN(ISNULL(si3.ActualRequiredDate, si3.BaselineRequiredDate))
-              FROM dbo.Documents d3
-              JOIN dbo.SubmittalDocuments sd3 ON sd3.DocumentId = d3.Id
-                AND (sd3.IsRemoved IS NULL OR sd3.IsRemoved = 0)
-              JOIN dbo.SubmittalItems si3 ON sd3.SubmittalItemId = si3.Id
-              WHERE d3.TaskId = t.Id
-                AND (
-                  (t.BaselineFinishDate IS NOT NULL
-                   AND ISNULL(si3.ActualRequiredDate, si3.BaselineRequiredDate) IS NOT NULL
-                   AND ISNULL(si3.ActualRequiredDate, si3.BaselineRequiredDate) < t.BaselineFinishDate)
-                  OR
-                  (t.CurrentFinishDate IS NOT NULL
-                   AND ISNULL(si3.ActualRequiredDate, si3.BaselineRequiredDate) IS NOT NULL
-                   AND ISNULL(si3.ActualRequiredDate, si3.BaselineRequiredDate) < t.CurrentFinishDate)
-                )
-             ) AS EarliestConflictDate
+             (SELECT COUNT(*) FROM dbo.Documents d WHERE d.TaskId = t.Id) AS LinkedDocCount
       FROM dbo.ProjectTasks t
       LEFT JOIN dbo.WBSItems w ON t.WBSId = w.WBSId
       LEFT JOIN dbo.TaskTypes tt ON t.TaskTypeId = tt.Id
@@ -244,7 +196,6 @@ router.post('/', requirePermission('tasks', 'create'), async (req, res) => {
   try {
     const {
       ProjectId, WBSId, TaskTypeId, ProductTypeId, FunctionId, Description,
-      BaselineStartDate, BaselineFinishDate, CurrentStartDate, CurrentFinishDate,
       BaselineHours, ReplannedHours, CurrentHours, KPIRelevance, ScheduleRelevance
     } = req.body;
     const username = getUsername(req);
@@ -254,9 +205,6 @@ router.post('/', requirePermission('tasks', 'create'), async (req, res) => {
     const pool = await getPool();
     await init(pool);
 
-    const normCurrentStart = toWeekdayDate(CurrentStartDate);
-    const normCurrentFinish = toWeekdayDate(CurrentFinishDate);
-
     const result = await pool.request()
       .input('ProjectId', sql.Int, ProjectId)
       .input('WBSId', sql.Int, WBSId || null)
@@ -264,10 +212,6 @@ router.post('/', requirePermission('tasks', 'create'), async (req, res) => {
       .input('ProductTypeId', sql.Int, ProductTypeId || null)
       .input('FunctionId', sql.Int, FunctionId || null)
       .input('Description', sql.NVarChar(sql.MAX), Description || '')
-      .input('BaselineStartDate', sql.Date, BaselineStartDate || null)
-      .input('BaselineFinishDate', sql.Date, BaselineFinishDate || null)
-      .input('CurrentStartDate', sql.Date, normCurrentStart != null ? normCurrentStart : (CurrentStartDate || null))
-      .input('CurrentFinishDate', sql.Date, normCurrentFinish != null ? normCurrentFinish : (CurrentFinishDate || null))
       .input('BaselineHours', sql.Decimal(10, 2), BaselineHours || 0)
       .input('ReplannedHours', sql.Decimal(10, 2), ReplannedHours != null ? ReplannedHours : null)
       .input('CurrentHours', sql.Decimal(10, 2), CurrentHours || 0)
@@ -277,12 +221,10 @@ router.post('/', requirePermission('tasks', 'create'), async (req, res) => {
       .query(`
         INSERT INTO dbo.ProjectTasks
         (ProjectId, WBSId, TaskTypeId, ProductTypeId, FunctionId, Description,
-         BaselineStartDate, BaselineFinishDate, CurrentStartDate, CurrentFinishDate,
          BaselineHours, ReplannedHours, CurrentHours, KPIRelevance, ScheduleRelevance, IsActive, CreatedBy, ModifiedBy)
         OUTPUT INSERTED.*
         VALUES
         (@ProjectId, @WBSId, @TaskTypeId, @ProductTypeId, @FunctionId, @Description,
-         @BaselineStartDate, @BaselineFinishDate, @CurrentStartDate, @CurrentFinishDate,
          @BaselineHours, @ReplannedHours, @CurrentHours, @KPIRelevance, @ScheduleRelevance, 1, @CreatedBy, @CreatedBy)
       `);
 
@@ -311,16 +253,12 @@ router.put('/:id', requirePermission('tasks', 'edit'), async (req, res) => {
   try {
     const {
       WBSId, TaskTypeId, ProductTypeId, FunctionId, Description,
-      BaselineStartDate, BaselineFinishDate, CurrentStartDate, CurrentFinishDate,
       BaselineHours, ReplannedHours, CurrentHours, KPIRelevance, ScheduleRelevance
     } = req.body;
     const username = getUsername(req);
 
     const pool = await getPool();
     await init(pool);
-
-    const normCurrentStart = toWeekdayDate(CurrentStartDate);
-    const normCurrentFinish = toWeekdayDate(CurrentFinishDate);
 
     const result = await pool.request()
       .input('id', sql.Int, req.params.id)
@@ -329,10 +267,6 @@ router.put('/:id', requirePermission('tasks', 'edit'), async (req, res) => {
       .input('ProductTypeId', sql.Int, ProductTypeId || null)
       .input('FunctionId', sql.Int, FunctionId || null)
       .input('Description', sql.NVarChar(sql.MAX), Description || '')
-      .input('BaselineStartDate', sql.Date, BaselineStartDate || null)
-      .input('BaselineFinishDate', sql.Date, BaselineFinishDate || null)
-      .input('CurrentStartDate', sql.Date, normCurrentStart != null ? normCurrentStart : (CurrentStartDate || null))
-      .input('CurrentFinishDate', sql.Date, normCurrentFinish != null ? normCurrentFinish : (CurrentFinishDate || null))
       .input('BaselineHours', sql.Decimal(10, 2), BaselineHours || 0)
       .input('ReplannedHours', sql.Decimal(10, 2), ReplannedHours != null ? ReplannedHours : null)
       .input('CurrentHours', sql.Decimal(10, 2), CurrentHours || 0)
@@ -343,8 +277,6 @@ router.put('/:id', requirePermission('tasks', 'edit'), async (req, res) => {
         UPDATE dbo.ProjectTasks
         SET WBSId = @WBSId, TaskTypeId = @TaskTypeId, ProductTypeId = @ProductTypeId, FunctionId = @FunctionId,
             Description = @Description,
-            BaselineStartDate = @BaselineStartDate, BaselineFinishDate = @BaselineFinishDate,
-            CurrentStartDate = @CurrentStartDate, CurrentFinishDate = @CurrentFinishDate,
             BaselineHours = @BaselineHours, ReplannedHours = @ReplannedHours, CurrentHours = @CurrentHours,
             KPIRelevance = @KPIRelevance, ScheduleRelevance = @ScheduleRelevance,
             ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE()
@@ -382,13 +314,15 @@ router.put('/:id', requirePermission('tasks', 'edit'), async (req, res) => {
 });
 
 // Helper: smart spread hours from task's active budget to non-overridden documents
+// Also spreads BaselineHours to BaselinePlannedHours
 async function smartSpreadHoursForTask(pool, taskId) {
   if (!taskId) return;
   const taskResult = await pool.request()
     .input('taskId', sql.Int, taskId)
-    .query('SELECT ISNULL(ReplannedHours, BaselineHours) AS ActiveBudget FROM dbo.ProjectTasks WHERE Id = @taskId');
+    .query('SELECT ISNULL(ReplannedHours, BaselineHours) AS ActiveBudget, ISNULL(BaselineHours, 0) AS BaselineHours FROM dbo.ProjectTasks WHERE Id = @taskId');
   if (taskResult.recordset.length === 0) return;
   const activeBudget = parseFloat(taskResult.recordset[0].ActiveBudget) || 0;
+  const baselineHours = parseFloat(taskResult.recordset[0].BaselineHours) || 0;
 
   const overriddenResult = await pool.request()
     .input('taskId', sql.Int, taskId)
@@ -403,10 +337,12 @@ async function smartSpreadHoursForTask(pool, taskId) {
 
   const remainingHours = activeBudget - lockedHours;
   const hoursPerDoc = remainingHours / spreadCount;
+  const baselinePerDoc = baselineHours / spreadCount;
   await pool.request()
     .input('taskId', sql.Int, taskId)
     .input('hours', sql.Float, hoursPerDoc)
-    .query('UPDATE dbo.Documents SET PlannedHours = @hours WHERE TaskId = @taskId AND HoursOverridden = 0');
+    .input('baselineHours', sql.Float, baselinePerDoc)
+    .query('UPDATE dbo.Documents SET PlannedHours = @hours, BaselinePlannedHours = @baselineHours WHERE TaskId = @taskId AND HoursOverridden = 0');
 }
 
 // POST /api/tasks/:id/spread-hours - Smart spread (preserve overrides)

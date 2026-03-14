@@ -272,21 +272,6 @@ function Tasks({ projectId }) {
     }
   };
 
-  // Calculate status: On Time, Late, or Finished
-  const calculateStatus = (task) => {
-    const currentFinish = task.CurrentFinishDate ? new Date(task.CurrentFinishDate) : null;
-    if (currentFinish) return 'Finished';
-
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    const baselineFinish = task.BaselineFinishDate ? new Date(task.BaselineFinishDate) : null;
-    if (baselineFinish) {
-      baselineFinish.setHours(0, 0, 0, 0);
-      if (today > baselineFinish) return 'Late';
-    }
-    return 'On Time';
-  };
-
   const handleActionBegin = (args) => {
     if (args.requestType === 'beginEdit' || args.requestType === 'add') {
       setIsEditing(true);
@@ -311,13 +296,8 @@ function Tasks({ projectId }) {
               TaskTypeId: d.TaskTypeId || null,
               ProductTypeId: d.ProductTypeId || null,
               Description: d.Description,
-              BaselineStartDate: d.BaselineStartDate,
-              BaselineFinishDate: d.BaselineFinishDate,
-              CurrentStartDate: d.CurrentStartDate,
-              CurrentFinishDate: d.CurrentFinishDate,
               BaselineHours: d.BaselineHours,
               ReplannedHours: d.ReplannedHours,
-              CurrentHours: d.CurrentHours,
               KPIRelevance: d.KPIRelevance || 'Yes',
               ScheduleRelevance: d.ScheduleRelevance || 'Yes',
             }),
@@ -335,13 +315,8 @@ function Tasks({ projectId }) {
               TaskTypeId: d.TaskTypeId || null,
               ProductTypeId: d.ProductTypeId || null,
               Description: d.Description,
-              BaselineStartDate: d.BaselineStartDate,
-              BaselineFinishDate: d.BaselineFinishDate,
-              CurrentStartDate: d.CurrentStartDate,
-              CurrentFinishDate: d.CurrentFinishDate,
               BaselineHours: d.BaselineHours,
               ReplannedHours: d.ReplannedHours,
-              CurrentHours: d.CurrentHours,
               KPIRelevance: d.KPIRelevance,
               ScheduleRelevance: d.ScheduleRelevance,
             }),
@@ -439,13 +414,8 @@ function Tasks({ projectId }) {
               TaskTypeId: selected.TaskTypeId,
               ProductTypeId: selected.ProductTypeId,
               Description: `${selected.Description} (Copy)`,
-              BaselineStartDate: selected.BaselineStartDate,
-              BaselineFinishDate: selected.BaselineFinishDate,
-              CurrentStartDate: null,
-              CurrentFinishDate: null,
               BaselineHours: selected.BaselineHours,
               ReplannedHours: selected.ReplannedHours,
-              CurrentHours: 0,
               KPIRelevance: selected.KPIRelevance,
               ScheduleRelevance: selected.ScheduleRelevance || 'Yes',
             }),
@@ -581,15 +551,6 @@ function Tasks({ projectId }) {
               format='N2'
             />
             <ColumnDirective
-              field='CurrentHours'
-              headerText='Current Hours'
-              width='120'
-              textAlign='Right'
-              editType='numericedit'
-              validationRules={{ min: 0 }}
-              format='N2'
-            />
-            <ColumnDirective
               field='LinkedDocCount'
               headerText='Docs'
               width='70'
@@ -615,44 +576,6 @@ function Tasks({ projectId }) {
             <ColumnDirective
               field='TaskType'
               visible={false}
-            />
-            <ColumnDirective
-              field='BaselineStartDate'
-              headerText='Baseline Start'
-              width='120'
-              type='date'
-              format='yyyy/MM/dd'
-              textAlign='Right'
-              editType='datepickeredit'
-              validationRules={{ required: true }}
-            />
-            <ColumnDirective
-              field='BaselineFinishDate'
-              headerText='Baseline Finish'
-              width='120'
-              type='date'
-              format='yyyy/MM/dd'
-              textAlign='Right'
-              editType='datepickeredit'
-              validationRules={{ required: true }}
-            />
-            <ColumnDirective
-              field='CurrentStartDate'
-              headerText='Current Start'
-              width='120'
-              type='date'
-              format='yyyy/MM/dd'
-              textAlign='Right'
-              editType='datepickeredit'
-            />
-            <ColumnDirective
-              field='CurrentFinishDate'
-              headerText='Current Finish'
-              width='120'
-              type='date'
-              format='yyyy/MM/dd'
-              textAlign='Right'
-              editType='datepickeredit'
             />
             <ColumnDirective
               field='KPIRelevance'
@@ -686,44 +609,6 @@ function Tasks({ projectId }) {
               editType='dropdownedit'
               edit={scheduleRelevanceEdit}
               template={(props) => props.ScheduleRelevance || 'Yes'}
-            />
-            <ColumnDirective
-              field='HasSubmittalDateConflict'
-              headerText='Alert'
-              width='40'
-              textAlign='Center'
-              allowEditing={false}
-              allowFiltering={false}
-              allowSorting={false}
-              template={(props) => {
-                if (props.HasSubmittalDateConflict === 1 || props.HasSubmittalDateConflict === true) {
-                  const conflictDate = props.EarliestConflictDate
-                    ? new Date(props.EarliestConflictDate).toISOString().split('T')[0]
-                    : '';
-                  return (
-                    <span
-                      title={`Task finishes after submittal required date${conflictDate ? ': ' + conflictDate : ''}`}
-                      style={{ fontSize: '16px', color: '#ff9800', cursor: 'help' }}
-                    >&#9888;</span>
-                  );
-                }
-                return null;
-              }}
-            />
-            <ColumnDirective
-              field='EarliestConflictDate'
-              visible={false}
-            />
-            <ColumnDirective
-              field='Status'
-              headerText='Status'
-              width='110'
-              allowEditing={false}
-              template={(props) => {
-                const status = calculateStatus(props);
-                const color = status === 'Finished' ? '#28a745' : status === 'Late' ? '#dc3545' : '#007bff';
-                return <span style={{ color, fontWeight: 600 }}>{status}</span>;
-              }}
             />
           </ColumnsDirective>
           <Inject services={[Sort, Toolbar, Filter, Edit, Resize, Selection, Group]} />

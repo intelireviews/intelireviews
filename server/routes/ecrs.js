@@ -282,6 +282,74 @@ async function logEcrAudit(pool, { ecrId, action, performedBy, details, fieldCha
     `);
 }
 
+/** Complete any active ECR workflow when approve/reject is done via Section II. Keeps workflow in sync. */
+async function completeEcrWorkflow(pool, ecrId, decision, username, details) {
+  try {
+    const wfCheck = await pool.request().query(`SELECT OBJECT_ID('dbo.ApprovalWorkflows') AS tid`);
+    if (!wfCheck.recordset[0]?.tid) return;
+
+    const wfResult = await pool.request()
+      .input('entityId', sql.Int, ecrId)
+      .query(`
+        SELECT * FROM dbo.ApprovalWorkflows
+        WHERE EntityType = 'ECR' AND EntityId = @entityId AND Status IN ('Pending', 'InProgress')
+      `);
+    if (!wfResult.recordset.length) return;
+
+    const workflow = wfResult.recordset[0];
+    const wfStatus = decision === 'Approved' ? 'Approved' : 'Rejected';
+    const auditAction = decision === 'Approved' ? 'WorkflowApproved' : 'WorkflowRejected';
+
+    await pool.request()
+      .input('id', sql.Int, workflow.Id)
+      .input('username', sql.NVarChar(100), username)
+      .query(`
+        UPDATE dbo.ApprovalWorkflows
+        SET Status = @wfStatus, CompletedDate = GETDATE(), ModifiedBy = @username, ModifiedDate = GETDATE()
+        WHERE Id = @id
+      `);
+
+    const activeStep = await pool.request()
+      .input('workflowId', sql.Int, workflow.Id)
+      .query(`SELECT Id FROM dbo.ApprovalWorkflowSteps WHERE WorkflowId = @workflowId AND Status = 'InProgress'`);
+
+    if (activeStep.recordset.length > 0) {
+      await pool.request()
+        .input('stepId', sql.Int, activeStep.recordset[0].Id)
+        .input('decision', sql.NVarChar(50), decision)
+        .input('comments', sql.NVarChar(sql.MAX), details || null)
+        .query(`
+          UPDATE dbo.ApprovalWorkflowSteps
+          SET Status = @decision, Decision = @decision, DecisionDate = GETDATE(), DecisionComments = @comments, ModifiedDate = GETDATE()
+          WHERE Id = @stepId
+        `);
+    }
+
+    await pool.request()
+      .input('workflowId', sql.Int, workflow.Id)
+      .query(`
+        UPDATE dbo.ApprovalWorkflowSteps
+        SET Status = 'Skipped', ModifiedDate = GETDATE()
+        WHERE WorkflowId = @workflowId AND Status = 'Pending'
+      `);
+
+    const walCheck = await pool.request().query(`SELECT OBJECT_ID('dbo.WorkflowAuditLog') AS tid`);
+    if (walCheck.recordset[0]?.tid) {
+      await pool.request()
+        .input('workflowId', sql.Int, workflow.Id)
+        .input('action', sql.NVarChar(100), auditAction)
+        .input('performedBy', sql.NVarChar(200), username)
+        .input('details', sql.NVarChar(sql.MAX), details || (decision === 'Approved' ? 'Approved via Section II - Responder.' : 'Rejected via Section II - Responder.'))
+        .query(`
+          INSERT INTO dbo.WorkflowAuditLog (WorkflowId, WorkflowStepId, Action, PerformedBy, Details)
+          VALUES (@workflowId, NULL, @action, @performedBy, @details)
+        `);
+    }
+  } catch (err) {
+    console.error('completeEcrWorkflow error (non-fatal):', err.message);
+  }
+}
+
 const TRACKED_FIELDS = ['ChangeType', 'RequesterType', 'RequestedByPerson', 'RequestDate',
   'DueDate', 'Status', 'ApproverEmail', 'ResubmittalRequired', 'AsBuiltRequired', 'Description', 'ResponderComments'];
 
@@ -475,6 +543,7 @@ async function handleApprove(req, res) {
   try {
     const id = parseInt(req.params.id, 10);
     if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid ECR id' });
+    const comments = (req.body && (req.body.comments || req.body.Comments)) ? String(req.body.comments || req.body.Comments).trim() || null : null;
     const pool = await getPool();
     await ensureTable(pool);
     const current = await pool.request()
@@ -487,20 +556,33 @@ async function handleApprove(req, res) {
     const ecr = current.recordset[0];
     const username = getUsername(req);
     const oid = getOid(req);
-    await pool.request()
+    const updateRequest = pool.request()
       .input('id', sql.Int, id)
-      .input('ModifiedBy', sql.NVarChar(100), username)
-      .query(`
+      .input('ModifiedBy', sql.NVarChar(100), username);
+    if (comments) {
+      updateRequest.input('ResponderComments', sql.NVarChar(sql.MAX), comments);
+    }
+    await updateRequest.query(comments
+      ? `
+        UPDATE dbo.EngineeringChangeRequests
+        SET Status = 'Approved', ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE(),
+            ResponderComments = @ResponderComments
+        WHERE Id = @id
+      `
+      : `
         UPDATE dbo.EngineeringChangeRequests
         SET Status = 'Approved', ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE()
         WHERE Id = @id
-      `);
+      `
+    );
     await logEcrAudit(pool, {
       ecrId: id,
       action: 'Approved',
       performedBy: username,
       details: 'Status changed from Pending Response to Approved.'
     });
+
+    await completeEcrWorkflow(pool, id, 'Approved', username, 'Approved via Section II - Responder.');
 
     const approverMember = await getCurrentMemberByOid(pool, oid);
     const approverName = approverMember ? approverMember.DisplayName : username;
@@ -531,6 +613,7 @@ async function handleReject(req, res) {
   try {
     const id = parseInt(req.params.id, 10);
     if (!Number.isInteger(id) || id < 1) return res.status(400).json({ error: 'Invalid ECR id' });
+    const comments = (req.body && (req.body.comments || req.body.Comments)) ? String(req.body.comments || req.body.Comments).trim() : null;
     const pool = await getPool();
     await ensureTable(pool);
     const current = await pool.request()
@@ -546,17 +629,24 @@ async function handleReject(req, res) {
     await pool.request()
       .input('id', sql.Int, id)
       .input('ModifiedBy', sql.NVarChar(100), username)
+      .input('ResponderComments', sql.NVarChar(sql.MAX), comments || null)
       .query(`
         UPDATE dbo.EngineeringChangeRequests
-        SET Status = 'Rejected', ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE()
+        SET Status = 'Rejected', ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE(),
+            ResponderComments = @ResponderComments
         WHERE Id = @id
       `);
+    const auditDetails = comments
+      ? `ECR rejected. Status changed from Pending Response to Rejected. Comments: ${comments}`
+      : 'ECR rejected. Status changed from Pending Response to Rejected.';
     await logEcrAudit(pool, {
       ecrId: id,
       action: 'Rejected',
       performedBy: username,
-      details: 'ECR rejected. Status changed from Pending Response to Rejected.'
+      details: auditDetails
     });
+
+    await completeEcrWorkflow(pool, id, 'Rejected', username, comments || 'Rejected via Section II - Responder.');
 
     const rejectorMember = await getCurrentMemberByOid(pool, oid);
     const rejectorName = rejectorMember ? rejectorMember.DisplayName : username;
@@ -564,6 +654,9 @@ async function handleReject(req, res) {
     const creator = await getMemberByEmail(pool, ecr.CreatedBy);
 
     if (creator) {
+      const rejectMsg = comments
+        ? `${rejectorName} rejected ${ecrLabel}: ${comments}`
+        : `${rejectorName} rejected ${ecrLabel}. Please review and revise.`;
       await sendNotification(pool, {
         recipientMemberId: creator.Id,
         recipientOid: creator.AzureAdOid,
@@ -572,7 +665,7 @@ async function handleReject(req, res) {
         entityType: 'ECR',
         entityId: id,
         title: `${ecrLabel} has been rejected`,
-        message: `${rejectorName} rejected ${ecrLabel}. Please review and revise.`
+        message: rejectMsg
       });
     }
 

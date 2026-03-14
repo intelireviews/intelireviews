@@ -137,6 +137,10 @@ async function getUserByOid(oid) {
   return graphRequest('GET', `/users/${oid}?$select=id,displayName,mail,userPrincipalName,externalUserState`);
 }
 
+/**
+ * Get Azure AD profile photo for any user by OID. Requires User.Read.All application permission with admin consent.
+ * Used by /api/members/me/photo (current user) and /api/members/:id/photo (Resource column in Documents grid).
+ */
 async function getUserPhoto(oid) {
   const token = await getAccessToken();
   const url = `${GRAPH_BASE}/users/${oid}/photo/$value`;

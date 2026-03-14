@@ -285,35 +285,6 @@ async function restore() {
   }
 
   // =====================================================
-  // 11. RFI STATUSES (for Projects 1 & 2, from code seeds)
-  // =====================================================
-  console.log('--- Restoring RFIStatuses ---');
-  const rfiCount = (await pool.request().query('SELECT COUNT(*) as cnt FROM dbo.RFIStatuses')).recordset[0].cnt;
-  if (rfiCount === 0) {
-    const rfiStatuses = [
-      { name: 'Draft', color: '#FFFF00', order: 1, icon: 'draft' },
-      { name: 'Waiting for Submission', color: '#00FFFF', order: 2, icon: 'waiting' },
-      { name: 'Under Review', color: '#FF0000', order: 3, icon: 'review' },
-      { name: 'Closed', color: '#80FF80', order: 4, icon: 'check' },
-    ];
-    for (const pid of projectIds) {
-      for (const rs of rfiStatuses) {
-        await pool.request()
-          .input('StatusName', sql.NVarChar(100), rs.name)
-          .input('DisplayOrder', sql.Int, rs.order)
-          .input('Color', sql.NVarChar(20), rs.color)
-          .input('Icon', sql.NVarChar(50), rs.icon)
-          .input('ProjectId', sql.Int, pid)
-          .query(`INSERT INTO dbo.RFIStatuses (StatusName, DisplayOrder, Color, Icon, ProjectId, State, CreatedBy, ModifiedBy)
-                  VALUES (@StatusName, @DisplayOrder, @Color, @Icon, @ProjectId, 'Active', 'system', 'system')`);
-      }
-    }
-    console.log(`  Inserted ${rfiStatuses.length} RFI statuses for ${projectIds.length} project(s)`);
-  } else {
-    console.log(`  Skipped (${rfiCount} rows already exist)`);
-  }
-
-  // =====================================================
   // SUMMARY
   // =====================================================
   console.log('\n========================================');
@@ -330,7 +301,6 @@ async function restore() {
   console.log('  - SubmittalStatus (5 workflow statuses)');
   console.log('  - SubmittalTypes (11 USACE codes per project)');
   console.log('  - SubmittalReturnStatus (11 USACE return codes per project)');
-  console.log('  - RFIStatuses (4 per project)');
   console.log('\nNOT recoverable (no data captured):');
   console.log('  - DocumentTypes (user-created data)');
   console.log('  - ContractSections (user-created data)');

@@ -6,15 +6,14 @@ import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import html2canvas from 'html2canvas';
 import API_BASE_URL from '../config/api';
+import { RFI_STATUSES } from '../config/constants';
 import { getCurrentUser, getAuthHeaders } from '../utils/auth';
 
 const API_URL = `${API_BASE_URL}/api/rfis`;
-const RFI_STATUSES_URL = `${API_BASE_URL}/api/rfi-statuses`;
 const PROJECTS_URL = `${API_BASE_URL}/api/projects`;
 
 function RFIKPIs({ projectId = 1 }) {
   const [rfiData, setRfiData] = useState([]);
-  const [rfiStatuses, setRfiStatuses] = useState([]);
   const [projectInfo, setProjectInfo] = useState(null);
   const [loading, setLoading] = useState(true);
   const [expandedTiles, setExpandedTiles] = useState({
@@ -83,11 +82,8 @@ function RFIKPIs({ projectId = 1 }) {
       setLoading(true);
       try {
         const headers = await getAuthHeaders();
-        const [rfisRes, statusesRes, projectRes] = await Promise.all([
+        const [rfisRes, projectRes] = await Promise.all([
           fetch(projectId ? `${API_URL}?projectId=${projectId}` : API_URL, {
-            headers
-          }),
-          fetch(`${RFI_STATUSES_URL}?projectId=${projectId}`, {
             headers
           }),
           fetch(`${PROJECTS_URL}/${projectId}`, {
@@ -98,10 +94,6 @@ function RFIKPIs({ projectId = 1 }) {
         if (rfisRes.ok) {
           const rfis = await rfisRes.json();
           setRfiData(rfis);
-        }
-        if (statusesRes.ok) {
-          const statuses = await statusesRes.json();
-          setRfiStatuses(statuses || []);
         }
         if (projectRes.ok) {
           const project = await projectRes.json();
@@ -145,12 +137,12 @@ function RFIKPIs({ projectId = 1 }) {
 
   const totalRFIs = filteredRfiData.length;
 
-  // RFIs by status
+  // RFIs by status (use hardcoded RFI_STATUSES for colors)
   const statusCounts = {};
   const statusColorMap = {};
-  rfiStatuses.forEach(s => {
-    statusCounts[s.StatusName] = 0;
-    statusColorMap[s.StatusName] = s.Color || '#999';
+  RFI_STATUSES.forEach(s => {
+    statusCounts[s.name] = 0;
+    statusColorMap[s.name] = s.color || '#999';
   });
   filteredRfiData.forEach(rfi => {
     if (rfi.Status) {
@@ -470,7 +462,7 @@ function RFIKPIs({ projectId = 1 }) {
         setExpandedTiles({
           statusOverview: true,
           overdueAnalysis: true,
-          priorityBreakdown: true
+          overduePriority: true
         });
         
         // Wait for React to re-render with expanded tiles and charts to fully render

@@ -123,6 +123,51 @@ router.get('/entity-types', async (req, res) => {
   }
 });
 
+// POST /api/action-items/bulk-dismiss - Dismiss multiple action items by ID
+router.post('/bulk-dismiss', async (req, res) => {
+  try {
+    const { ids } = req.body;
+    if (!Array.isArray(ids) || ids.length === 0) {
+      return res.status(400).json({ error: 'ids must be a non-empty array' });
+    }
+    const safeIds = ids.filter(id => Number.isInteger(Number(id)) && id > 0);
+    if (safeIds.length === 0) {
+      return res.status(400).json({ error: 'No valid action item IDs provided' });
+    }
+
+    const pool = await getPool();
+    const oid = getOid(req);
+    const memberId = await getCurrentMemberId(pool, oid);
+
+    const tableCheck = await pool.request().query("SELECT OBJECT_ID('dbo.UserActionItems') AS tid");
+    if (!tableCheck.recordset[0].tid) return res.json({ success: true, dismissedCount: 0 });
+
+    const request = pool.request();
+    const placeholders = safeIds.map((_, i) => `@id${i}`).join(', ');
+    safeIds.forEach((id, i) => {
+      request.input(`id${i}`, sql.Int, id);
+    });
+
+    let query = `UPDATE dbo.UserActionItems SET Status = 'Dismissed', ModifiedDate = GETDATE() WHERE Id IN (${placeholders})`;
+    if (memberId) {
+      query += ' AND AssigneeMemberId = @memberId';
+      request.input('memberId', sql.Int, memberId);
+    } else if (oid) {
+      query += ' AND AssigneeOid = @oid';
+      request.input('oid', sql.NVarChar(100), oid);
+    } else {
+      return res.json({ success: true, dismissedCount: 0 });
+    }
+
+    const result = await request.query(query);
+    const dismissedCount = result.rowsAffected[0] || 0;
+    res.json({ success: true, dismissedCount });
+  } catch (err) {
+    console.error('POST /api/action-items/bulk-dismiss error:', err);
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // PUT /api/action-items/:id/dismiss
 router.put('/:id/dismiss', async (req, res) => {
   try {

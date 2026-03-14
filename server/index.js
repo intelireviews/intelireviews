@@ -26,7 +26,6 @@ const projectsRouter = require('./routes/projects');
 const statusesRouter = require('./routes/statuses');
 const projectTypesRouter = require('./routes/projectTypes');
 const rfisRouter = require('./routes/rfis');
-const rfiStatusesRouter = require('./routes/rfiStatuses');
 const contractSectionsRouter = require('./routes/contractSections');
 const uploadRouter = require('./routes/upload');
 const submittalStatusesRouter = require('./routes/submittalStatuses');
@@ -40,6 +39,9 @@ const companiesRouter = require('./routes/companies');
 const taskTypesRouter = require('./routes/taskTypes');
 const tasksRouter = require('./routes/tasks');
 const scheduleRouter = require('./routes/schedule');
+const actualHoursRouter = require('./routes/actualHours');
+const projectUserFilterRouter = require('./routes/projectUserFilter');
+const engineeringCapacityRouter = require('./routes/engineeringCapacity');
 const lettersRouter = require('./routes/letters');
 const letterStatusesRouter = require('./routes/letterStatuses');
 const ecrsRouter = require('./routes/ecrs');
@@ -49,7 +51,6 @@ const notificationsRouter = require('./routes/notifications');
 const actionItemsRouter = require('./routes/actionItems');
 const webhooksRouter = require('./routes/webhooks');
 const monitoringRouter = require('./routes/monitoring');
-const aiUsageRouter = require('./routes/aiUsage');
 const marketplaceRouter = require('./routes/marketplace');
 const designReviewsRouter = require('./routes/designReviews');
 const designReviewDocumentsRouter = require('./routes/designReviewDocuments');
@@ -76,6 +77,17 @@ try {
 
 const app = express();
 const PORT = process.env.PORT || process.env.API_PORT || 5000;
+const bodyLimit = process.env.API_BODY_LIMIT || '12mb';
+
+const trustProxyRaw = String(process.env.EXPRESS_TRUST_PROXY || '').trim().toLowerCase();
+if (trustProxyRaw === 'false' || trustProxyRaw === '0') {
+  app.set('trust proxy', false);
+} else if (trustProxyRaw) {
+  app.set('trust proxy', trustProxyRaw === 'true' ? 1 : trustProxyRaw);
+} else {
+  // Default to first proxy hop to support Front Door/App Service and local dev proxy headers.
+  app.set('trust proxy', 1);
+}
 
 // Security headers – allow MSAL to connect to Microsoft login endpoints
 app.use(helmet({
@@ -97,6 +109,7 @@ app.use(helmet({
         "https://graph.microsoft.com",
         "https://*.blob.core.windows.net",
       ],
+      mediaSrc: ["'self'", "blob:"],
       frameSrc: ["'self'", "https://login.microsoftonline.com"],
       formAction: ["'self'", "https://login.microsoftonline.com"],
     },
@@ -135,7 +148,8 @@ app.use('/api/webhooks', webhooksRouter);
 // Marketplace landing page (no auth required -- purchaser authenticates via Entra SSO in the UI)
 app.use('/marketplace', marketplaceRouter);
 
-app.use(express.json());
+app.use(express.json({ limit: bodyLimit }));
+app.use(express.urlencoded({ extended: true, limit: bodyLimit }));
 
 // Health check (no auth required). Returns quickly to avoid load balancer timeout; DB check has 5s cap.
 app.get('/api/health', async (req, res) => {
@@ -186,6 +200,9 @@ app.use('/api', authMiddleware);
 
 // Multi-tenant isolation: resolve CompanyId and validate project ownership
 app.use('/api', requireCompanyAccess());
+
+// Remove approver - register early so it matches before workflows router
+app.post('/api/workflows/:id/steps/:stepId/remove', workflowsRouter.handleRemoveStep);
 
 // Auth check endpoint: returns current user when token is valid (for debugging / verification)
 app.get('/api/auth/me', (req, res) => {
@@ -336,7 +353,6 @@ app.use('/api/wbs-items', wbsItemsRouter);
 app.use('/api/projects', projectsRouter);
 app.use('/api/statuses', statusesRouter);
 app.use('/api/project-types', projectTypesRouter);
-app.use('/api/rfi-statuses', rfiStatusesRouter);
 app.use('/api/rfis', rfisRouter);
 app.use('/api/contract-sections', contractSectionsRouter);
 app.use('/api/upload', uploadRouter);
@@ -352,6 +368,9 @@ if (guestUsersRouter) app.use('/api/guest-users', guestUsersRouter);
 app.use('/api/task-types', taskTypesRouter);
 app.use('/api/tasks', tasksRouter);
 app.use('/api/schedule', scheduleRouter);
+app.use('/api/actual-hours', actualHoursRouter);
+app.use('/api/project-user-filter', projectUserFilterRouter);
+app.use('/api/engineering-capacity', engineeringCapacityRouter);
 app.use('/api/letters', lettersRouter);
 app.use('/api/letter-statuses', letterStatusesRouter);
 app.use('/api/ecrs', ecrsRouter);
@@ -360,7 +379,6 @@ app.use('/api/workflows', workflowsRouter);
 app.use('/api/notifications', notificationsRouter);
 app.use('/api/action-items', actionItemsRouter);
 app.use('/api/monitoring', monitoringRouter);
-app.use('/api/ai-usage', aiUsageRouter);
 if (membersRouter) app.use('/api/members', membersRouter);
 if (roleTemplatesRouter) app.use('/api/role-templates', roleTemplatesRouter);
 app.use('/api/design-reviews', designReviewsRouter);

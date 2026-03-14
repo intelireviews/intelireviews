@@ -25,7 +25,6 @@ const GET_ENDPOINTS = [
   '/api/project-types',
   '/api/companies',
   '/api/contract-sections',
-  '/api/rfi-statuses',
   '/api/task-types',
   '/api/auth/me',
 ];

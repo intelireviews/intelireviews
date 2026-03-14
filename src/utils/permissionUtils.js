@@ -47,7 +47,9 @@ export const TAB_TO_MODULES = {
   letters: ['letters'],
   schedule: ['schedule'],
   capacity: ['capacity'],
+  actualHours: ['capacity'],
   scheduleUnified: ['schedule'],
+  engineeringCapacity: ['capacity'],
   kpis: ['kpis'],
   rfikpis: ['kpis'],
   submittalkpis: ['kpis'],
@@ -60,7 +62,6 @@ export const TAB_TO_MODULES = {
   functions: ['project_setup'],
   submittalstatuses: ['project_setup'],
   submittaltype: ['project_setup'],
-  rfistatusmgmt: ['project_setup'],
   letterstatusmgmt: ['project_setup'],
   projects: ['projects', 'project_setup'],
   documenttype: ['project_setup'],
@@ -72,7 +73,6 @@ export const TAB_TO_MODULES = {
   companies: ['company_admin'],
   members: ['member_admin'],
   systemmonitor: ['subscription_admin'],
-  aiusage: ['subscription_admin'],
 };
 
 /**
@@ -108,6 +108,7 @@ export const ALL_TAB_KEYS_ORDERED = [
   'schedule',
   'capacity',
   'scheduleUnified',
+  'engineeringCapacity',
   'kpis',
   'rfikpis',
   'submittalkpis',
@@ -121,7 +122,6 @@ export const ALL_TAB_KEYS_ORDERED = [
   'submittalstatuses',
   'submittaltype',
   'designreviewtypes',
-  'rfistatusmgmt',
   'letterstatusmgmt',
   'projects',
   'documenttype',

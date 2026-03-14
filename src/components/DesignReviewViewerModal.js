@@ -9,7 +9,6 @@ function DesignReviewViewerModal({
   reviewId,
   documentId,
   docNumber,
-  docTitle,
   docRev,
   hasPdf,
   readOnly,
@@ -18,7 +17,6 @@ function DesignReviewViewerModal({
 }) {
   const [currentUserDisplayName, setCurrentUserDisplayName] = useState(null);
   const [authorFilter, setAuthorFilter] = useState('All Authors');
-  const [hasAnnotations, setHasAnnotations] = useState(false);
   const [annotationAuthors, setAnnotationAuthors] = useState([]);
   const [savingBeforeClose, setSavingBeforeClose] = useState(false);
   const pdfViewerRef = useRef(null);
@@ -39,12 +37,7 @@ function DesignReviewViewerModal({
   }, []);
 
   const handleAnnotationsChange = useCallback((info) => {
-    if (typeof info === 'boolean') {
-      setHasAnnotations(info);
-      return;
-    }
-    setHasAnnotations(info.hasAnnotations);
-    if (info.authors) setAnnotationAuthors(info.authors);
+    if (info && info.authors) setAnnotationAuthors(info.authors);
   }, []);
 
   const handleViewerDone = useCallback(async () => {
@@ -55,7 +48,6 @@ function DesignReviewViewerModal({
       }
     } catch (err) {
       if (onSaveFailed) onSaveFailed(err?.message || 'Failed to save annotations');
-      /* best effort – still close like approval workflow viewer */
     }
     setSavingBeforeClose(false);
     onCloseRef.current?.();
@@ -137,19 +129,21 @@ function DesignReviewViewerModal({
         </button>
       </div>
 
-      <div style={{ flex: 1, minHeight: 0 }}>
-        <PDFViewer
-          ref={pdfViewerRef}
-          documentId={documentId}
-          documentTitle={null}
-          snapshotUrl={`${API_BASE_URL}/api/upload/design-review-document/${reviewId}/${documentId}/download`}
-          showBackButton={false}
-          designReviewId={reviewId}
-          currentUserName={currentUserDisplayName}
-          readOnly={readOnly}
-          authorFilter={authorFilter}
-          onAnnotationsChange={handleAnnotationsChange}
-        />
+      <div style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
+        <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
+          <PDFViewer
+            ref={pdfViewerRef}
+            documentId={documentId}
+            documentTitle={null}
+            snapshotUrl={`${API_BASE_URL}/api/upload/design-review-document/${reviewId}/${documentId}/download`}
+            showBackButton={false}
+            designReviewId={reviewId}
+            currentUserName={currentUserDisplayName}
+            readOnly={readOnly}
+            authorFilter={authorFilter}
+            onAnnotationsChange={handleAnnotationsChange}
+          />
+        </div>
       </div>
     </div>
   );

@@ -8,7 +8,9 @@ import ApprovalWorkflowDialog from './ApprovalWorkflowDialog';
 import ApprovalWorkflowPanel from './ApprovalWorkflowPanel';
 import WorkflowHistoryPanel from './WorkflowHistoryPanel';
 import DocumentApprovalModal from './DocumentApprovalModal';
+import DocumentAssignUserModal from './DocumentAssignUserModal';
 import PDFViewer from './PDFViewer';
+import UserAvatar from './UserAvatar';
 import './RFI.css';
 import './Documents.css';
 import API_BASE_URL from '../config/api';
@@ -219,6 +221,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
   const [returnStatusIcons, setReturnStatusIcons] = useState({});
   const [submittalsData, setSubmittalItemsData] = useState([]);
   const [showObsolete, setShowObsolete] = useState(false);
+  const [showTaskColumns, setShowTaskColumns] = useState(true);
   const [linkableTasks, setLinkableTasks] = useState([]);
   const [showTaskModal, setShowTaskModal] = useState(false);
   const [selectedTaskForAssign, setSelectedTaskForAssign] = useState(null);
@@ -230,7 +233,9 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
   const [revisionEditorOpen, setRevisionEditorOpen] = useState(false);
   const [showEcrChooser, setShowEcrChooser] = useState(false);
   const [ecrChooserDoc, setEcrChooserDoc] = useState(null);
-  const [gridSelectionSummary, setGridSelectionSummary] = useState({ count: 0, singleStatus: null, hasInProgress: false });
+  const [gridSelectionSummary, setGridSelectionSummary] = useState({ count: 0, singleStatus: null, hasInProgress: false, hasAssigned: false });
+  const [showAssignUserModal, setShowAssignUserModal] = useState(false);
+  const [documentsForAssignUser, setDocumentsForAssignUser] = useState([]);
   const [documentData, setDocumentData] = useState([]);
   const [isLoadingDocuments, setIsLoadingDocuments] = useState(true);
   const [revisionEditableStatusIds, setRevisionEditableStatusIds] = useState([]);
@@ -261,7 +266,8 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       ? normalizeDocStatus(selected[0].DocumentStatus)
       : null;
     const hasInProgress = selected.some(r => normalizeDocStatus(r.DocumentStatus) === 'In Progress');
-    setGridSelectionSummary({ count, singleStatus, hasInProgress });
+    const hasAssigned = selected.some(r => r.ResourceMemberId != null && r.ResourceMemberId > 0);
+    setGridSelectionSummary({ count, singleStatus, hasInProgress, hasAssigned });
   }, []);
 
   // Save current grid visual state (scroll position + collapsed groups)
@@ -284,9 +290,10 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
     collapsedGroupsRef.current = collapsed;
   }, []);
 
-  const fetchDocuments = useCallback(async () => {
+  const fetchDocuments = useCallback(async (options = {}) => {
+    const { silent } = options;
     try {
-      setIsLoadingDocuments(true);
+      if (!silent) setIsLoadingDocuments(true);
       const url = projectId ? `${DOCUMENTS_API}?projectId=${projectId}` : DOCUMENTS_API;
       const headers = await getAuthHeaders();
       const response = await fetch(url, { headers });
@@ -302,20 +309,20 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       const signature = `${data.length}|${maxModified}`;
       if (prevDataSignatureRef.current === signature) return;
 
-      saveGridState();
+      if (!silent) saveGridState();
       prevDataSignatureRef.current = signature;
       setDocumentData(data);
     } catch (err) {
       showNotification('Failed to load documents: ' + err.message, 'error');
     } finally {
-      setIsLoadingDocuments(false);
+      if (!silent) setIsLoadingDocuments(false);
     }
   }, [projectId, saveGridState]);
 
   // Force-reload after mutations: invalidate signature so fresh data is always applied
-  const reloadDocuments = useCallback(async () => {
+  const reloadDocuments = useCallback(async (opts) => {
     prevDataSignatureRef.current = null;
-    await fetchDocuments();
+    await fetchDocuments(opts);
   }, [fetchDocuments]);
 
   const refreshDocumentInGrid = useCallback(async (docId) => {
@@ -325,12 +332,14 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       const res = await fetch(`${DOCUMENTS_API}/${docId}/full`, { headers });
       if (!res.ok) return;
       const updatedDoc = await res.json();
+      // Merge document-level fields only; preserve SubmittalItemId, SubmittalNumber, SubmittalStatus per row
+      const submittalFields = ['SubmittalItemId', 'SubmittalNumber', 'SubmittalStatus', 'SubmittalStatusColor', 'SubmittalStatusIcon', 'SubmittalReturnStatus', 'SubmittalReturnStatusColor', 'SubmittalReturnStatusIcon'];
+      const docFields = Object.keys(updatedDoc).filter(k => !submittalFields.includes(k));
+      const patch = {};
+      for (const k of docFields) patch[k] = updatedDoc[k];
 
       setDocumentData(prev => {
-        const idx = prev.findIndex(d => d.Id === docId);
-        if (idx === -1) return prev;
-        const next = [...prev];
-        next[idx] = updatedDoc;
+        const next = prev.map(d => (d.Id === docId ? { ...d, ...patch } : d));
         let maxMod = '';
         for (const d of next) {
           const md = d.ModifiedDate || '';
@@ -340,9 +349,9 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
         return next;
       });
 
-      if (gridRef.current) {
-        gridRef.current.setRowData(docId, updatedDoc);
-      }
+      requestAnimationFrame(() => {
+        gridRef.current?.refresh?.();
+      });
     } catch (_) { /* best-effort */ }
   }, []);
 
@@ -358,12 +367,21 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       const updates = results.filter(Boolean);
       if (!updates.length) return;
 
+      const updateMap = new Map();
+      for (const doc of updates) {
+        updateMap.set(doc.Id, {
+          ResourceMemberId: doc.ResourceMemberId,
+          ResourceDisplayName: doc.ResourceDisplayName,
+          ResourceEmail: doc.ResourceEmail,
+          ResourceAzureAdOid: doc.ResourceAzureAdOid,
+        });
+      }
+
       setDocumentData(prev => {
-        const next = [...prev];
-        for (const doc of updates) {
-          const idx = next.findIndex(d => d.Id === doc.Id);
-          if (idx !== -1) next[idx] = doc;
-        }
+        const next = prev.map(d => {
+          const fields = updateMap.get(d.Id);
+          return fields ? { ...d, ...fields } : d;
+        });
         let maxMod = '';
         for (const d of next) {
           const md = d.ModifiedDate || '';
@@ -373,11 +391,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
         return next;
       });
 
-      if (gridRef.current) {
-        for (const doc of updates) {
-          gridRef.current.setRowData(doc.Id, doc);
-        }
-      }
+      setTimeout(() => gridRef.current?.refresh?.(), 0);
     } catch (_) { /* best-effort */ }
   }, []);
 
@@ -539,11 +553,19 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
 
   const [gridKey, setGridKey] = useState(0);
   const prevShowObsoleteRef = useRef(showObsolete);
+  const prevShowTaskColumnsRef = useRef(showTaskColumns);
   useEffect(() => {
-    if (prevShowObsoleteRef.current === showObsolete) return;
-    prevShowObsoleteRef.current = showObsolete;
-    setGridKey(k => k + 1);
-  }, [showObsolete]);
+    let changed = false;
+    if (prevShowObsoleteRef.current !== showObsolete) {
+      prevShowObsoleteRef.current = showObsolete;
+      changed = true;
+    }
+    if (prevShowTaskColumnsRef.current !== showTaskColumns) {
+      prevShowTaskColumnsRef.current = showTaskColumns;
+      changed = true;
+    }
+    if (changed) setGridKey(k => k + 1);
+  }, [showObsolete, showTaskColumns]);
 
   // Resolve document Id from a grid row (handles Id/id and lookup by DocNumber+RevInternal when grid omits Id)
   const resolveDocumentId = useCallback((row, dataSource) => {
@@ -688,6 +710,65 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
           <polyline points="15 3 21 3 21 9"/>
           <line x1="10" y1="14" x2="21" y2="3"/>
         </svg>
+      </div>
+    );
+  };
+
+  // Resource column template - UserAvatar or Assign button; both clickable to open assign modal
+  const resourceTemplate = (props) => {
+    const hasResource = props.ResourceMemberId != null && props.ResourceMemberId > 0;
+    const onAssignClick = (e) => {
+      e.stopPropagation();
+      const selectedRecords = gridRef.current?.getSelectedRecords?.() || [];
+      const ids = selectedRecords.length > 0
+        ? selectedRecords.map(d => d.Id).filter(Boolean)
+        : (props.Id ? [props.Id] : []);
+      if (ids.length > 0) {
+        setDocumentsForAssignUser(ids);
+        setShowAssignUserModal(true);
+      }
+    };
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '2px 0' }}>
+        {hasResource ? (
+          <button
+            type="button"
+            onClick={onAssignClick}
+            style={{
+              display: 'flex', alignItems: 'center', padding: 0, margin: 0,
+              border: 'none', background: 'transparent', cursor: 'pointer',
+              textAlign: 'left',
+            }}
+            title={`${props.ResourceDisplayName || props.ResourceEmail || 'Resource'} — Click to change`}
+          >
+            <UserAvatar
+              memberId={props.ResourceMemberId}
+              displayName={props.ResourceDisplayName}
+              email={props.ResourceEmail}
+              size={28}
+              title={props.ResourceDisplayName || props.ResourceEmail}
+            />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={onAssignClick}
+            style={{
+              padding: '4px 8px', fontSize: '11px', cursor: 'pointer', borderRadius: '4px',
+              border: '1px solid #1976d2', background: '#fff', color: '#1976d2',
+              display: 'flex', alignItems: 'center', gap: '4px',
+            }}
+            title="Assign user"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+              <circle cx="8.5" cy="7" r="4"/>
+              <line x1="20" y1="8" x2="20" y2="14"/>
+              <line x1="23" y1="11" x2="17" y2="11"/>
+            </svg>
+            Assign
+          </button>
+        )}
       </div>
     );
   };
@@ -1072,21 +1153,24 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
   const filterSettings = { type: 'Excel' };
   const groupSettings = { columns: ['GroupNumber'], showDropArea: true, showGroupedColumn: false };
 
-  // Dynamic toolbar: Release only when single In Progress; Edit/Update/Delete hidden when single Released/Obsolete/Cancelled; Revise/ECR hidden when any selected is In Progress
+  // Dynamic toolbar: Release only when single In Progress; Delete hidden when single Released/Obsolete/Cancelled; Revise/ECR hidden when any selected is In Progress
+  // Edit/Update always shown (budget/date/task editable regardless of status)
   const toolbar = useMemo(() => {
-    const { count, singleStatus, hasInProgress } = gridSelectionSummary;
+    const { count, singleStatus, hasInProgress, hasAssigned } = gridSelectionSummary;
     const showRelease = count === 1 && ['In Progress', 'Pending Approval', 'Released'].includes(singleStatus);
-    const hideEditUpdate = count === 1 && singleStatus && ['Released', 'Obsolete', 'Cancelled'].includes(singleStatus);
+    const hideDelete = count === 1 && singleStatus && ['Released', 'Obsolete', 'Cancelled'].includes(singleStatus);
     const showReviseAndEcr = count >= 1 && !hasInProgress;
     const items = [
       'Add',
-      ...(hideEditUpdate ? [] : ['Edit']),
-      ...(hideEditUpdate ? [] : ['Delete']),
-      ...(hideEditUpdate ? [] : ['Update']),
+      'Edit',
+      ...(hideDelete ? [] : ['Delete']),
+      'Update',
       'Cancel',
       ...(showRelease ? [{ text: 'Approval Workflow', tooltipText: 'Upload PDF and submit for approval workflow', id: 'releaseDocument', prefixIcon: 'e-circle-check' }] : []),
       ...(showReviseAndEcr ? [{ text: 'Revise', tooltipText: 'Create revision (Released) or edit revision metadata (In Revision)', id: 'reviseDocument', prefixIcon: 'e-edit' }] : []),
       ...(showReviseAndEcr ? [{ text: 'Eng. Change Request', tooltipText: 'Create an engineering change request for the selected document', id: 'engChangeRequest', prefixIcon: 'e-edit' }] : []),
+      { text: 'Assign Resource', id: 'assignUser' },
+      ...(hasAssigned ? [{ text: 'Remove Resource', id: 'removeUser' }] : []),
       { text: 'Assign Submittal', id: 'assignSubmittal' },
       { text: 'Remove Submittal', id: 'removeSubmittal' },
       { text: 'Assign Task', id: 'assignTask' },
@@ -1297,6 +1381,54 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
     } else if (args.item.id === 'collapseAll') {
       if (gridRef.current.currentViewData && gridRef.current.currentViewData.length > 0) {
         gridRef.current.groupModule.collapseAll();
+      }
+    } else if (args.item.id === 'assignUser') {
+      const selectedRecords = gridRef.current.getSelectedRecords();
+      if (selectedRecords.length > 0) {
+        const ids = selectedRecords.map(d => d.Id).filter(Boolean);
+        if (ids.length > 0) {
+          setDocumentsForAssignUser(ids);
+          setShowAssignUserModal(true);
+        } else {
+          showNotification('Please select valid document(s) to assign user.', 'error');
+        }
+      } else {
+        showNotification('Please select one or more documents to assign a resource.', 'error');
+      }
+    } else if (args.item.id === 'removeUser') {
+      const selectedRecords = gridRef.current.getSelectedRecords();
+      if (selectedRecords.length > 0) {
+        const docsWithResource = selectedRecords.filter(d => d.ResourceMemberId != null && d.ResourceMemberId > 0);
+        if (docsWithResource.length === 0) {
+          showNotification('Selected document(s) do not have a resource assigned.', 'error');
+          return;
+        }
+        try {
+          const headers = await getAuthHeaders();
+          let successCount = 0;
+          let errorCount = 0;
+          for (const doc of docsWithResource) {
+            try {
+              const response = await fetch(`${DOCUMENTS_API}/${doc.Id}`, {
+                method: 'PATCH',
+                headers: { ...headers, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ resourceMemberId: null }),
+              });
+              if (!response.ok) { errorCount++; } else { successCount++; }
+            } catch { errorCount++; }
+          }
+          if (successCount > 0) {
+            showNotification(`Resource removed from ${successCount} document${successCount > 1 ? 's' : ''}.`, 'success');
+          }
+          if (errorCount > 0) {
+            showNotification(`Failed to remove resource from ${errorCount} document(s).`, 'error');
+          }
+          await refreshMultipleDocsInGrid(docsWithResource.map(d => d.Id));
+        } catch (err) {
+          showNotification(err.message, 'error');
+        }
+      } else {
+        showNotification('Please select one or more documents to remove resource assignment.', 'error');
       }
     } else if (args.item.id === 'assignSubmittal') {
       const selectedRecords = gridRef.current.getSelectedRecords();
@@ -1595,7 +1727,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
     }
   }, [updateGridSelectionSummary]);
 
-  // Prevent editing Released/Obsolete documents AND handle save with API validation
+  // Prevent deletion of Obsolete documents; allow editing budget/date fields regardless of status
   const handleActionBegin = async (args) => {
     if (args.requestType === 'beginEdit') {
       // Check if multiple documents are selected - only allow editing one at a time
@@ -1605,11 +1737,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
         showNotification('Please select only one document to edit.', 'error');
         return;
       }
-      const status = args.rowData?.DocumentStatus;
-      if (status === 'Released' || status === 'Obsolete' || status === 'Cancelled') {
-        args.cancel = true;
-        showNotification(`Cannot edit a ${status} document.${status === 'Released' ? ' Create a revision instead.' : ''}`, 'error');
-      }
+      // Budget/date fields are always editable; no status check
     }
     // Prevent deletion of Obsolete documents - use Cancel Revision instead
     if (args.requestType === 'delete') {
@@ -1636,20 +1764,46 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
             const err = await response.json();
             throw new Error(err.error || 'Failed to create document');
           }
-        } else if (args.action === 'edit') {
-          const response = await fetch(`${DOCUMENTS_API}/${d.Id}`, {
-            method: 'PUT', headers, body: JSON.stringify(d),
-          });
-          if (!response.ok) {
-            const err = await response.json();
-            throw new Error(err.error || 'Failed to update document');
-          }
-        }
-        gridRef.current?.closeEdit();
-        if (args.action === 'add') {
+          gridRef.current?.closeEdit();
           await reloadDocuments();
-        } else {
-          await refreshDocumentInGrid(d.Id);
+        } else if (args.action === 'edit') {
+          const status = d.DocumentStatus;
+          let savedDoc = null;
+          // Released/Obsolete/Cancelled: use PATCH for budget/date fields only (always editable)
+          if (status === 'Released' || status === 'Obsolete' || status === 'Cancelled') {
+            const budgetPayload = {
+              resourceMemberId: d.ResourceMemberId ?? d.resourceMemberId,
+              TaskId: d.TaskId ?? d.taskId,
+              GroupId: d.GroupId ?? d.groupId,
+              BaselinePlannedHours: d.BaselinePlannedHours,
+              PlannedHours: d.PlannedHours,
+              HoursOverridden: d.HoursOverridden,
+              BaselineStartDate: d.BaselineStartDate || null,
+              BaselineFinishDate: d.BaselineFinishDate || null,
+              CurrentStartDate: d.CurrentStartDate || null,
+              CurrentFinishDate: d.CurrentFinishDate || null,
+            };
+            const response = await fetch(`${DOCUMENTS_API}/${d.Id}`, {
+              method: 'PATCH', headers, body: JSON.stringify(budgetPayload),
+            });
+            if (!response.ok) {
+              const err = await response.json();
+              throw new Error(err.error || 'Failed to update document');
+            }
+            savedDoc = await response.json();
+          } else {
+            const response = await fetch(`${DOCUMENTS_API}/${d.Id}`, {
+              method: 'PUT', headers, body: JSON.stringify(d),
+            });
+            if (!response.ok) {
+              const err = await response.json();
+              throw new Error(err.error || 'Failed to update document');
+            }
+            savedDoc = await response.json();
+          }
+          gridRef.current?.closeEdit();
+          // Full reload to ensure Resource, Task, and all EVA columns refresh correctly
+          await reloadDocuments({ silent: true });
         }
         showNotification(args.action === 'add' ? 'Document created successfully' : 'Document updated successfully', 'success');
       } catch (err) {
@@ -1671,7 +1825,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
           </div>
         )}
         <div style={{
-          display: 'flex', alignItems: 'center', gap: '10px',
+          display: 'flex', alignItems: 'center', gap: '20px',
           padding: '6px 12px', backgroundColor: '#f8f9fa',
           borderBottom: '1px solid #e0e0e0', fontSize: '13px', color: '#555'
         }}>
@@ -1694,6 +1848,26 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
               }} />
             </div>
             <span>Show Obsolete & Cancelled</span>
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', userSelect: 'none' }}>
+            <div
+              onClick={() => setShowTaskColumns(prev => !prev)}
+              style={{
+                width: '36px', height: '20px', borderRadius: '10px',
+                backgroundColor: showTaskColumns ? '#1976d2' : '#ccc',
+                position: 'relative', cursor: 'pointer',
+                transition: 'background-color 0.2s'
+              }}
+            >
+              <div style={{
+                width: '16px', height: '16px', borderRadius: '50%',
+                backgroundColor: '#fff', position: 'absolute',
+                top: '2px', left: showTaskColumns ? '18px' : '2px',
+                transition: 'left 0.2s',
+                boxShadow: '0 1px 3px rgba(0,0,0,0.3)'
+              }} />
+            </div>
+            <span>Show EVA columns</span>
           </label>
         </div>
         {isLoadingDocuments && documentData.length === 0 && (
@@ -1746,6 +1920,14 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
         >
           <ColumnsDirective>
             <ColumnDirective field='Id' headerText='ID' width='60' textAlign='Right' isPrimaryKey={true} visible={false} />
+            <ColumnDirective field='ResourceMemberId' headerText='Resource' width='80' minWidth='60' template={resourceTemplate} allowEditing={false} allowFiltering={false} allowSorting={false} visible={showTaskColumns} />
+            <ColumnDirective field='TaskId' headerText='Task' width='200' minWidth='200' editType='dropdownedit' edit={taskEdit} template={taskTemplate} visible={showTaskColumns} />
+            <ColumnDirective field='BaselinePlannedHours' headerText='Baseline Planned Hrs' width='130' minWidth='130' textAlign='Right' editType='numericedit' validationRules={{ min: 0 }} format='N2' visible={showTaskColumns} />
+            <ColumnDirective field='PlannedHours' headerText='Current Planned Hrs' width='130' minWidth='130' textAlign='Right' editType='numericedit' validationRules={{ required: true, min: 0 }} format='N2' template={plannedHoursTemplate} visible={showTaskColumns} />
+            <ColumnDirective field='BaselineStartDate' headerText='Baseline Start' width='110' minWidth='110' type='date' format='yMd' textAlign='Right' editType='datepickeredit' visible={showTaskColumns} />
+            <ColumnDirective field='BaselineFinishDate' headerText='Baseline Finish' width='110' minWidth='110' type='date' format='yMd' textAlign='Right' editType='datepickeredit' visible={showTaskColumns} />
+            <ColumnDirective field='CurrentStartDate' headerText='Current Start' width='110' minWidth='110' type='date' format='yMd' textAlign='Right' editType='datepickeredit' visible={showTaskColumns} />
+            <ColumnDirective field='CurrentFinishDate' headerText='Current Finish' width='110' minWidth='110' type='date' format='yMd' textAlign='Right' editType='datepickeredit' visible={showTaskColumns} />
             <ColumnDirective field='ReleaseDocLink' headerText='Document' width='70' minWidth='70' template={pdfIconTemplate} allowEditing={false} allowFiltering={false} allowSorting={false} textAlign='Center' />
             <ColumnDirective field='SubmittalItemId' headerText='Submittal' width='70' minWidth='70' template={submittalLinkTemplate} allowEditing={false} allowFiltering={false} allowSorting={false} textAlign='Center' />
             <ColumnDirective field='DocumentStatus' headerText='Status' width='90' minWidth='90' template={statusTemplate} allowEditing={false} />
@@ -1765,8 +1947,6 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
             />
             <ColumnDirective field='RevInternal' headerText='Revision' width='80' minWidth='80' allowEditing={false} />
             <ColumnDirective field='DocTitle' headerText='Document Title' width='250' minWidth='250' validationRules={{ required: true, minLength: 5 }} />
-            <ColumnDirective field='TaskId' headerText='Task' width='200' minWidth='200' editType='dropdownedit' edit={taskEdit} template={taskTemplate} />
-            <ColumnDirective field='PlannedHours' headerText='Planned Hours' width='130' minWidth='130' textAlign='Right' editType='numericedit' validationRules={{ required: true, min: 0 }} format='N2' template={plannedHoursTemplate} />
             <ColumnDirective field='HoursOverridden' visible={false} />
             <ColumnDirective field='DateReleased' headerText='Date Released' width='130' minWidth='130' type='date' format='yMd' textAlign='Right' allowEditing={false} />
             <ColumnDirective field='DateRevised' headerText='Date Revised' width='130' minWidth='130' type='date' format='yMd' textAlign='Right' allowEditing={false} />
@@ -1777,6 +1957,18 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
         </GridComponent>
         </div>
       </div>
+
+      {/* Assign User Modal */}
+      <DocumentAssignUserModal
+        isOpen={showAssignUserModal}
+        onClose={() => { setShowAssignUserModal(false); setDocumentsForAssignUser([]); }}
+        projectId={projectId}
+        documentIds={documentsForAssignUser}
+        onAssigned={() => {
+          showNotification(`Resource assigned to ${documentsForAssignUser.length} document${documentsForAssignUser.length > 1 ? 's' : ''}.`, 'success');
+          reloadDocuments({ silent: true }).then(() => setGridKey(k => k + 1));
+        }}
+      />
 
       {/* Submittal Assignment Modal */}
       {showSubmittalModal && (
@@ -1881,8 +2073,6 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
                   <ColumnDirective field='WBSNumber' headerText='WBS Number' width='130' />
                   <ColumnDirective field='TaskType' headerText='Task Type' width='130' />
                   <ColumnDirective field='Description' headerText='Description' width='250' clipMode='EllipsisWithTooltip' />
-                  <ColumnDirective field='BaselineStartDate' headerText='Start' width='110' type='date' format='yMd' textAlign='Right' />
-                  <ColumnDirective field='BaselineFinishDate' headerText='Finish' width='110' type='date' format='yMd' textAlign='Right' />
                   <ColumnDirective field='Status' headerText='Status' width='100' />
                 </ColumnsDirective>
                 <Inject services={[Sort, Filter, Resize, Selection]} />
