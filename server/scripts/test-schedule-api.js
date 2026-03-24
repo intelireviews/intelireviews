@@ -32,31 +32,32 @@ function daysBetween(start, end) {
   return Math.max(0, Math.ceil(ms / (24 * 60 * 60 * 1000)));
 }
 
-function buildGanttRows(tasks, submittals, links, projectId) {
+function buildGanttRows(documents, submittals, links, projectId) {
   const rows = [];
   let taskIdSeq = 1;
-  const taskIdToGanttId = new Map();
+  const documentIdToGanttId = new Map();
   const submittalIdToGanttId = new Map();
-  const byTask = new Map();
-  (links || []).forEach(({ taskId, submittalItemId }) => {
-    if (!byTask.has(taskId)) byTask.set(taskId, []);
-    byTask.get(taskId).push(submittalItemId);
+  const byDocument = new Map();
+  (links || []).forEach(({ documentId, submittalItemId }) => {
+    if (!byDocument.has(documentId)) byDocument.set(documentId, []);
+    byDocument.get(documentId).push(submittalItemId);
   });
 
-  (tasks || []).forEach((t) => {
-    const start = parseDate(t.CurrentStartDate || t.BaselineStartDate);
-    const end = parseDate(t.CurrentFinishDate || t.BaselineFinishDate);
+  (documents || []).forEach((d) => {
+    const start = parseDate(d.CurrentStartDate || d.BaselineStartDate);
+    const end = parseDate(d.CurrentFinishDate || d.BaselineFinishDate);
+    if (!start && !end) return;
     const startDate = start || end || new Date();
     const endDate = end || start || new Date();
     const duration = daysBetween(startDate, endDate) || 1;
-    const work = t.CurrentHours != null ? Number(t.CurrentHours) : (t.BaselineHours != null ? Number(t.BaselineHours) : null);
-    const taskName = [t.WBSNumber, t.TaskType, t.Description].filter(Boolean).join(' - ') || `Task ${t.Id}`;
+    const work = d.PlannedHours != null ? Number(d.PlannedHours) : null;
+    const taskName = [d.DocNumber, d.RevInternal, d.DocTitle].filter(Boolean).join(' - ') || `Doc ${d.Id}`;
     const ganttId = taskIdSeq++;
-    taskIdToGanttId.set(t.Id, ganttId);
+    documentIdToGanttId.set(d.Id, ganttId);
     rows.push({
       TaskID: ganttId,
       TaskName: taskName,
-      ProjectId: t.ProjectId,
+      ProjectId: d.ProjectId,
       StartDate: startDate,
       EndDate: endDate,
       Duration: duration,
@@ -65,14 +66,14 @@ function buildGanttRows(tasks, submittals, links, projectId) {
       ParentId: null,
       resources: [],
       work: work,
-      BaselineStartDate: parseDate(t.BaselineStartDate),
-      BaselineEndDate: parseDate(t.BaselineFinishDate),
-      BaselineDuration: daysBetween(parseDate(t.BaselineStartDate), parseDate(t.BaselineFinishDate)) || null,
+      BaselineStartDate: parseDate(d.BaselineStartDate),
+      BaselineEndDate: parseDate(d.BaselineFinishDate),
+      BaselineDuration: daysBetween(parseDate(d.BaselineStartDate), parseDate(d.BaselineFinishDate)) || null,
       ContractSection: null,
       SubmittalNumber: null,
-      Status: null,
-      Type: 'Task',
-      SourceId: t.Id
+      Status: d.DocumentStatus || null,
+      Type: 'Document',
+      SourceId: d.Id
     });
   });
 
@@ -105,15 +106,15 @@ function buildGanttRows(tasks, submittals, links, projectId) {
     });
   });
 
-  byTask.forEach((submittalIds, taskId) => {
-    const taskGanttId = taskIdToGanttId.get(taskId);
-    if (taskGanttId == null) return;
+  byDocument.forEach((submittalIds, docId) => {
+    const docGanttId = documentIdToGanttId.get(docId);
+    if (docGanttId == null) return;
     const predIds = submittalIds
       .map((siId) => submittalIdToGanttId.get(siId))
       .filter((id) => id != null);
     if (predIds.length === 0) return;
-    const taskRow = rows.find((r) => r.TaskID === taskGanttId);
-    if (taskRow) taskRow.Predecessor = predIds.join(',');
+    const docRow = rows.find((r) => r.TaskID === docGanttId);
+    if (docRow) docRow.Predecessor = predIds.join(',');
   });
 
   let minStart = Infinity;
@@ -150,14 +151,14 @@ async function main() {
   const projectId = 1;
   console.log('Schedule API test — projectId=', projectId, 'base=', BASE, '\n');
 
-  const [tasksRes, submittalsRes, linksRes] = await Promise.all([
-    request('GET', `/api/tasks?projectId=${projectId}`),
+  const [documentsRes, submittalsRes, linksRes] = await Promise.all([
+    request('GET', `/api/documents?projectId=${projectId}`),
     request('GET', `/api/submittals?projectId=${projectId}`),
     request('GET', `/api/schedule/task-submittal-links?projectId=${projectId}`)
   ]);
 
-  if (!tasksRes.ok) {
-    console.error('GET /api/tasks failed:', tasksRes.status, tasksRes.text?.slice(0, 200));
+  if (!documentsRes.ok) {
+    console.error('GET /api/documents failed:', documentsRes.status, documentsRes.text?.slice(0, 200));
     process.exit(1);
   }
   if (!submittalsRes.ok) {
@@ -169,15 +170,15 @@ async function main() {
     process.exit(1);
   }
 
-  const tasks = Array.isArray(tasksRes.json) ? tasksRes.json : [];
+  const documents = Array.isArray(documentsRes.json) ? documentsRes.json : [];
   const submittals = Array.isArray(submittalsRes.json) ? submittalsRes.json : [];
   const links = Array.isArray(linksRes.json) ? linksRes.json : [];
 
-  console.log('Tasks:', tasks.length);
+  console.log('Documents:', documents.length);
   console.log('Submittals:', submittals.length);
-  console.log('Task-submittal links:', links.length);
+  console.log('Document-submittal links:', links.length);
 
-  const rows = buildGanttRows(tasks, submittals, links, projectId);
+  const rows = buildGanttRows(documents, submittals, links, projectId);
   console.log('Gantt rows built:', rows.length, '(including root)');
 
   const hasValidDates = rows.every((r) => {

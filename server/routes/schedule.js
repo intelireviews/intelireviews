@@ -15,13 +15,12 @@ router.get('/task-submittal-links', requirePermission('schedule', 'view'), async
     const result = await pool.request()
       .input('projectId', sql.Int, projectId)
       .query(`
-        SELECT DISTINCT d.TaskId AS taskId, sd.SubmittalItemId AS submittalItemId
+        SELECT DISTINCT d.Id AS documentId, sd.SubmittalItemId AS submittalItemId
         FROM dbo.Documents d
         INNER JOIN dbo.SubmittalDocuments sd ON sd.DocumentId = d.Id
           AND (sd.IsRemoved IS NULL OR sd.IsRemoved = 0)
         WHERE d.ProjectId = @projectId
-          AND d.TaskId IS NOT NULL
-        ORDER BY d.TaskId, sd.SubmittalItemId
+        ORDER BY d.Id, sd.SubmittalItemId
       `);
     res.json(result.recordset || []);
   } catch (err) {

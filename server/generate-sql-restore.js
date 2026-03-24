@@ -31,7 +31,6 @@ const TABLE_ORDER = [
   'Outages',
   'SubmittalReturnStatus',
   'WBSItems',
-  'ProjectTasks',
   'SubmittalItems',
   'Documents',
   'RFIs',

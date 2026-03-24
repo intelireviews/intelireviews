@@ -5,13 +5,10 @@ import { buildModuleAccess, canViewTab, getFirstAllowedTab } from './utils/permi
 import './App.css';
 import Documents from './components/Documents';
 import Submittals from './components/Submittals';
-import Schedule from './components/Schedule';
 import ScheduleUnified from './components/ScheduleUnified';
-import Capacity from './components/Capacity';
 import ActualHours from './components/ActualHours';
 import EngineeringCapacity from './components/EngineeringCapacity';
 import KPIs from './components/KPIs';
-import Tasks from './components/Tasks';
 import Projects from './components/Projects';
 import DocumentType from './components/DocumentType';
 import ContractSections from './components/ContractSections';
@@ -290,6 +287,11 @@ function App({ instance }) {
     }
   }, [meLoading, activeTab, canView, moduleAccess, isAccountAdmin]);
 
+  // Engineering Budget (tasks) tab removed — migrate stale state / bookmarks
+  useEffect(() => {
+    if (activeTab === 'tasks') setActiveTab('documents');
+  }, [activeTab]);
+
   const selectedProjectData = projects.find(p => p.Id === selectedProject);
 
   // Close dropdown when clicking outside
@@ -511,15 +513,6 @@ function App({ instance }) {
                                 <span className="nav-label">Documents</span>
                               </button>
                             )}
-                            {canView('tasks') && (
-                              <button 
-                                className={`nav-item ${activeTab === 'tasks' ? 'active' : ''}`}
-                                onClick={() => setActiveTab('tasks')}
-                              >
-                                <span className="e-icons e-check nav-sf-icon"></span>
-                                <span className="nav-label">Engineering Budget</span>
-                              </button>
-                            )}
                             {canView('actualHours') && (
                               <button 
                                 className={`nav-item ${activeTab === 'actualHours' ? 'active' : ''}`}
@@ -623,7 +616,7 @@ function App({ instance }) {
                     )}
 
                     {/* Engineering Section */}
-                    {(canView('schedule') || canView('capacity') || canView('scheduleUnified') || canView('engineeringCapacity')) && (
+                    {(canView('scheduleUnified') || canView('engineeringCapacity')) && (
                       <div className="nav-dropdown-section">
                         <button 
                           className="nav-dropdown-header"
@@ -634,31 +627,13 @@ function App({ instance }) {
                         </button>
                         {expandedSections.engineering && (
                           <div className="nav-dropdown-items">
-                            {canView('schedule') && (
-                              <button 
-                                className={`nav-item ${activeTab === 'schedule' ? 'active' : ''}`}
-                                onClick={() => setActiveTab('schedule')}
-                              >
-                                <Calendar size={14} className="nav-icon-svg" />
-                                <span className="nav-label">Engineering Schedule</span>
-                              </button>
-                            )}
-                            {canView('capacity') && (
-                              <button 
-                                className={`nav-item ${activeTab === 'capacity' ? 'active' : ''}`}
-                                onClick={() => setActiveTab('capacity')}
-                              >
-                                <BarChart2 size={14} className="nav-icon-svg" />
-                                <span className="nav-label">Obsolete</span>
-                              </button>
-                            )}
                             {canView('scheduleUnified') && (
                               <button 
                                 className={`nav-item ${activeTab === 'scheduleUnified' ? 'active' : ''}`}
                                 onClick={() => setActiveTab('scheduleUnified')}
                               >
                                 <Calendar size={14} className="nav-icon-svg" />
-                                <span className="nav-label">Unified Schedule</span>
+                                <span className="nav-label">Engineering Schedule</span>
                               </button>
                             )}
                             {canView('engineeringCapacity') && (
@@ -982,10 +957,8 @@ function App({ instance }) {
                   {activeTab === 'letters' && 'Letters'}
                   {activeTab === 'letterstatusmgmt' && 'Letter Status'}
                   {activeTab === 'submittals' && 'Submittals'}
-                  {activeTab === 'schedule' && 'Engineering Schedule'}
                   {activeTab === 'actualHours' && 'Time Control'}
-                  {activeTab === 'capacity' && 'Obsolete'}
-                  {activeTab === 'scheduleUnified' && 'Unified Schedule'}
+                  {activeTab === 'scheduleUnified' && 'Engineering Schedule'}
                   {activeTab === 'engineeringCapacity' && 'Engineering Capacity'}
                   {activeTab === 'kpis' && 'Project KPIs'}
                   {activeTab === 'rfikpis' && 'RFI KPIs'}
@@ -994,7 +967,6 @@ function App({ instance }) {
                   {activeTab === 'documentrevisionkpis' && 'Document Revision KPIs'}
                   {activeTab === 'ecrkpis' && 'ECR KPIs'}
                   {activeTab === 'submittalstatuses' && 'Submittal Return Status'}
-                  {activeTab === 'tasks' && 'Engineering Budget'}
                   {activeTab === 'mytasks' && 'My Tasks'}
                   {activeTab === 'ecr' && 'Engineering Change Requests'}
                   {activeTab === 'designreviews' && 'Design Reviews'}
@@ -1040,19 +1012,16 @@ function App({ instance }) {
             {activeTab === 'letters' && <Letters key={selectedProject} selectedProject={selectedProjectData} />}
             {activeTab === 'letterstatusmgmt' && <LetterStatusMgmt />}
             {activeTab === 'submittals' && <Submittals projectId={selectedProject} initialSubmittalId={initialSubmittalId} onSubmittalOpened={() => setInitialSubmittalId(null)} />}
-            {activeTab === 'schedule' && <Schedule projectId={selectedProject} />}
             {activeTab === 'actualHours' && <ActualHours projectId={selectedProject} />}
-            {activeTab === 'capacity' && <Capacity projectId={selectedProject} />}
             {activeTab === 'scheduleUnified' && <ScheduleUnified projectId={selectedProject} project={selectedProjectData} />}
             {activeTab === 'engineeringCapacity' && <EngineeringCapacity projectId={selectedProject} />}
-            {activeTab === 'kpis' && <KPIs />}
+            {activeTab === 'kpis' && <KPIs projectId={selectedProject} />}
             {activeTab === 'rfikpis' && <RFIKPIs projectId={selectedProject} />}
             {activeTab === 'submittalkpis' && <SubmittalKPIs projectId={selectedProject} />}
             {activeTab === 'letterkpis' && <LetterKPIs projectId={selectedProject} />}
             {activeTab === 'documentrevisionkpis' && <DocumentRevisionKPIs projectId={selectedProject} />}
             {activeTab === 'ecrkpis' && <ECRKPIs projectId={selectedProject} onOpenEcr={handleOpenEcrFromKpis} />}
             {activeTab === 'submittalstatuses' && <SubmittalStatuses key={selectedProject} projectId={selectedProject} />}
-            {activeTab === 'tasks' && <Tasks projectId={selectedProject} />}
             {activeTab === 'mytasks' && <ActionItemsList onNavigateToEntity={(entityType, entityId, projectId, options) => {
               if (projectId && projectId !== selectedProject) setSelectedProject(projectId);
               if (entityType === 'ECR') {

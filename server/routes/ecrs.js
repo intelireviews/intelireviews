@@ -785,6 +785,17 @@ router.post('/', requirePermission('ecrs', 'create'), async (req, res) => {
     const pool = await getPool();
     await ensureTable(pool);
 
+    // Block ECR creation for non-linkable TASK documents
+    if (rawIds.length > 0) {
+      const placeholders = rawIds.map((_, i) => `@did${i}`).join(',');
+      const taskDocReq = pool.request();
+      rawIds.forEach((id, i) => taskDocReq.input(`did${i}`, sql.Int, id));
+      const taskDocCheck = await taskDocReq.query(`SELECT Id, DocTypeId FROM dbo.Documents WHERE Id IN (${placeholders}) AND DocTypeId = 'TASK'`);
+      if (taskDocCheck.recordset.length > 0) {
+        return res.status(400).json({ error: 'Cannot create an Engineering Change Request for non-linkable task type documents.' });
+      }
+    }
+
     const ecrResult = await pool.request()
       .input('ProjectId', sql.Int, projectId)
       .input('ChangeType', sql.NVarChar(200), ChangeType || null)

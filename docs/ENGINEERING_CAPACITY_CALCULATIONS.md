@@ -8,11 +8,11 @@ The app already has the foundational fields for capacity planning:
 |---------------|---------|
 | `Documents.ResourceMemberId` | Person (resource) assigned to the document |
 | `Documents.PlannedHours` | Estimated hours for the document |
-| `Documents.HoursOverridden` | Whether hours were manually changed (vs spread from task) |
-| `Documents.TaskId` | Link to Engineering Budget task (tasks have budget hours) |
+| `Documents.HoursOverridden` | Whether hours were manually changed on the document |
+| `Documents.TaskTypeId` | KPI-relevant, document-linkable task type (EVA) |
+| `Documents.WBSId` | WBS item for the document (EVA) |
 | `Documents.BaselinePlannedHours` | Baseline planned hours per document |
 | `Documents.CurrentStartDate`, `CurrentFinishDate` | Current/replanned planned dates (on document) |
-| `ProjectTasks.BaselineHours` | Task budget (spread to linked documents) |
 | `Members` | People (via ProjectMembers per project) |
 
 ## How Capacity Calculations Would Work
@@ -74,8 +74,8 @@ If you add dates (e.g. `Documents.BaselineStartDate`, `BaselineFinishDate`, or p
 ## What’s Already in Place
 
 - Assigning resources to documents (Resource column).
-- PlannedHours per document.
-- Tasks with BaselineHours and spread logic.
+- Planned hours per document (no task-level spread; hours are edited per document).
+- Task type and WBS on each document for EVA / KPI alignment.
 - Project members (people) via `ProjectMembers`.
 
 ## What’s Missing

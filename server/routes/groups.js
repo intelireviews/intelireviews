@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
 const { requirePermission } = require('../middleware/permissions');
+const { ensureEvaPlaceholderCatalog } = require('../evaCatalogEnsure');
 
 // Helper: extract username from request headers or default
 function getUsername(req) {
@@ -97,6 +98,7 @@ async function ensureMigrations(pool) {
   } catch (err) {
     console.error('Groups migration error:', err);
   }
+  await ensureEvaPlaceholderCatalog(pool);
   migrated = true;
 }
 

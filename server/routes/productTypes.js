@@ -170,18 +170,13 @@ router.delete('/:id', requirePermission('reference_data', 'admin'), async (req, 
     const username = getUsername(req);
     const pool = await getPool();
 
-    // Check if any WBS items or tasks reference this product type
     const usageCheck = await pool.request()
       .input('id', sql.Int, req.params.id)
-      .query(`
-        SELECT 
-          (SELECT COUNT(*) FROM dbo.WBSItems WHERE ProductTypeId = @id) +
-          (SELECT COUNT(*) FROM dbo.ProjectTasks WHERE ProductTypeId = @id) AS cnt
-      `);
+      .query(`SELECT (SELECT COUNT(*) FROM dbo.WBSItems WHERE ProductTypeId = @id) AS cnt`);
     const usageCount = usageCheck.recordset[0].cnt;
     if (usageCount > 0) {
       return res.status(409).json({
-        error: `Cannot delete product type — it is assigned to ${usageCount} WBS item(s) or task(s). Set its Status to 'Inactive' instead.`
+        error: `Cannot delete product type — it is assigned to ${usageCount} WBS item(s). Set its Status to 'Inactive' instead.`
       });
     }
 

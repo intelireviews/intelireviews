@@ -51,12 +51,15 @@ function prorateHoursToMonths(plannedHours, startDate, finishDate, fromMonth, to
 }
 
 /**
- * GET /api/engineering-capacity?projectId=X&fromMonth=YYYY-MM&toMonth=YYYY-MM
+ * GET /api/engineering-capacity?projectId=X&fromMonth=YYYY-MM&toMonth=YYYY-MM&useBaseline=true|false
  * Returns capacity by user by month: planned (from Documents) and actual (from ActualHours).
+ * useBaseline=true: use BaselinePlannedHours and BaselineStartDate/BaselineFinishDate
+ * useBaseline=false (default): use PlannedHours and CurrentStartDate/CurrentFinishDate (fallback to Baseline dates if null)
  */
 router.get('/', requirePermission('capacity', 'view'), async (req, res) => {
   try {
-    const { projectId, fromMonth, toMonth } = req.query;
+    const { projectId, fromMonth, toMonth, useBaseline } = req.query;
+    const useBaselineMode = String(useBaseline || '').toLowerCase() === 'true';
     if (!projectId) {
       return res.status(400).json({ error: 'projectId is required' });
     }
@@ -79,7 +82,23 @@ router.get('/', requirePermission('capacity', 'view'), async (req, res) => {
 
     const usersMap = new Map(); // key: email (or 'member:{id}' for unknowns), value: { userEmail, displayName, memberId, months: {} }
 
-    // 1. Planned hours from Documents (ResourceMemberId, PlannedHours, BaselineStartDate, BaselineFinishDate)
+    // Helper: pick hours and dates per document based on Baseline vs Replanned mode
+    const pickHoursAndDates = (row) => {
+      if (useBaselineMode) {
+        return {
+          hours: row.BaselinePlannedHours ?? row.PlannedHours ?? 0,
+          start: row.BaselineStartDate,
+          finish: row.BaselineFinishDate
+        };
+      }
+      return {
+        hours: row.PlannedHours ?? row.BaselinePlannedHours ?? 0,
+        start: row.CurrentStartDate ?? row.BaselineStartDate,
+        finish: row.CurrentFinishDate ?? row.BaselineFinishDate
+      };
+    };
+
+    // 1. Planned hours from Documents (ResourceMemberId, PlannedHours, BaselinePlannedHours, dates)
     let docsRows = [];
     try {
       const hasResourceCol = await pool.request().query(`
@@ -89,11 +108,15 @@ router.get('/', requirePermission('capacity', 'view'), async (req, res) => {
         const docsResult = await pool.request()
           .input('ProjectId', sql.Int, projId)
           .query(`
-            SELECT d.ResourceMemberId, d.PlannedHours, d.BaselineStartDate, d.BaselineFinishDate,
+            SELECT d.ResourceMemberId, d.PlannedHours, d.BaselinePlannedHours,
+                   d.BaselineStartDate, d.BaselineFinishDate,
+                   d.CurrentStartDate, d.CurrentFinishDate,
                    m.Email, m.DisplayName
             FROM dbo.Documents d
             LEFT JOIN dbo.Members m ON d.ResourceMemberId = m.Id
+            LEFT JOIN dbo.DocumentStatus ds ON d.DocumentStatusId = ds.Id
             WHERE d.ProjectId = @ProjectId AND d.ResourceMemberId IS NOT NULL
+              AND (ds.StatusName IS NULL OR ds.StatusName NOT IN (N'Obsolete', N'Cancelled'))
           `);
         docsRows = docsResult.recordset || [];
       }
@@ -114,13 +137,8 @@ router.get('/', requirePermission('capacity', 'view'), async (req, res) => {
         });
       }
       const u = usersMap.get(key);
-      const prorated = prorateHoursToMonths(
-        row.PlannedHours,
-        row.BaselineStartDate,
-        row.BaselineFinishDate,
-        from,
-        to
-      );
+      const { hours, start, finish } = pickHoursAndDates(row);
+      const prorated = prorateHoursToMonths(hours, start, finish, from, to);
       for (const [monthKey, hrs] of Object.entries(prorated)) {
         if (!u.months[monthKey]) u.months[monthKey] = { planned: 0, actual: 0 };
         u.months[monthKey].planned += hrs;
@@ -238,19 +256,16 @@ router.get('/', requirePermission('capacity', 'view'), async (req, res) => {
         const otherDocsResult = await pool.request()
           .input('ProjectId', sql.Int, projId)
           .query(`
-            SELECT d.ResourceMemberId, d.PlannedHours, d.BaselineStartDate, d.BaselineFinishDate
+            SELECT d.ResourceMemberId, d.PlannedHours, d.BaselinePlannedHours,
+                   d.BaselineStartDate, d.BaselineFinishDate,
+                   d.CurrentStartDate, d.CurrentFinishDate
             FROM dbo.Documents d
             WHERE d.ProjectId != @ProjectId AND d.ResourceMemberId IS NOT NULL
           `);
         for (const row of (otherDocsResult.recordset || [])) {
           if (!memberIds.includes(row.ResourceMemberId)) continue;
-          const prorated = prorateHoursToMonths(
-            row.PlannedHours,
-            row.BaselineStartDate,
-            row.BaselineFinishDate,
-            from,
-            to
-          );
+          const { hours, start, finish } = pickHoursAndDates(row);
+          const prorated = prorateHoursToMonths(hours, start, finish, from, to);
           let total = 0;
           for (const hrs of Object.values(prorated)) total += hrs;
           const prev = otherProjectsByMember.get(row.ResourceMemberId) || 0;

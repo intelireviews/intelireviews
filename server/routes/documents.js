@@ -3,6 +3,7 @@ const router = express.Router();
 const { getPool, sql } = require('../db');
 const { requirePermission, addProjectScope } = require('../middleware/permissions');
 const { deleteFile } = require('../services/blobStorage');
+const { ensureEvaPlaceholderCatalog } = require('../evaCatalogEnsure');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
@@ -35,41 +36,160 @@ async function getStatusId(pool, statusName) {
   return result.recordset.length > 0 ? result.recordset[0].Id : null;
 }
 
-// Helper: smart spread hours from task's active budget to non-overridden documents
-// Also spreads BaselineHours to BaselinePlannedHours for non-overridden docs
-async function smartSpreadHours(pool, taskId) {
-  if (!taskId) return;
-  // Get the task's active budget and baseline hours
-  const taskResult = await pool.request()
-    .input('taskId', sql.Int, taskId)
-    .query('SELECT ISNULL(ReplannedHours, BaselineHours) AS ActiveBudget, ISNULL(BaselineHours, 0) AS BaselineHours FROM dbo.ProjectTasks WHERE Id = @taskId');
-  if (taskResult.recordset.length === 0) return;
-  const activeBudget = parseFloat(taskResult.recordset[0].ActiveBudget) || 0;
-  const baselineHours = parseFloat(taskResult.recordset[0].BaselineHours) || 0;
+/** Document type code forced when EVA task type is not document-linkable */
+const EVA_AUTO_DOC_TYPE = 'TASK';
+/** Fixed document number for non–document-linkable EVA task types (group stays 00000). */
+const EVA_NON_LINKABLE_DOC_NUMBER = '000';
 
-  // Get sum of overridden hours
-  const overriddenResult = await pool.request()
-    .input('taskId', sql.Int, taskId)
-    .query('SELECT ISNULL(SUM(PlannedHours), 0) AS LockedHours FROM dbo.Documents WHERE TaskId = @taskId AND HoursOverridden = 1');
-  const lockedHours = parseFloat(overriddenResult.recordset[0].LockedHours) || 0;
+function isTaskTypeDocumentLinkable(row) {
+  if (!row) return false;
+  return row.DocumentLinkable === true || row.DocumentLinkable === 1;
+}
 
-  // Count non-overridden docs
-  const countResult = await pool.request()
-    .input('taskId', sql.Int, taskId)
-    .query('SELECT COUNT(*) AS SpreadCount FROM dbo.Documents WHERE TaskId = @taskId AND HoursOverridden = 0');
-  const spreadCount = countResult.recordset[0].SpreadCount;
+/** Ensure global document type TASK exists (non-linkable EVA task types). */
+async function ensureEvaTaskDocumentType(pool) {
+  const check = await pool.request().query(`SELECT 1 AS x FROM dbo.DocumentTypes WHERE Type = N'TASK'`);
+  if (check.recordset.length > 0) return;
+  await pool.request().query(`
+    INSERT INTO dbo.DocumentTypes (Type, TypeDescription, ADMSType, ADMSTypeDescription, State, CreatedBy, ModifiedBy)
+    VALUES (
+      N'TASK',
+      N'EVA Task / As-built placeholder document',
+      N'TASK',
+      N'EVA Task / As-built placeholder document',
+      N'Active',
+      N'system',
+      N'system'
+    )
+  `);
+  console.log('DocumentTypes: inserted TASK for non-linkable EVA task types');
+}
 
-  if (spreadCount === 0) return;
+function isSqlDuplicateKeyError(err) {
+  const n = err && (err.number != null ? err.number : err.code);
+  return n === 2627 || n === 2601;
+}
 
-  const remainingHours = activeBudget - lockedHours;
-  const hoursPerDoc = remainingHours / spreadCount;
-  const baselinePerDoc = baselineHours / spreadCount;
+async function getTaskTypeRowForProject(pool, projectId, taskTypeId) {
+  if (!taskTypeId) return null;
+  const r = await pool.request()
+    .input('id', sql.Int, taskTypeId)
+    .input('pid', sql.Int, projectId)
+    .query(`
+      SELECT Name, DocumentLinkable, KPIRelevance FROM dbo.TaskTypes
+      WHERE Id = @id AND ProjectId = @pid
+    `);
+  return r.recordset[0] || null;
+}
 
-  await pool.request()
-    .input('taskId', sql.Int, taskId)
-    .input('hours', sql.Float, hoursPerDoc)
-    .input('baselineHours', sql.Float, baselinePerDoc)
-    .query('UPDATE dbo.Documents SET PlannedHours = @hours, BaselinePlannedHours = @baselineHours WHERE TaskId = @taskId AND HoursOverridden = 0');
+async function getEvaPlaceholderGroupId(pool, projectId) {
+  const r = await pool.request()
+    .input('pid', sql.Int, projectId)
+    .query(`SELECT Id FROM dbo.Groups WHERE ProjectId = @pid AND GroupNumber = N'00000'`);
+  return r.recordset.length ? r.recordset[0].Id : null;
+}
+
+/** When EVA task type is not document-linkable, force doc number, group 00000, and document type TASK. */
+async function applyEvaTaskNormalizationToBody(pool, projectId, taskTypeId, body) {
+  const meta = await getTaskTypeRowForProject(pool, projectId, taskTypeId);
+  if (!meta || isTaskTypeDocumentLinkable(meta)) return;
+  await ensureEvaTaskDocumentType(pool);
+  const gid = await getEvaPlaceholderGroupId(pool, projectId);
+  if (gid == null) {
+    throw Object.assign(new Error('EVA placeholder group 00000 is missing for this project.'), { statusCode: 500 });
+  }
+  body.DocNumber = EVA_NON_LINKABLE_DOC_NUMBER;
+  body.GroupId = gid;
+  body.DocTypeId = EVA_AUTO_DOC_TYPE;
+}
+
+/** Validate TaskTypeId / WBSId for a document row; returns { error: string } or null */
+async function validateDocumentEva(pool, projectId, taskTypeId, wbsId) {
+  if (taskTypeId) {
+    const tt = await getTaskTypeRowForProject(pool, projectId, taskTypeId);
+    if (!tt) {
+      return { error: 'Task type is invalid for this project.' };
+    }
+    if (!isTaskTypeDocumentLinkable(tt)) {
+      if (!wbsId) {
+        return { error: 'WBS is required for task types that are not document-linkable.' };
+      }
+    }
+  }
+  if (wbsId) {
+    const r = await pool.request()
+      .input('wbs', sql.Int, wbsId)
+      .input('pid', sql.Int, projectId)
+      .query(`
+        SELECT 1 AS ok FROM dbo.WBSItems WHERE WBSId = @wbs AND ProjectId = @pid
+      `);
+    if (r.recordset.length === 0) {
+      return { error: 'WBS item is invalid for this project.' };
+    }
+  }
+  return null;
+}
+
+async function migrateDocumentsRemoveProjectTasks(pool) {
+  const ttCol = await pool.request().query(`SELECT 1 AS x FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Documents') AND name = 'TaskTypeId'`);
+  if (ttCol.recordset.length === 0) {
+    await pool.request().query('ALTER TABLE dbo.Documents ADD TaskTypeId INT NULL');
+  }
+  const wbsCol = await pool.request().query(`SELECT 1 AS x FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Documents') AND name = 'WBSId'`);
+  if (wbsCol.recordset.length === 0) {
+    await pool.request().query('ALTER TABLE dbo.Documents ADD WBSId INT NULL');
+  }
+  const taskIdCol = await pool.request().query(`SELECT 1 AS x FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Documents') AND name = 'TaskId'`);
+  if (taskIdCol.recordset.length > 0) {
+    const pt = await pool.request().query(`SELECT OBJECT_ID('dbo.ProjectTasks') AS oid`);
+    if (pt.recordset[0].oid) {
+      await pool.request().query(`
+        UPDATE d SET d.WBSId = pt.WBSId, d.TaskTypeId = pt.TaskTypeId
+        FROM dbo.Documents d
+        INNER JOIN dbo.ProjectTasks pt ON d.TaskId = pt.Id
+        WHERE d.TaskId IS NOT NULL
+      `);
+    }
+    try {
+      await pool.request().query('ALTER TABLE dbo.Documents DROP CONSTRAINT FK_Documents_ProjectTasks');
+    } catch (e) { /* constraint name may differ */ }
+    try {
+      const idxCheck = await pool.request().query(`SELECT 1 AS x FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.Documents') AND name = 'IX_Documents_TaskId'`);
+      if (idxCheck.recordset.length > 0) {
+        await pool.request().query('DROP INDEX IX_Documents_TaskId ON dbo.Documents');
+      }
+    } catch (e) { /* ignore */ }
+    await pool.request().query('ALTER TABLE dbo.Documents DROP COLUMN TaskId');
+  }
+  const fkTT = await pool.request().query(`SELECT 1 AS x FROM sys.foreign_keys WHERE parent_object_id = OBJECT_ID('dbo.Documents') AND name = 'FK_Documents_TaskTypes'`);
+  if (fkTT.recordset.length === 0) {
+    try {
+      await pool.request().query('ALTER TABLE dbo.Documents WITH CHECK ADD CONSTRAINT FK_Documents_TaskTypes FOREIGN KEY(TaskTypeId) REFERENCES dbo.TaskTypes(Id)');
+    } catch (e) {
+      console.warn('documents migrate: FK_Documents_TaskTypes', e.message);
+    }
+  }
+  const fkW = await pool.request().query(`SELECT 1 AS x FROM sys.foreign_keys WHERE parent_object_id = OBJECT_ID('dbo.Documents') AND name = 'FK_Documents_WBSItems'`);
+  if (fkW.recordset.length === 0) {
+    try {
+      await pool.request().query('ALTER TABLE dbo.Documents WITH CHECK ADD CONSTRAINT FK_Documents_WBSItems FOREIGN KEY(WBSId) REFERENCES dbo.WBSItems(WBSId)');
+    } catch (e) {
+      console.warn('documents migrate: FK_Documents_WBSItems', e.message);
+    }
+  }
+  const ixTt = await pool.request().query(`SELECT 1 AS x FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.Documents') AND name = 'IX_Documents_TaskTypeId'`);
+  if (ixTt.recordset.length === 0) {
+    await pool.request().query('CREATE NONCLUSTERED INDEX IX_Documents_TaskTypeId ON dbo.Documents (TaskTypeId)');
+  }
+  const ixWbs = await pool.request().query(`SELECT 1 AS x FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.Documents') AND name = 'IX_Documents_WBSId'`);
+  if (ixWbs.recordset.length === 0) {
+    await pool.request().query('CREATE NONCLUSTERED INDEX IX_Documents_WBSId ON dbo.Documents (WBSId)');
+  }
+  const ptOid = await pool.request().query(`SELECT OBJECT_ID('dbo.ProjectTasks') AS oid`);
+  if (ptOid.recordset[0].oid) {
+    await pool.request().query('DROP TABLE dbo.ProjectTasks');
+    console.log('documents: dropped dbo.ProjectTasks (migrated to Documents.TaskTypeId/WBSId)');
+  }
 }
 
 // Seed data per project (all for ProjectId 1) - GroupNumber will be resolved to GroupId at seed time
@@ -98,7 +218,8 @@ async function ensureTableExists() {
           DocTypeId NVARCHAR(150),
           DocumentStatusId INT NULL,
           OriginalDocumentId INT NULL,
-          TaskId INT NULL,
+          TaskTypeId INT NULL,
+          WBSId INT NULL,
           GroupId INT NULL,
           DateReleased DATETIME NULL,
           DateRevised DATETIME NULL,
@@ -201,13 +322,8 @@ async function ensureTableExists() {
           .query(`UPDATE dbo.Documents SET DocTypeId = @NewCode WHERE DocTypeId = @OldName`);
       }
 
-      // Migration: add TaskId column if missing
-      const taskIdCheck = await pool.request().query(`
-        SELECT 1 AS found FROM sys.columns WHERE object_id = OBJECT_ID('dbo.Documents') AND name = 'TaskId'
-      `);
-      if (taskIdCheck.recordset.length === 0) {
-        await pool.request().query(`ALTER TABLE dbo.Documents ADD TaskId INT NULL`);
-      }
+      // Migration: remove ProjectTasks / TaskId; add TaskTypeId, WBSId
+      await migrateDocumentsRemoveProjectTasks(pool);
 
       // Migration: add HoursOverridden column if missing
       const hoCheck = await pool.request().query(`
@@ -355,6 +471,36 @@ async function ensureTableExists() {
       } catch (idxErr) {
         console.error('Documents: index migration error:', idxErr.message);
       }
+
+      // Migration: unique index should exclude TASK docs (multiple non-linkable TASK docs are allowed)
+      try {
+        const idxExists = await pool.request().query(`
+          SELECT 1 AS x FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.Documents') AND name = 'UQ_Documents_ProjectGroupDocTypeRev'
+        `);
+        if (idxExists.recordset.length > 0) {
+          const hasFilter = (await pool.request().query(`
+            SELECT has_filter FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.Documents') AND name = 'UQ_Documents_ProjectGroupDocTypeRev'
+          `)).recordset[0]?.has_filter;
+          if (!hasFilter) {
+            const isConstraint = (await pool.request().query(`
+              SELECT is_unique_constraint FROM sys.indexes WHERE object_id = OBJECT_ID('dbo.Documents') AND name = 'UQ_Documents_ProjectGroupDocTypeRev'
+            `)).recordset[0]?.is_unique_constraint;
+            if (isConstraint) {
+              await pool.request().query(`ALTER TABLE dbo.Documents DROP CONSTRAINT UQ_Documents_ProjectGroupDocTypeRev`);
+            } else {
+              await pool.request().query(`DROP INDEX UQ_Documents_ProjectGroupDocTypeRev ON dbo.Documents`);
+            }
+            await pool.request().query(`
+              CREATE UNIQUE NONCLUSTERED INDEX UQ_Documents_ProjectGroupDocTypeRev
+              ON dbo.Documents (ProjectId, GroupId, DocNumber, DocTypeId, RevInternal)
+              WHERE DocTypeId <> 'TASK'
+            `);
+            console.log('Documents: updated UQ_Documents_ProjectGroupDocTypeRev to exclude TASK docs (filtered index)');
+          }
+        }
+      } catch (idxErr2) {
+        console.error('Documents: filtered index migration error:', idxErr2.message);
+      }
     }
 
     // Migration: add ReleaseDocVersionId column for blob versioning
@@ -480,12 +626,63 @@ async function ensureTableExists() {
       `);
       console.log('DocumentRevisionMetadata: created table');
     }
+
+    await ensureEvaPlaceholderCatalog(pool);
+    await ensureEvaTaskDocumentType(pool);
   } catch (err) {
     console.error('Failed to ensure Documents table exists:', err);
   }
 }
 
 ensureTableExists();
+
+// Task types + WBS for document EVA dropdowns — strictly ProjectId = requested project (no globals / no cross-project merge).
+// Task types: all rows for the project whose State is not inactive / obsolete / deleted (NULL/empty State allowed).
+// WBS: same idea; also excludes cancelled.
+router.get('/eva-lookups', requirePermission('documents', 'view'), async (req, res) => {
+  try {
+    const projectId = req.query.projectId ? parseInt(req.query.projectId, 10) : null;
+    if (!projectId || Number.isNaN(projectId)) {
+      return res.status(400).json({ error: 'projectId is required' });
+    }
+    const pool = await getPool();
+
+    const ttActiveClause = `
+      AND (State IS NULL OR LTRIM(RTRIM(State)) = N''
+        OR LOWER(LTRIM(RTRIM(State))) NOT IN (N'inactive', N'obsolete', N'deleted'))
+    `;
+    const wbsActiveClause = `
+      AND (Status IS NULL OR LTRIM(RTRIM(Status)) = N''
+        OR LOWER(LTRIM(RTRIM(Status))) NOT IN (N'inactive', N'obsolete', N'deleted', N'cancelled'))
+    `;
+
+    const ttResult = await pool.request()
+      .input('pid', sql.Int, projectId)
+      .query(`
+        SELECT Id, Name, DocumentLinkable FROM dbo.TaskTypes
+        WHERE ProjectId = @pid
+        ${ttActiveClause}
+        ORDER BY Name
+      `);
+
+    const wbsResult = await pool.request()
+      .input('pid', sql.Int, projectId)
+      .query(`
+        SELECT WBSId, WBSNumber, Description FROM dbo.WBSItems
+        WHERE ProjectId = @pid
+        ${wbsActiveClause}
+        ORDER BY WBSNumber
+      `);
+
+    res.json({
+      taskTypes: ttResult.recordset || [],
+      wbsItems: wbsResult.recordset || []
+    });
+  } catch (err) {
+    console.error('GET /api/documents/eva-lookups error:', err);
+    res.status(500).json({ error: 'Failed to load EVA lookups' });
+  }
+});
 
 // GET all documents (optional projectId filter)
 router.get('/', requirePermission('documents', 'view'), async (req, res) => {
@@ -501,7 +698,9 @@ router.get('/', requirePermission('documents', 'view'), async (req, res) => {
              ds.Color AS DocumentStatusColor,
              ds.Icon AS DocumentStatusIcon,
              d.OriginalDocumentId,
-             d.TaskId, d.HoursOverridden,
+             d.TaskTypeId, d.WBSId, d.HoursOverridden,
+             tt.Name AS TaskTypeName,
+             w.WBSNumber,
              d.GroupId,
              g.GroupNumber,
              p.DocumentNumberPrefix,
@@ -521,7 +720,6 @@ router.get('/', requirePermission('documents', 'view'), async (req, res) => {
              drm.ItemsUnderConstruction, drm.ItemsManufactured, drm.ItemsDelivered,
              drm.ProjectPhase, drm.PriceChange, drm.ScheduleChange, drm.RevisionPriority,
              d.CreatedBy, d.ModifiedBy, d.CreatedDate, d.ModifiedDate,
-             pt.Description AS TaskDescription,
              sd.SubmittalItemId,
              si.SubmittalNumber,
              sst.StatusName AS SubmittalStatus,
@@ -537,7 +735,8 @@ router.get('/', requirePermission('documents', 'view'), async (req, res) => {
       LEFT JOIN dbo.DocumentStatus ds ON d.DocumentStatusId = ds.Id
       LEFT JOIN dbo.Groups g ON d.GroupId = g.Id
       LEFT JOIN dbo.Members am ON d.ResourceMemberId = am.Id
-      LEFT JOIN dbo.ProjectTasks pt ON d.TaskId = pt.Id
+      LEFT JOIN dbo.TaskTypes tt ON d.TaskTypeId = tt.Id
+      LEFT JOIN dbo.WBSItems w ON d.WBSId = w.WBSId
       LEFT JOIN dbo.SubmittalDocuments sd ON sd.DocumentId = d.Id
         AND (sd.IsRemoved IS NULL OR sd.IsRemoved = 0)
         AND sd.SubmittalItemId IN (SELECT si2.Id FROM dbo.SubmittalItems si2 LEFT JOIN dbo.SubmittalStatus ss2 ON si2.SubmittalStatusId = ss2.Id WHERE ss2.StatusName IS NULL OR ss2.StatusName != 'Obsolete')
@@ -579,7 +778,9 @@ router.get('/:id/full', requirePermission('documents', 'view'), async (req, res)
                ds.Color AS DocumentStatusColor,
                ds.Icon AS DocumentStatusIcon,
                d.OriginalDocumentId,
-               d.TaskId, d.HoursOverridden,
+               d.TaskTypeId, d.WBSId, d.HoursOverridden,
+               tt.Name AS TaskTypeName,
+               w.WBSNumber,
                d.GroupId,
                g.GroupNumber,
                p.DocumentNumberPrefix,
@@ -599,7 +800,6 @@ router.get('/:id/full', requirePermission('documents', 'view'), async (req, res)
                drm.ItemsUnderConstruction, drm.ItemsManufactured, drm.ItemsDelivered,
                drm.ProjectPhase, drm.PriceChange, drm.ScheduleChange, drm.RevisionPriority,
                d.CreatedBy, d.ModifiedBy, d.CreatedDate, d.ModifiedDate,
-               pt.Description AS TaskDescription,
                sd.SubmittalItemId,
                si.SubmittalNumber,
                sst.StatusName AS SubmittalStatus,
@@ -615,7 +815,8 @@ router.get('/:id/full', requirePermission('documents', 'view'), async (req, res)
         LEFT JOIN dbo.DocumentStatus ds ON d.DocumentStatusId = ds.Id
         LEFT JOIN dbo.Groups g ON d.GroupId = g.Id
         LEFT JOIN dbo.Members am ON d.ResourceMemberId = am.Id
-        LEFT JOIN dbo.ProjectTasks pt ON d.TaskId = pt.Id
+        LEFT JOIN dbo.TaskTypes tt ON d.TaskTypeId = tt.Id
+        LEFT JOIN dbo.WBSItems w ON d.WBSId = w.WBSId
         LEFT JOIN dbo.SubmittalDocuments sd ON sd.DocumentId = d.Id
           AND (sd.IsRemoved IS NULL OR sd.IsRemoved = 0)
           AND sd.SubmittalItemId IN (SELECT si2.Id FROM dbo.SubmittalItems si2 LEFT JOIN dbo.SubmittalStatus ss2 ON si2.SubmittalStatusId = ss2.Id WHERE ss2.StatusName IS NULL OR ss2.StatusName != 'Obsolete')
@@ -698,6 +899,8 @@ router.post('/', requirePermission('documents', 'create'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();
+    await ensureEvaPlaceholderCatalog(pool);
+    await ensureEvaTaskDocumentType(pool);
     const d = req.body;
 
     // Validate document type
@@ -710,20 +913,31 @@ router.post('/', requirePermission('documents', 'create'), async (req, res) => {
       }
     }
 
-    // Check for duplicate document (same Project, GroupId, DocNumber, DocType, Revision)
-    const duplicateCheck = await pool.request()
-      .input('ProjectId', sql.Int, d.ProjectId)
-      .input('GroupId', sql.Int, d.GroupId || null)
-      .input('DocNumber', sql.NVarChar(100), d.DocNumber)
-      .input('DocTypeId', sql.NVarChar(150), d.DocTypeId)
-      .input('RevInternal', sql.NVarChar(50), d.RevInternal || 'A')
-      .query(`SELECT COUNT(*) as cnt FROM dbo.Documents 
-              WHERE ProjectId = @ProjectId AND (GroupId = @GroupId OR (@GroupId IS NULL AND GroupId IS NULL)) AND DocNumber = @DocNumber 
-              AND DocTypeId = @DocTypeId AND RevInternal = @RevInternal`);
-    if (duplicateCheck.recordset[0].cnt > 0) {
-      return res.status(400).json({ 
-        error: `A document with the same Group, Document Number (${d.DocNumber}), Type (${d.DocTypeId}), and Revision (${d.RevInternal || 'A'}) already exists in this project.` 
-      });
+    const taskTypeIdPre = d.TaskTypeId != null ? d.TaskTypeId : null;
+    try {
+      await applyEvaTaskNormalizationToBody(pool, d.ProjectId, taskTypeIdPre, d);
+    } catch (normErr) {
+      const sc = normErr.statusCode || 500;
+      return res.status(sc).json({ error: normErr.message });
+    }
+
+    // TASK documents allow duplicates (multiple non-linkable docs with same task type are fine)
+    if (d.DocTypeId !== 'TASK') {
+      const dupReq = pool.request()
+        .input('ProjectId', sql.Int, d.ProjectId)
+        .input('GroupId', sql.Int, d.GroupId || null)
+        .input('DocNumber', sql.NVarChar(100), d.DocNumber)
+        .input('DocTypeId', sql.NVarChar(150), d.DocTypeId)
+        .input('RevInternal', sql.NVarChar(50), d.RevInternal || 'A');
+      const dupSql = `SELECT COUNT(*) as cnt FROM dbo.Documents 
+                WHERE ProjectId = @ProjectId AND (GroupId = @GroupId OR (@GroupId IS NULL AND GroupId IS NULL)) AND DocNumber = @DocNumber 
+                AND DocTypeId = @DocTypeId AND RevInternal = @RevInternal`;
+      const duplicateCheck = await dupReq.query(dupSql);
+      if (duplicateCheck.recordset[0].cnt > 0) {
+        return res.status(400).json({ 
+          error: `A document with the same Group, Document Number (${d.DocNumber}), Type (${d.DocTypeId}), and Revision (${d.RevInternal || 'A'}) already exists in this project.`
+        });
+      }
     }
 
     // Resolve DocumentStatusId
@@ -732,7 +946,11 @@ router.post('/', requirePermission('documents', 'create'), async (req, res) => {
       documentStatusId = await getStatusId(pool, 'In Progress');
     }
 
-    const taskId = d.TaskId || null;
+    const taskTypeId = d.TaskTypeId != null ? d.TaskTypeId : null;
+    const wbsId = d.WBSId != null ? d.WBSId : null;
+    const evaErr = await validateDocumentEva(pool, d.ProjectId, taskTypeId, wbsId);
+    if (evaErr) return res.status(400).json({ error: evaErr.error });
+
     const result = await pool.request()
       .input('ProjectId', sql.Int, d.ProjectId)
       .input('DocNumber', sql.NVarChar(100), d.DocNumber)
@@ -740,7 +958,8 @@ router.post('/', requirePermission('documents', 'create'), async (req, res) => {
       .input('RevInternal', sql.NVarChar(50), d.RevInternal || 'A')
       .input('DocTypeId', sql.NVarChar(150), d.DocTypeId)
       .input('DocumentStatusId', sql.Int, documentStatusId)
-      .input('TaskId', sql.Int, taskId)
+      .input('TaskTypeId', sql.Int, taskTypeId)
+      .input('WBSId', sql.Int, wbsId)
       .input('GroupId', sql.Int, d.GroupId || null)
       .input('PlannedHours', sql.Float, d.PlannedHours || 0)
       .input('BaselinePlannedHours', sql.Float, d.BaselinePlannedHours != null ? d.BaselinePlannedHours : 0)
@@ -753,24 +972,24 @@ router.post('/', requirePermission('documents', 'create'), async (req, res) => {
       .input('CreatedBy', sql.NVarChar(100), username)
       .query(`
         INSERT INTO dbo.Documents (ProjectId, DocNumber, DocTitle, RevInternal, DocTypeId,
-          DocumentStatusId, TaskId, GroupId, PlannedHours, BaselinePlannedHours,
+          DocumentStatusId, TaskTypeId, WBSId, GroupId, PlannedHours, BaselinePlannedHours,
           BaselineStartDate, BaselineFinishDate, CurrentStartDate, CurrentFinishDate, ActualStartDate, ActualFinishDate,
           CreatedBy, ModifiedBy)
         OUTPUT INSERTED.*
         VALUES (@ProjectId, @DocNumber, @DocTitle, @RevInternal, @DocTypeId,
-          @DocumentStatusId, @TaskId, @GroupId, @PlannedHours, @BaselinePlannedHours,
+          @DocumentStatusId, @TaskTypeId, @WBSId, @GroupId, @PlannedHours, @BaselinePlannedHours,
           @BaselineStartDate, @BaselineFinishDate, @CurrentStartDate, @CurrentFinishDate, @ActualStartDate, @ActualFinishDate,
           @CreatedBy, @CreatedBy)
       `);
 
-    // If linked to a task, run smart spread
-    if (taskId) {
-      await smartSpreadHours(pool, taskId);
-    }
-
     res.status(201).json(result.recordset[0]);
   } catch (err) {
     console.error('POST /api/documents error:', err);
+    if (isSqlDuplicateKeyError(err)) {
+      return res.status(400).json({
+        error: 'A document with the same project, group, document number, type, and revision already exists. EVA Task rows use group 00000 and document number 000 — use a different document type or revision (e.g. Rev B).'
+      });
+    }
     res.status(500).json({ error: 'Failed to create document' });
   }
 });
@@ -780,6 +999,8 @@ router.put('/:id', requirePermission('documents', 'edit'), async (req, res) => {
   try {
     const username = getUsername(req);
     const pool = await getPool();
+    await ensureEvaPlaceholderCatalog(pool);
+    await ensureEvaTaskDocumentType(pool);
     const d = req.body;
 
     // Check if document is Released - block editing
@@ -808,59 +1029,77 @@ router.put('/:id', requirePermission('documents', 'edit'), async (req, res) => {
       }
     }
 
-    // Check for duplicate document (same Project, GroupId, DocNumber, DocType, Revision) excluding current document
-    const duplicateCheck = await pool.request()
-      .input('Id', sql.Int, req.params.id)
-      .input('ProjectId', sql.Int, d.ProjectId)
-      .input('GroupId', sql.Int, d.GroupId || null)
-      .input('DocNumber', sql.NVarChar(100), d.DocNumber)
-      .input('DocTypeId', sql.NVarChar(150), d.DocTypeId)
-      .input('RevInternal', sql.NVarChar(50), d.RevInternal)
-      .query(`SELECT COUNT(*) as cnt FROM dbo.Documents 
-              WHERE ProjectId = @ProjectId AND (GroupId = @GroupId OR (@GroupId IS NULL AND GroupId IS NULL)) AND DocNumber = @DocNumber 
-              AND DocTypeId = @DocTypeId AND RevInternal = @RevInternal AND Id != @Id`);
-    if (duplicateCheck.recordset[0].cnt > 0) {
-      return res.status(400).json({ 
-        error: `A document with the same Group, Document Number (${d.DocNumber}), Type (${d.DocTypeId}), and Revision (${d.RevInternal}) already exists in this project.` 
-      });
-    }
-
-    let documentStatusId = d.DocumentStatusId || currentDoc.recordset[0].DocumentStatusId;
-
-    // Detect if user manually changed PlannedHours
     const oldDoc = await pool.request()
       .input('id2', sql.Int, req.params.id)
-      .query('SELECT PlannedHours, TaskId, HoursOverridden FROM dbo.Documents WHERE Id = @id2');
-    const oldPlannedHours = oldDoc.recordset.length > 0 ? oldDoc.recordset[0].PlannedHours : null;
-    const oldTaskId = oldDoc.recordset.length > 0 ? oldDoc.recordset[0].TaskId : null;
-    const newTaskId = d.TaskId !== undefined ? (d.TaskId || null) : oldTaskId;
-    const taskBeingRemoved = oldTaskId && !newTaskId;
+      .query('SELECT ProjectId, PlannedHours, TaskTypeId, WBSId, HoursOverridden FROM dbo.Documents WHERE Id = @id2');
+    if (oldDoc.recordset.length === 0) return res.status(404).json({ error: 'Document not found' });
+    const oldPlannedHours = oldDoc.recordset[0].PlannedHours;
+    const oldTaskTypeId = oldDoc.recordset[0].TaskTypeId;
+    const oldWbsId = oldDoc.recordset[0].WBSId;
+    const projectId = oldDoc.recordset[0].ProjectId;
+    const newTaskTypeId = d.TaskTypeId !== undefined ? (d.TaskTypeId || null) : oldTaskTypeId;
+    const newWbsId = d.WBSId !== undefined ? (d.WBSId || null) : oldWbsId;
 
-    // Validate task is document-linkable and KPI-relevant when assigning
-    if (newTaskId && newTaskId !== oldTaskId) {
-      const taskCheck = await pool.request()
-        .input('checkTaskId', sql.Int, newTaskId)
-        .query(`
-          SELECT tt.DocumentLinkable, tt.KPIRelevance
-          FROM dbo.ProjectTasks t
-          JOIN dbo.TaskTypes tt ON t.TaskTypeId = tt.Id
-          WHERE t.Id = @checkTaskId
-        `);
-      if (taskCheck.recordset.length > 0) {
-        const tt = taskCheck.recordset[0];
-        if (!tt.DocumentLinkable) {
-          return res.status(400).json({ error: 'Cannot assign document to this task — its task type does not allow document linking.' });
-        }
-        if (tt.KPIRelevance !== 'Yes') {
-          return res.status(400).json({ error: 'Cannot assign document to this task — its task type is not KPI relevant.' });
+    // Fix 9c: Block task type change when document is not In Progress
+    if (currentStatus !== 'In Progress' && d.TaskTypeId !== undefined) {
+      const incomingTt = d.TaskTypeId || null;
+      if (String(incomingTt) !== String(oldTaskTypeId)) {
+        return res.status(400).json({ error: 'Task type cannot be changed when document is not In Progress.' });
+      }
+    }
+
+    // Fix 10b: Block switching to non-linkable task type if submittals are assigned
+    if (newTaskTypeId && String(newTaskTypeId) !== String(oldTaskTypeId)) {
+      const ttMeta = await getTaskTypeRowForProject(pool, projectId, newTaskTypeId);
+      if (ttMeta && !isTaskTypeDocumentLinkable(ttMeta)) {
+        const subCheck = await pool.request()
+          .input('docId', sql.Int, req.params.id)
+          .query(`SELECT COUNT(*) as cnt FROM dbo.SubmittalDocuments WHERE DocumentId = @docId AND ISNULL(IsRemoved, 0) = 0`);
+        if (subCheck.recordset[0].cnt > 0) {
+          return res.status(400).json({ error: 'Cannot change to a non-linkable task type while submittals are assigned to this document.' });
         }
       }
     }
 
+    try {
+      await applyEvaTaskNormalizationToBody(pool, projectId, newTaskTypeId, d);
+    } catch (normErr) {
+      const sc = normErr.statusCode || 500;
+      return res.status(sc).json({ error: normErr.message });
+    }
+
+    // TASK documents allow duplicates (multiple non-linkable docs with same task type are fine)
+    if (d.DocTypeId !== 'TASK') {
+      const dupReq2 = pool.request()
+        .input('Id', sql.Int, req.params.id)
+        .input('ProjectId', sql.Int, d.ProjectId)
+        .input('GroupId', sql.Int, d.GroupId || null)
+        .input('DocNumber', sql.NVarChar(100), d.DocNumber)
+        .input('DocTypeId', sql.NVarChar(150), d.DocTypeId)
+        .input('RevInternal', sql.NVarChar(50), d.RevInternal);
+      const dupSql2 = `SELECT COUNT(*) as cnt FROM dbo.Documents 
+                WHERE ProjectId = @ProjectId AND (GroupId = @GroupId OR (@GroupId IS NULL AND GroupId IS NULL)) AND DocNumber = @DocNumber 
+                AND DocTypeId = @DocTypeId AND RevInternal = @RevInternal AND Id != @Id`;
+      const duplicateCheck = await dupReq2.query(dupSql2);
+      if (duplicateCheck.recordset[0].cnt > 0) {
+        return res.status(400).json({ 
+          error: `A document with the same Group, Document Number (${d.DocNumber}), Type (${d.DocTypeId}), and Revision (${d.RevInternal}) already exists in this project.`
+        });
+      }
+    }
+
+    let documentStatusId = d.DocumentStatusId || currentDoc.recordset[0].DocumentStatusId;
+
+    const evaRemoved = (oldTaskTypeId || oldWbsId) && !newTaskTypeId && !newWbsId;
+
+    if (newTaskTypeId !== oldTaskTypeId || newWbsId !== oldWbsId) {
+      const evaErr = await validateDocumentEva(pool, projectId, newTaskTypeId, newWbsId);
+      if (evaErr) return res.status(400).json({ error: evaErr.error });
+    }
+
     let plannedHours = d.PlannedHours || 0;
     let hoursOverridden;
-    if (taskBeingRemoved) {
-      // Task is being removed: reset hours to 0 regardless of what frontend sent
+    if (evaRemoved) {
       plannedHours = 0;
       hoursOverridden = 0;
     } else {
@@ -875,7 +1114,8 @@ router.put('/:id', requirePermission('documents', 'edit'), async (req, res) => {
       .input('RevInternal', sql.NVarChar(50), d.RevInternal)
       .input('DocTypeId', sql.NVarChar(150), d.DocTypeId)
       .input('DocumentStatusId', sql.Int, documentStatusId)
-      .input('TaskId', sql.Int, newTaskId)
+      .input('TaskTypeId', sql.Int, newTaskTypeId)
+      .input('WBSId', sql.Int, newWbsId)
       .input('GroupId', sql.Int, d.GroupId || null)
       .input('PlannedHours', sql.Float, plannedHours)
       .input('HoursOverridden', sql.Bit, hoursOverridden)
@@ -901,7 +1141,7 @@ router.put('/:id', requirePermission('documents', 'edit'), async (req, res) => {
         UPDATE dbo.Documents SET
           DocNumber = @DocNumber, DocTitle = @DocTitle, RevInternal = @RevInternal,
           DocTypeId = @DocTypeId,
-          DocumentStatusId = @DocumentStatusId, TaskId = @TaskId, GroupId = @GroupId,
+          DocumentStatusId = @DocumentStatusId, TaskTypeId = @TaskTypeId, WBSId = @WBSId, GroupId = @GroupId,
           PlannedHours = @PlannedHours, HoursOverridden = @HoursOverridden${budgetClause},
           ModifiedBy = @ModifiedBy, ModifiedDate = GETDATE()
         OUTPUT INSERTED.*
@@ -909,18 +1149,14 @@ router.put('/:id', requirePermission('documents', 'edit'), async (req, res) => {
       `);
     if (result.recordset.length === 0) return res.status(404).json({ error: 'Document not found' });
 
-    // Smart spread on the task(s) if TaskId changed or hours manually changed
-    if (newTaskId) {
-      await smartSpreadHours(pool, newTaskId);
-    }
-    // If task was changed, also spread on the old task
-    if (oldTaskId && oldTaskId !== newTaskId) {
-      await smartSpreadHours(pool, oldTaskId);
-    }
-
     res.json(result.recordset[0]);
   } catch (err) {
     console.error('PUT /api/documents/:id error:', err);
+    if (isSqlDuplicateKeyError(err)) {
+      return res.status(400).json({
+        error: 'A document with the same project, group, document number, type, and revision already exists. EVA Task rows use group 00000 and document number 000 — use a different document type or revision (e.g. Rev B).'
+      });
+    }
     res.status(500).json({ error: 'Failed to update document' });
   }
 });
@@ -930,12 +1166,51 @@ router.patch('/:id', requirePermission('documents', 'edit'), async (req, res) =>
   try {
     const username = getUsername(req);
     const pool = await getPool();
+    await ensureEvaPlaceholderCatalog(pool);
+    await ensureEvaTaskDocumentType(pool);
     const fields = req.body;
 
     let setClauses = ['ModifiedBy = @ModifiedBy', 'ModifiedDate = GETDATE()'];
+    let patchEvaTaskNorm = false;
     const request = pool.request()
       .input('id', sql.Int, req.params.id)
       .input('ModifiedBy', sql.NVarChar(100), username);
+
+    // Fetch current document for guard checks
+    const guardDoc = await pool.request().input('gid', sql.Int, req.params.id)
+      .query(`SELECT d.DocTypeId, d.TaskTypeId, d.ProjectId, ds.StatusName
+              FROM dbo.Documents d LEFT JOIN dbo.DocumentStatus ds ON d.DocumentStatusId = ds.Id WHERE d.Id = @gid`);
+    if (guardDoc.recordset.length === 0) return res.status(404).json({ error: 'Document not found' });
+    const guardRow = guardDoc.recordset[0];
+
+    // Fix 8b: Block status changes for TASK (non-linkable) documents
+    if ((fields.DocumentStatusId !== undefined || fields.DocumentStatus !== undefined) && guardRow.DocTypeId === 'TASK') {
+      return res.status(400).json({ error: 'Non-linkable task type documents cannot be released or have their status changed.' });
+    }
+
+    // Fix 9b: Block task type change when document is not In Progress
+    if ((fields.TaskTypeId !== undefined || fields.taskTypeId !== undefined) && guardRow.StatusName !== 'In Progress') {
+      const incomingTt = fields.TaskTypeId !== undefined ? fields.TaskTypeId : fields.taskTypeId;
+      if (String(incomingTt || null) !== String(guardRow.TaskTypeId || null)) {
+        return res.status(400).json({ error: 'Task type cannot be changed when document is not In Progress.' });
+      }
+    }
+
+    // Fix 10c: Block switching to non-linkable task type if submittals are assigned
+    if (fields.TaskTypeId !== undefined || fields.taskTypeId !== undefined) {
+      const incomingTt = fields.TaskTypeId !== undefined ? fields.TaskTypeId : fields.taskTypeId;
+      if (incomingTt && String(incomingTt) !== String(guardRow.TaskTypeId || '')) {
+        const ttMeta = await getTaskTypeRowForProject(pool, guardRow.ProjectId, parseInt(incomingTt, 10));
+        if (ttMeta && !isTaskTypeDocumentLinkable(ttMeta)) {
+          const subCheck = await pool.request()
+            .input('docIdSub', sql.Int, req.params.id)
+            .query(`SELECT COUNT(*) as cnt FROM dbo.SubmittalDocuments WHERE DocumentId = @docIdSub AND ISNULL(IsRemoved, 0) = 0`);
+          if (subCheck.recordset[0].cnt > 0) {
+            return res.status(400).json({ error: 'Cannot change to a non-linkable task type while submittals are assigned to this document.' });
+          }
+        }
+      }
+    }
 
     if (fields.DocumentStatusId !== undefined) {
       setClauses.push('DocumentStatusId = @DocumentStatusId');
@@ -968,26 +1243,43 @@ router.patch('/:id', requirePermission('documents', 'edit'), async (req, res) =>
       request.input('ResourceMemberId', sql.Int, resourceMemberId);
     }
 
-    if (fields.TaskId !== undefined || fields.taskId !== undefined) {
-      const taskId = fields.TaskId !== undefined ? fields.TaskId : fields.taskId;
-      const taskIdVal = taskId === null || taskId === '' ? null : parseInt(taskId, 10);
-      if (taskIdVal !== null && !Number.isNaN(taskIdVal)) {
-        const docRow = await pool.request().input('id', sql.Int, req.params.id).query('SELECT ProjectId FROM dbo.Documents WHERE Id = @id');
-        if (docRow.recordset.length === 0) return res.status(404).json({ error: 'Document not found' });
-        const projectId = docRow.recordset[0].ProjectId;
-        const taskCheck = await pool.request()
-          .input('taskId', sql.Int, taskIdVal)
-          .input('projectId', sql.Int, projectId)
-          .query('SELECT 1 FROM dbo.ProjectTasks t WHERE t.Id = @taskId AND t.ProjectId = @projectId');
-        if (taskCheck.recordset.length === 0) {
-          return res.status(400).json({ error: 'Task must belong to the document project' });
-        }
+    if (fields.TaskTypeId !== undefined || fields.taskTypeId !== undefined || fields.WBSId !== undefined || fields.wbsId !== undefined) {
+      const docRow = await pool.request().input('id', sql.Int, req.params.id)
+        .query('SELECT ProjectId, TaskTypeId, WBSId FROM dbo.Documents WHERE Id = @id');
+      if (docRow.recordset.length === 0) return res.status(404).json({ error: 'Document not found' });
+      const patchProjectId = docRow.recordset[0].ProjectId;
+      const curTt = docRow.recordset[0].TaskTypeId;
+      const curW = docRow.recordset[0].WBSId;
+      const nextTt = fields.TaskTypeId !== undefined ? fields.TaskTypeId : (fields.taskTypeId !== undefined ? fields.taskTypeId : curTt);
+      const nextW = fields.WBSId !== undefined ? fields.WBSId : (fields.wbsId !== undefined ? fields.wbsId : curW);
+      const taskTypeIdVal = nextTt === null || nextTt === '' ? null : parseInt(nextTt, 10);
+      const wbsIdVal = nextW === null || nextW === '' ? null : parseInt(nextW, 10);
+      const evaErr = await validateDocumentEva(pool, patchProjectId, taskTypeIdVal, wbsIdVal);
+      if (evaErr) return res.status(400).json({ error: evaErr.error });
+      const ttRow = await getTaskTypeRowForProject(pool, patchProjectId, taskTypeIdVal);
+      if (ttRow && !isTaskTypeDocumentLinkable(ttRow) && taskTypeIdVal != null && !Number.isNaN(taskTypeIdVal)) {
+        const gid = await getEvaPlaceholderGroupId(pool, patchProjectId);
+        if (gid == null) return res.status(500).json({ error: 'EVA placeholder group 00000 is missing for this project.' });
+        await ensureEvaTaskDocumentType(pool);
+        setClauses.push('DocNumber = @NormDocNumber');
+        setClauses.push('GroupId = @NormGroupId');
+        setClauses.push('DocTypeId = @NormDocTypeId');
+        request.input('NormDocNumber', sql.NVarChar(100), EVA_NON_LINKABLE_DOC_NUMBER);
+        request.input('NormGroupId', sql.Int, gid);
+        request.input('NormDocTypeId', sql.NVarChar(150), EVA_AUTO_DOC_TYPE);
+        patchEvaTaskNorm = true;
       }
-      setClauses.push('TaskId = @TaskId');
-      request.input('TaskId', sql.Int, taskIdVal);
+      if (fields.TaskTypeId !== undefined || fields.taskTypeId !== undefined) {
+        setClauses.push('TaskTypeId = @TaskTypeId');
+        request.input('TaskTypeId', sql.Int, taskTypeIdVal);
+      }
+      if (fields.WBSId !== undefined || fields.wbsId !== undefined) {
+        setClauses.push('WBSId = @WBSId');
+        request.input('WBSId', sql.Int, wbsIdVal);
+      }
     }
 
-    if (fields.GroupId !== undefined || fields.groupId !== undefined) {
+    if ((fields.GroupId !== undefined || fields.groupId !== undefined) && !patchEvaTaskNorm) {
       const groupId = fields.GroupId !== undefined ? fields.GroupId : fields.groupId;
       const groupIdVal = groupId === null || groupId === '' ? null : parseInt(groupId, 10);
       if (groupIdVal !== null && !Number.isNaN(groupIdVal)) {
@@ -1037,25 +1329,19 @@ router.patch('/:id', requirePermission('documents', 'edit'), async (req, res) =>
       request.input('ActualFinishDate', sql.Date, fields.ActualFinishDate ? new Date(fields.ActualFinishDate) : null);
     }
 
-    let oldTaskId = null;
-    const taskIdInPayload = fields.TaskId !== undefined || fields.taskId !== undefined;
-    if (taskIdInPayload) {
-      const oldDoc = await pool.request().input('id', sql.Int, req.params.id).query('SELECT TaskId FROM dbo.Documents WHERE Id = @id');
-      oldTaskId = oldDoc.recordset.length > 0 ? oldDoc.recordset[0].TaskId : null;
-    }
-
     const result = await request.query(`
       UPDATE dbo.Documents SET ${setClauses.join(', ')} OUTPUT INSERTED.* WHERE Id = @id
     `);
     if (result.recordset.length === 0) return res.status(404).json({ error: 'Document not found' });
 
-    const newTaskId = result.recordset[0].TaskId;
-    if (taskIdInPayload && newTaskId) await smartSpreadHours(pool, newTaskId);
-    if (taskIdInPayload && oldTaskId && oldTaskId !== newTaskId) await smartSpreadHours(pool, oldTaskId);
-
     res.json(result.recordset[0]);
   } catch (err) {
     console.error('PATCH /api/documents/:id error:', err);
+    if (isSqlDuplicateKeyError(err)) {
+      return res.status(400).json({
+        error: 'A document with the same project, group, document number, type, and revision already exists. EVA Task rows use group 00000 and document number 000 — use a different document type or revision (e.g. Rev B).'
+      });
+    }
     res.status(500).json({ error: 'Failed to patch document' });
   }
 });
@@ -1156,6 +1442,11 @@ router.post('/:id/revise', requirePermission('documents', 'edit'), async (req, r
     if (currentDoc.recordset.length === 0) return res.status(404).json({ error: 'Document not found' });
     const doc = currentDoc.recordset[0];
 
+    // Fix 7b: Block revise for non-linkable TASK documents
+    if (doc.DocTypeId === 'TASK') {
+      return res.status(400).json({ error: 'Non-linkable task type documents cannot be revised.' });
+    }
+
     // 2. Validate: only Released documents can be revised
     if (doc.DocumentStatus !== 'Released') {
       return res.status(400).json({ error: 'Only Released documents can be revised. Current status: ' + (doc.DocumentStatus || 'Unknown') });
@@ -1189,7 +1480,8 @@ router.post('/:id/revise', requirePermission('documents', 'edit'), async (req, r
       .input('DocTypeId', sql.NVarChar(150), doc.DocTypeId)
       .input('DocumentStatusId', sql.Int, inRevisionStatusId)
       .input('OriginalDocumentId', sql.Int, originalId)
-      .input('TaskId', sql.Int, doc.TaskId || null)
+      .input('TaskTypeId', sql.Int, doc.TaskTypeId || null)
+      .input('WBSId', sql.Int, doc.WBSId || null)
       .input('GroupId', sql.Int, doc.GroupId || null)
       .input('PlannedHours', sql.Float, doc.PlannedHours || 0)
       .input('BaselinePlannedHours', sql.Float, doc.BaselinePlannedHours != null ? doc.BaselinePlannedHours : 0)
@@ -1202,12 +1494,12 @@ router.post('/:id/revise', requirePermission('documents', 'edit'), async (req, r
       .input('CreatedBy', sql.NVarChar(100), username)
       .query(`
         INSERT INTO dbo.Documents (ProjectId, DocNumber, DocTitle, RevInternal, DocTypeId,
-          DocumentStatusId, OriginalDocumentId, TaskId, GroupId, PlannedHours, BaselinePlannedHours, HoursOverridden, ResourceMemberId,
+          DocumentStatusId, OriginalDocumentId, TaskTypeId, WBSId, GroupId, PlannedHours, BaselinePlannedHours, HoursOverridden, ResourceMemberId,
           BaselineStartDate, BaselineFinishDate, CurrentStartDate, CurrentFinishDate,
           DateRevised, RevisedBy, CreatedBy, ModifiedBy)
         OUTPUT INSERTED.*
         VALUES (@ProjectId, @DocNumber, @DocTitle, @RevInternal, @DocTypeId,
-          @DocumentStatusId, @OriginalDocumentId, @TaskId, @GroupId, @PlannedHours, @BaselinePlannedHours, @HoursOverridden, @ResourceMemberId,
+          @DocumentStatusId, @OriginalDocumentId, @TaskTypeId, @WBSId, @GroupId, @PlannedHours, @BaselinePlannedHours, @HoursOverridden, @ResourceMemberId,
           @BaselineStartDate, @BaselineFinishDate, @CurrentStartDate, @CurrentFinishDate,
           GETDATE(), @CreatedBy, @CreatedBy, @CreatedBy)
       `);

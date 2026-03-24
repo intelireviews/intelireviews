@@ -290,30 +290,6 @@ CREATE TABLE [dbo].[WBSItems](
 );
 GO
 
-CREATE TABLE [dbo].[ProjectTasks](
-    [Id] INT NOT NULL IDENTITY(1,1),
-    [ProjectId] INT NOT NULL,
-    [WBSId] INT NULL,
-    [TaskTypeId] INT NULL,
-    [Description] NVARCHAR(MAX) NULL,
-    [BaselineStartDate] DATE NULL,
-    [BaselineFinishDate] DATE NULL,
-    [CurrentStartDate] DATE NULL,
-    [CurrentFinishDate] DATE NULL,
-    [BaselineHours] DECIMAL(10,2) NULL DEFAULT((0)),
-    [CurrentHours] DECIMAL(10,2) NULL DEFAULT((0)),
-    [KPIRelevance] NVARCHAR(10) NOT NULL DEFAULT('Yes'),
-    [IsActive] BIT NOT NULL DEFAULT((1)),
-    [CreatedBy] NVARCHAR(100) NULL,
-    [ModifiedBy] NVARCHAR(100) NULL,
-    [CreatedDate] DATETIME NOT NULL DEFAULT(getdate()),
-    [ModifiedDate] DATETIME NOT NULL DEFAULT(getdate()),
-    [ProductTypeId] INT NULL,
-    [ReplannedHours] DECIMAL(10,2) NULL,
-    CONSTRAINT [PK__ProjectT__3214EC0715AE4587] PRIMARY KEY ([Id] ASC)
-);
-GO
-
 CREATE TABLE [dbo].[SubmittalItems](
     [Id] INT NOT NULL IDENTITY(1,1),
     [ProjectId] INT NOT NULL,
@@ -385,7 +361,8 @@ CREATE TABLE [dbo].[Documents](
     [ReleaseDocLink] NVARCHAR(500) NULL,
     [DocumentStatusId] INT NULL,
     [OriginalDocumentId] INT NULL,
-    [TaskId] INT NULL,
+    [TaskTypeId] INT NULL,
+    [WBSId] INT NULL,
     [HoursOverridden] BIT NOT NULL DEFAULT((0)),
     [GroupId] INT NULL,
     CONSTRAINT [PK__Document__3214EC07753A6813] PRIMARY KEY ([Id] ASC)
@@ -535,14 +512,6 @@ ALTER TABLE [dbo].[SubmittalTypes] WITH CHECK ADD CONSTRAINT [FK_SubmittalTypes_
 GO
 ALTER TABLE [dbo].[WBSItems] WITH CHECK ADD CONSTRAINT [FK_WBSItems_Projects] FOREIGN KEY([ProjectId]) REFERENCES [dbo].[Projects] ([Id]);
 GO
-ALTER TABLE [dbo].[ProjectTasks] WITH CHECK ADD CONSTRAINT [FK_ProjectTasks_Projects] FOREIGN KEY([ProjectId]) REFERENCES [dbo].[Projects] ([Id]);
-GO
-ALTER TABLE [dbo].[ProjectTasks] WITH CHECK ADD CONSTRAINT [FK_ProjectTasks_WBSItems] FOREIGN KEY([WBSId]) REFERENCES [dbo].[WBSItems] ([WBSId]);
-GO
-ALTER TABLE [dbo].[ProjectTasks] WITH CHECK ADD CONSTRAINT [FK_ProjectTasks_TaskTypes] FOREIGN KEY([TaskTypeId]) REFERENCES [dbo].[TaskTypes] ([Id]);
-GO
-ALTER TABLE [dbo].[ProjectTasks] WITH CHECK ADD CONSTRAINT [FK_ProjectTasks_ProductTypes] FOREIGN KEY([ProductTypeId]) REFERENCES [dbo].[ProductTypes] ([Id]);
-GO
 ALTER TABLE [dbo].[SubmittalItems] WITH CHECK ADD CONSTRAINT [FK_SubmittalItems_Projects] FOREIGN KEY([ProjectId]) REFERENCES [dbo].[Projects] ([Id]);
 GO
 ALTER TABLE [dbo].[SubmittalItems] WITH CHECK ADD CONSTRAINT [FK_SubmittalItems_SubmittalStatus] FOREIGN KEY([SubmittalStatusId]) REFERENCES [dbo].[SubmittalStatus] ([Id]);
@@ -557,7 +526,9 @@ ALTER TABLE [dbo].[Documents] WITH CHECK ADD CONSTRAINT [FK_Documents_DocumentSt
 GO
 ALTER TABLE [dbo].[Documents] WITH CHECK ADD CONSTRAINT [FK_Documents_OriginalDocument] FOREIGN KEY([OriginalDocumentId]) REFERENCES [dbo].[Documents] ([Id]);
 GO
-ALTER TABLE [dbo].[Documents] WITH CHECK ADD CONSTRAINT [FK_Documents_ProjectTasks] FOREIGN KEY([TaskId]) REFERENCES [dbo].[ProjectTasks] ([Id]);
+ALTER TABLE [dbo].[Documents] WITH CHECK ADD CONSTRAINT [FK_Documents_TaskTypes] FOREIGN KEY([TaskTypeId]) REFERENCES [dbo].[TaskTypes] ([Id]);
+GO
+ALTER TABLE [dbo].[Documents] WITH CHECK ADD CONSTRAINT [FK_Documents_WBSItems] FOREIGN KEY([WBSId]) REFERENCES [dbo].[WBSItems] ([WBSId]);
 GO
 ALTER TABLE [dbo].[Documents] WITH CHECK ADD CONSTRAINT [FK_Documents_Groups] FOREIGN KEY([GroupId]) REFERENCES [dbo].[Groups] ([Id]);
 GO
@@ -627,14 +598,6 @@ CREATE NONCLUSTERED INDEX [IX_SubmittalTypes_ProjectId] ON [dbo].[SubmittalTypes
 GO
 CREATE NONCLUSTERED INDEX [IX_WBSItems_ProjectId] ON [dbo].[WBSItems] ([ProjectId] ASC);
 GO
-CREATE NONCLUSTERED INDEX [IX_ProjectTasks_ProjectId] ON [dbo].[ProjectTasks] ([ProjectId] ASC);
-GO
-CREATE NONCLUSTERED INDEX [IX_ProjectTasks_WBSId] ON [dbo].[ProjectTasks] ([WBSId] ASC);
-GO
-CREATE NONCLUSTERED INDEX [IX_ProjectTasks_TaskTypeId] ON [dbo].[ProjectTasks] ([TaskTypeId] ASC);
-GO
-CREATE NONCLUSTERED INDEX [IX_ProjectTasks_ProductTypeId] ON [dbo].[ProjectTasks] ([ProductTypeId] ASC);
-GO
 CREATE NONCLUSTERED INDEX [IX_SubmittalItems_ProjectId] ON [dbo].[SubmittalItems] ([ProjectId] ASC);
 GO
 CREATE NONCLUSTERED INDEX [IX_SubmittalItems_SubmittalStatusId] ON [dbo].[SubmittalItems] ([SubmittalStatusId] ASC);
@@ -645,7 +608,9 @@ CREATE NONCLUSTERED INDEX [IX_Documents_ProjectId] ON [dbo].[Documents] ([Projec
 GO
 CREATE NONCLUSTERED INDEX [IX_Documents_DocumentStatusId] ON [dbo].[Documents] ([DocumentStatusId] ASC);
 GO
-CREATE NONCLUSTERED INDEX [IX_Documents_TaskId] ON [dbo].[Documents] ([TaskId] ASC);
+CREATE NONCLUSTERED INDEX [IX_Documents_TaskTypeId] ON [dbo].[Documents] ([TaskTypeId] ASC);
+GO
+CREATE NONCLUSTERED INDEX [IX_Documents_WBSId] ON [dbo].[Documents] ([WBSId] ASC);
 GO
 CREATE NONCLUSTERED INDEX [IX_Documents_GroupId] ON [dbo].[Documents] ([GroupId] ASC);
 GO

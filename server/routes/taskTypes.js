@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { getPool, sql } = require('../db');
 const { requirePermission } = require('../middleware/permissions');
+const { ensureEvaPlaceholderCatalog } = require('../evaCatalogEnsure');
 
 function getUsername(req) {
   return (req.user && req.user.username) || 'system';
@@ -116,6 +117,7 @@ async function ensureTable(pool) {
       }
     }
   }
+  await ensureEvaPlaceholderCatalog(pool);
 }
 
 // Initialize on first request
@@ -321,14 +323,13 @@ router.delete('/:id', requirePermission('reference_data', 'admin'), async (req, 
     const pool = await getPool();
     await init(pool);
 
-    // Check if any tasks reference this task type
     const usageCheck = await pool.request()
       .input('id', sql.Int, req.params.id)
-      .query('SELECT COUNT(*) AS cnt FROM dbo.ProjectTasks WHERE TaskTypeId = @id');
+      .query('SELECT COUNT(*) AS cnt FROM dbo.Documents WHERE TaskTypeId = @id');
     const usageCount = usageCheck.recordset[0].cnt;
     if (usageCount > 0) {
       return res.status(409).json({
-        error: `Cannot delete task type — it is assigned to ${usageCount} task(s). Set its State to 'Inactive' instead.`
+        error: `Cannot delete task type — it is assigned to ${usageCount} document(s). Set its State to 'Inactive' instead.`
       });
     }
 

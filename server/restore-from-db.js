@@ -18,7 +18,7 @@ const INSERT_ORDER = [
   'SubmittalStatus', 'SubmittalTypes', 'SubmittalReturnStatus',
   'RFIStatuses', 'Documents', 'SubmittalItems', 'SubmittalDocuments',
   'SubmittalAttachments', 'RFIs', 'RFIAttachments', 'RFICoReviewers',
-  'RFIReferences', 'ProjectTasks', 'Users', 'UserProjects',
+  'RFIReferences', 'Users', 'UserProjects',
 ];
 const DELETE_ORDER = [...INSERT_ORDER].reverse();
 

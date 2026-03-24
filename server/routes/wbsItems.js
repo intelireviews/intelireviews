@@ -318,7 +318,6 @@ router.delete('/:id', requirePermission('project_config', 'admin'), async (req, 
     const username = getUsername(req);
     const pool = await getPool();
 
-    // Check if this WBS item or any descendant is in use by tasks
     const usageCheck = await pool.request()
       .input('id', sql.Int, req.params.id)
       .query(`
@@ -327,12 +326,12 @@ router.delete('/:id', requirePermission('project_config', 'admin'), async (req, 
           UNION ALL
           SELECT w.WBSId FROM dbo.WBSItems w INNER JOIN Descendants d ON w.ParentId = d.WBSId
         )
-        SELECT COUNT(*) AS cnt FROM dbo.ProjectTasks WHERE WBSId IN (SELECT WBSId FROM Descendants)
+        SELECT COUNT(*) AS cnt FROM dbo.Documents WHERE WBSId IN (SELECT WBSId FROM Descendants)
       `);
     const usageCount = usageCheck.recordset[0].cnt;
     if (usageCount > 0) {
       return res.status(409).json({
-        error: `Cannot delete WBS item — it is assigned to ${usageCount} task(s). Set its Status to 'Inactive' instead.`
+        error: `Cannot delete WBS item — it is assigned to ${usageCount} document(s). Set its Status to 'Inactive' instead.`
       });
     }
 

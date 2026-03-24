@@ -37,11 +37,11 @@ const documentStatusRouter = require('./routes/documentStatus');
 const submittalDocumentsRouter = require('./routes/submittalDocuments');
 const companiesRouter = require('./routes/companies');
 const taskTypesRouter = require('./routes/taskTypes');
-const tasksRouter = require('./routes/tasks');
 const scheduleRouter = require('./routes/schedule');
 const actualHoursRouter = require('./routes/actualHours');
 const projectUserFilterRouter = require('./routes/projectUserFilter');
 const engineeringCapacityRouter = require('./routes/engineeringCapacity');
+const projectKpisRouter = require('./routes/projectKpis');
 const lettersRouter = require('./routes/letters');
 const letterStatusesRouter = require('./routes/letterStatuses');
 const ecrsRouter = require('./routes/ecrs');
@@ -116,10 +116,11 @@ app.use(helmet({
   },
 }));
 
-// Rate limiting
+// Rate limiting (configurable via RATE_LIMIT_MAX; default 50000 per 15 min)
+const rateLimitMax = parseInt(process.env.RATE_LIMIT_MAX || '50000', 10) || 50000;
 const limiter = rateLimit({
   windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 1000,
+  max: rateLimitMax,
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many requests, please try again later.' },
@@ -366,11 +367,11 @@ app.use('/api/submittal-documents', submittalDocumentsRouter);
 app.use('/api/companies', companiesRouter);
 if (guestUsersRouter) app.use('/api/guest-users', guestUsersRouter);
 app.use('/api/task-types', taskTypesRouter);
-app.use('/api/tasks', tasksRouter);
 app.use('/api/schedule', scheduleRouter);
 app.use('/api/actual-hours', actualHoursRouter);
 app.use('/api/project-user-filter', projectUserFilterRouter);
 app.use('/api/engineering-capacity', engineeringCapacityRouter);
+app.use('/api/project-kpis', projectKpisRouter);
 app.use('/api/letters', lettersRouter);
 app.use('/api/letter-statuses', letterStatusesRouter);
 app.use('/api/ecrs', ecrsRouter);

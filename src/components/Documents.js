@@ -23,7 +23,6 @@ const SUBMITTALS_API = `${API_BASE_URL}/api/submittals`;
 const SUBMITTAL_DOCS_API = `${API_BASE_URL}/api/submittal-documents`;
 const SUBMITTAL_STATUSES_API = `${API_BASE_URL}/api/submittal-workflow-status`;
 const RETURN_STATUSES_API = `${API_BASE_URL}/api/submittal-statuses`;
-const TASKS_API = `${API_BASE_URL}/api/tasks`;
 const DOC_STATUS_API = `${API_BASE_URL}/api/document-status`;
 const ECRS_API = `${API_BASE_URL}/api/ecrs`;
 const WORKFLOWS_API = `${API_BASE_URL}/api/workflows`;
@@ -187,6 +186,10 @@ const DEFAULT_REVISION_FORM = {
 };
 
 /** Defaults for create mode (Released doc): all fields locked, valid so Create Revision passes validation */
+/** Non–document-linkable EVA task types: fixed catalog values (server normalizes the same). */
+const EVA_PLACEHOLDER_GROUP_NUMBER = '00000';
+const EVA_NON_LINKABLE_DOC_NUMBER = '000';
+
 const DEFAULT_CREATE_REVISION_FORM = {
   ...DEFAULT_REVISION_FORM,
   ProjectPhase: 'In Design',
@@ -222,10 +225,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
   const [submittalsData, setSubmittalItemsData] = useState([]);
   const [showObsolete, setShowObsolete] = useState(false);
   const [showTaskColumns, setShowTaskColumns] = useState(true);
-  const [linkableTasks, setLinkableTasks] = useState([]);
-  const [showTaskModal, setShowTaskModal] = useState(false);
-  const [selectedTaskForAssign, setSelectedTaskForAssign] = useState(null);
-  const [taskDocsToAssign, setTaskDocsToAssign] = useState([]);
+  const [showTasks, setShowTasks] = useState(true);
   const [showRevisionModal, setShowRevisionModal] = useState(false);
   const [revisionModalMode, setRevisionModalMode] = useState(null);
   const [revisionRecord, setRevisionRecord] = useState(null);
@@ -233,16 +233,34 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
   const [revisionEditorOpen, setRevisionEditorOpen] = useState(false);
   const [showEcrChooser, setShowEcrChooser] = useState(false);
   const [ecrChooserDoc, setEcrChooserDoc] = useState(null);
-  const [gridSelectionSummary, setGridSelectionSummary] = useState({ count: 0, singleStatus: null, hasInProgress: false, hasAssigned: false });
+  const [gridSelectionSummary, setGridSelectionSummary] = useState({ count: 0, singleStatus: null, hasInProgress: false, hasAssigned: false, hasEva: false, hasNonLinkableTask: false, singleDocTypeId: null });
+  const isEditingRef = useRef(false);
+  const toolbarRef = useRef(null);
   const [showAssignUserModal, setShowAssignUserModal] = useState(false);
   const [documentsForAssignUser, setDocumentsForAssignUser] = useState([]);
   const [documentData, setDocumentData] = useState([]);
+  const evaLookupProjectId = useMemo(() => {
+    if (projectId != null && projectId !== '') {
+      const n = Number(projectId);
+      return Number.isNaN(n) ? null : n;
+    }
+    if (!documentData?.length) return null;
+    const ids = [...new Set(documentData.map((d) => d.ProjectId).filter((id) => id != null))];
+    return ids.length === 1 ? Number(ids[0]) : null;
+  }, [projectId, documentData]);
   const [isLoadingDocuments, setIsLoadingDocuments] = useState(true);
   const [revisionEditableStatusIds, setRevisionEditableStatusIds] = useState([]);
   const gridRef = useRef(null);
+  const gridWrapRef = useRef(null);
+  const [gridHeight, setGridHeight] = useState('100%');
   const groupsRef = useRef([]);
   const documentTypesRef = useRef([]);
-  const linkableTasksRef = useRef([]);
+  const evaLookupsRef = useRef({ taskTypes: [], wbsItems: [] });
+  const editControlsRef = useRef({ group: null, docNumber: null, docType: null });
+  /** Which project Id the EVA cache was loaded for; null if empty or invalidated. */
+  const evaLookupsForProjectIdRef = useRef(null);
+  /** Latest resolved EVA lookup project (for discarding stale effect fetches after project change). */
+  const evaLookupProjectIdRef = useRef(evaLookupProjectId);
   const scrollPositionRef = useRef(null);
   const initialLoadRef = useRef(true);
   const prevDataSignatureRef = useRef(null);
@@ -260,6 +278,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
   // Update toolbar-driving selection summary from grid selection (rowSelected, rowDeselected, dataBound)
   const updateGridSelectionSummary = useCallback(() => {
     if (!gridRef.current) return;
+    if (isEditingRef.current) return;
     const selected = gridRef.current.getSelectedRecords() || [];
     const count = selected.length;
     const singleStatus = count === 1 && selected[0]
@@ -267,7 +286,12 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       : null;
     const hasInProgress = selected.some(r => normalizeDocStatus(r.DocumentStatus) === 'In Progress');
     const hasAssigned = selected.some(r => r.ResourceMemberId != null && r.ResourceMemberId > 0);
-    setGridSelectionSummary({ count, singleStatus, hasInProgress, hasAssigned });
+    const hasEva = selected.some(r =>
+      (r.TaskTypeId != null && r.TaskTypeId !== '') || (r.WBSId != null && r.WBSId !== '')
+    );
+    const hasNonLinkableTask = selected.some(r => r.DocTypeId === 'TASK');
+    const singleDocTypeId = count === 1 && selected[0] ? selected[0].DocTypeId : null;
+    setGridSelectionSummary({ count, singleStatus, hasInProgress, hasAssigned, hasEva, hasNonLinkableTask, singleDocTypeId });
   }, []);
 
   // Save current grid visual state (scroll position + collapsed groups)
@@ -367,20 +391,19 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       const updates = results.filter(Boolean);
       if (!updates.length) return;
 
+      const submittalFields = ['SubmittalItemId', 'SubmittalNumber', 'SubmittalStatus', 'SubmittalStatusColor', 'SubmittalStatusIcon', 'SubmittalReturnStatus', 'SubmittalReturnStatusColor', 'SubmittalReturnStatusIcon'];
       const updateMap = new Map();
       for (const doc of updates) {
-        updateMap.set(doc.Id, {
-          ResourceMemberId: doc.ResourceMemberId,
-          ResourceDisplayName: doc.ResourceDisplayName,
-          ResourceEmail: doc.ResourceEmail,
-          ResourceAzureAdOid: doc.ResourceAzureAdOid,
-        });
+        const docFields = Object.keys(doc).filter(k => !submittalFields.includes(k));
+        const patch = {};
+        for (const k of docFields) patch[k] = doc[k];
+        updateMap.set(doc.Id, patch);
       }
 
       setDocumentData(prev => {
         const next = prev.map(d => {
-          const fields = updateMap.get(d.Id);
-          return fields ? { ...d, ...fields } : d;
+          const patch = updateMap.get(d.Id);
+          return patch ? { ...d, ...patch } : d;
         });
         let maxMod = '';
         for (const d of next) {
@@ -408,27 +431,45 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
     }
   }, [projectId]);
 
-  const fetchLinkableTasks = useCallback(async () => {
+  const fetchEvaLookups = useCallback(async () => {
+    if (!evaLookupProjectId) {
+      evaLookupsRef.current = { taskTypes: [], wbsItems: [] };
+      evaLookupsForProjectIdRef.current = null;
+      evaLookupProjectIdRef.current = null;
+      return;
+    }
+    const pid = evaLookupProjectId;
+    evaLookupProjectIdRef.current = pid;
+    if (Number(evaLookupsForProjectIdRef.current) === Number(pid) && evaLookupsRef.current.taskTypes.length > 0) {
+      return;
+    }
     try {
-      const url = projectId
-        ? `${TASKS_API}?projectId=${projectId}&documentLinkable=1`
-        : `${TASKS_API}?documentLinkable=1`;
       const headers = await getAuthHeaders();
-      const response = await fetch(url, { headers });
+      const response = await fetch(`${DOCUMENTS_API}/eva-lookups?projectId=${pid}`, { headers });
+      if (pid !== evaLookupProjectIdRef.current) return;
       if (response.ok) {
         const data = await response.json();
-        setLinkableTasks(data);
-        linkableTasksRef.current = data;
+        if (pid !== evaLookupProjectIdRef.current) return;
+        evaLookupsRef.current = {
+          taskTypes: data.taskTypes || [],
+          wbsItems: data.wbsItems || []
+        };
+        evaLookupsForProjectIdRef.current = Number(pid);
       }
     } catch (err) {
-      // Error handled silently
+      if (process.env.NODE_ENV === 'development') {
+        console.warn('fetchEvaLookups failed:', err);
+      }
     }
-  }, [projectId]);
+  }, [evaLookupProjectId]);
+
+  useEffect(() => {
+    fetchEvaLookups();
+  }, [fetchEvaLookups]);
 
   useEffect(() => {
     fetchDocuments();
     fetchSubmittals();
-    fetchLinkableTasks();
     const loadLookups = async () => {
       const headers = await getAuthHeaders();
       fetch(DOCUMENT_TYPES_API, { headers })
@@ -478,7 +519,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
         .catch(() => { /* Error handled silently */ });
     };
     loadLookups();
-  }, [fetchDocuments, fetchSubmittals, fetchLinkableTasks, projectId]);
+  }, [fetchDocuments, fetchSubmittals, projectId]);
 
   // Open approval workflow modal from URL (e.g. from notification/action item link)
   useEffect(() => {
@@ -545,27 +586,52 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
     return () => { cancelled = true; };
   }, [viewRejectionModal?.documentId]);
 
-  // Filter out obsolete/cancelled documents unless toggle is on
   const filteredDocuments = useMemo(() => {
-    if (showObsolete) return documentData;
-    return documentData.filter(d => d.DocumentStatus !== 'Obsolete' && d.DocumentStatus !== 'Cancelled');
-  }, [documentData, showObsolete]);
+    let data = documentData;
+    if (!showObsolete) {
+      data = data.filter(d => d.DocumentStatus !== 'Obsolete' && d.DocumentStatus !== 'Cancelled');
+    }
+    if (!showTasks) {
+      data = data.filter(d => d.DocTypeId !== 'TASK');
+    }
+    return data;
+  }, [documentData, showObsolete, showTasks]);
+
+  useEffect(() => {
+    const el = gridWrapRef.current;
+    if (!el) return;
+    const measure = () => {
+      const h = el.clientHeight;
+      if (h > 100) setGridHeight(h + 'px');
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   const [gridKey, setGridKey] = useState(0);
-  const prevShowObsoleteRef = useRef(showObsolete);
   const prevShowTaskColumnsRef = useRef(showTaskColumns);
+  const prevShowObsoleteRef = useRef(showObsolete);
+  const prevShowTasksRef = useRef(showTasks);
   useEffect(() => {
     let changed = false;
-    if (prevShowObsoleteRef.current !== showObsolete) {
-      prevShowObsoleteRef.current = showObsolete;
-      changed = true;
-    }
     if (prevShowTaskColumnsRef.current !== showTaskColumns) {
       prevShowTaskColumnsRef.current = showTaskColumns;
       changed = true;
     }
-    if (changed) setGridKey(k => k + 1);
-  }, [showObsolete, showTaskColumns]);
+    if (prevShowObsoleteRef.current !== showObsolete) {
+      prevShowObsoleteRef.current = showObsolete;
+      changed = true;
+    }
+    if (prevShowTasksRef.current !== showTasks) {
+      prevShowTasksRef.current = showTasks;
+      changed = true;
+    }
+    if (changed) {
+      setGridKey(k => k + 1);
+    }
+  }, [showTaskColumns, showObsolete, showTasks]);
 
   // Resolve document Id from a grid row (handles Id/id and lookup by DocNumber+RevInternal when grid omits Id)
   const resolveDocumentId = useCallback((row, dataSource) => {
@@ -923,6 +989,10 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       showNotification('Please select a valid document row.', 'error');
       return;
     }
+    if (doc.DocTypeId === 'TASK') {
+      showNotification('Non-linkable task type documents cannot be revised.', 'error');
+      return;
+    }
     const status = (doc.DocumentStatus || '').trim().replace(/\s+/g, ' ');
     const isReleased = status === 'Released';
     const docStatusId = doc.DocumentStatusId != null ? Number(doc.DocumentStatusId) : null;
@@ -1153,13 +1223,14 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
   const filterSettings = { type: 'Excel' };
   const groupSettings = { columns: ['GroupNumber'], showDropArea: true, showGroupedColumn: false };
 
-  // Dynamic toolbar: Release only when single In Progress; Delete hidden when single Released/Obsolete/Cancelled; Revise/ECR hidden when any selected is In Progress
-  // Edit/Update always shown (budget/date/task editable regardless of status)
+  // Dynamic toolbar: stabilized via ref to prevent re-render during edit mode (Fix 1)
   const toolbar = useMemo(() => {
-    const { count, singleStatus, hasInProgress, hasAssigned } = gridSelectionSummary;
-    const showRelease = count === 1 && ['In Progress', 'Pending Approval', 'Released'].includes(singleStatus);
+    const { count, singleStatus, hasInProgress, hasAssigned, hasNonLinkableTask } = gridSelectionSummary;
+    const showRelease = count === 1 && ['In Progress', 'Pending Approval', 'Released'].includes(singleStatus) && !hasNonLinkableTask;
     const hideDelete = count === 1 && singleStatus && ['Released', 'Obsolete', 'Cancelled'].includes(singleStatus);
-    const showReviseAndEcr = count >= 1 && !hasInProgress;
+    const showRevise = count >= 1 && !hasInProgress && !hasNonLinkableTask;
+    const showEcr = count >= 1 && !hasInProgress && !hasNonLinkableTask;
+    const showSubmittal = !hasNonLinkableTask;
     const items = [
       'Add',
       'Edit',
@@ -1167,90 +1238,295 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       'Update',
       'Cancel',
       ...(showRelease ? [{ text: 'Approval Workflow', tooltipText: 'Upload PDF and submit for approval workflow', id: 'releaseDocument', prefixIcon: 'e-circle-check' }] : []),
-      ...(showReviseAndEcr ? [{ text: 'Revise', tooltipText: 'Create revision (Released) or edit revision metadata (In Revision)', id: 'reviseDocument', prefixIcon: 'e-edit' }] : []),
-      ...(showReviseAndEcr ? [{ text: 'Eng. Change Request', tooltipText: 'Create an engineering change request for the selected document', id: 'engChangeRequest', prefixIcon: 'e-edit' }] : []),
+      ...(showRevise ? [{ text: 'Revise', tooltipText: 'Create revision (Released) or edit revision metadata (In Revision)', id: 'reviseDocument', prefixIcon: 'e-edit' }] : []),
+      ...(showEcr ? [{ text: 'Eng. Change Request', tooltipText: 'Create an engineering change request for the selected document', id: 'engChangeRequest', prefixIcon: 'e-edit' }] : []),
       { text: 'Assign Resource', id: 'assignUser' },
       ...(hasAssigned ? [{ text: 'Remove Resource', id: 'removeUser' }] : []),
-      { text: 'Assign Submittal', id: 'assignSubmittal' },
-      { text: 'Remove Submittal', id: 'removeSubmittal' },
-      { text: 'Assign Task', id: 'assignTask' },
-      { text: 'Remove Task', id: 'removeTask' },
+      ...(showSubmittal ? [{ text: 'Assign Submittal', id: 'assignSubmittal' }] : []),
+      ...(showSubmittal ? [{ text: 'Remove Submittal', id: 'removeSubmittal' }] : []),
+      ...(count === 1 && hasNonLinkableTask ? [{ text: 'Copy Task', tooltipText: 'Duplicate this task document', id: 'copyTask', prefixIcon: 'e-copy' }] : []),
       { text: 'Expand All', tooltipText: 'Expand All Groups', id: 'expandAll', prefixIcon: 'e-expand' },
       { text: 'Collapse All', tooltipText: 'Collapse All Groups', id: 'collapseAll', prefixIcon: 'e-collapse-2' }
     ];
+    toolbarRef.current = items;
     return items;
   }, [gridSelectionSummary]);
 
-  const editSettings = { allowEditing: true, allowAdding: true, allowDeleting: true };
+  const editSettings = {
+    allowEditing: true,
+    allowAdding: true,
+    allowDeleting: true,
+    mode: 'Normal',
+    allowEditOnDblClick: true,
+  };
+
+  /** Non-document-linkable task types → fixed group 00000, doc # 000, document type TASK */
+  const isNonLinkableEvaTaskType = (t) => {
+    if (!t) return false;
+    const v = t.DocumentLinkable;
+    if (v === true || v === 1) return false;
+    if (typeof v === 'string') {
+      const s = v.trim().toLowerCase();
+      if (s === 'yes' || s === 'true' || s === '1') return false;
+      if (s === 'no' || s === 'false' || s === '0' || s === '') return true;
+    }
+    return !(v === true || v === 1);
+  };
+
+  const findEvaTaskTypeById = (taskTypeId) => {
+    if (taskTypeId == null || taskTypeId === '') return null;
+    const list = evaLookupsRef.current.taskTypes || [];
+    return list.find(x => x.Id === taskTypeId || String(x.Id) === String(taskTypeId)) ?? null;
+  };
+
+  const isEvaAutoDocFieldsRow = (rowData) => {
+    if (rowData?.TaskTypeId == null || rowData.TaskTypeId === '') return false;
+    return isNonLinkableEvaTaskType(findEvaTaskTypeById(rowData.TaskTypeId));
+  };
 
   const groupEdit = {
+    create: () => document.createElement('input'),
+    read: (el) => {
+      if (el?.ej2_instances?.[0]) {
+        const id = el.ej2_instances[0].value;
+        const list = Array.isArray(groupsRef.current) ? groupsRef.current : [];
+        const match = list.find(g => g.Id === id);
+        return match ? match.GroupNumber : null;
+      }
+      return null;
+    },
+    destroy: (el) => { editControlsRef.current.group = null; if (el?.ej2_instances?.[0]) el.ej2_instances[0].destroy(); },
+    write: (args) => {
+      const list = Array.isArray(groupsRef.current) ? groupsRef.current : [];
+      const g000 = list.find(g => String(g.GroupNumber) === EVA_PLACEHOLDER_GROUP_NUMBER);
+      const locked = isEvaAutoDocFieldsRow(args.rowData);
+      if (locked && g000) {
+        if (args.rowData) {
+          args.rowData.GroupId = g000.Id;
+          args.rowData.GroupNumber = g000.GroupNumber;
+        }
+      }
+      const ds = list.map(g => ({ Id: g.Id, GroupNumber: g.GroupNumber }));
+      ds.unshift({ Id: null, GroupNumber: '(None)' });
+      const ddl = new DropDownList({
+        dataSource: ds,
+        fields: { text: 'GroupNumber', value: 'Id' },
+        value: (locked && g000) ? g000.Id : (args.rowData.GroupId || null),
+        placeholder: 'Select Group',
+        floatLabelType: 'Never',
+        popupHeight: '300px',
+        enabled: !locked,
+        change: (e) => {
+          if (args.rowData) {
+            args.rowData.GroupId = e.value;
+            const match = list.find(g => g.Id === e.value);
+            args.rowData.GroupNumber = match ? match.GroupNumber : null;
+          }
+        }
+      });
+      ddl.appendTo(args.element);
+      editControlsRef.current.group = ddl;
+    }
+  };
+
+  const docNumberEdit = {
+    create: () => document.createElement('input'),
+    read: (el) => el?.value ?? '',
+    destroy: (el) => { editControlsRef.current.docNumber = null; },
+    write: (args) => {
+      const el = args.element;
+      el.className = 'e-input e-field docnum-edit-input';
+      el.type = 'text';
+      const locked = isEvaAutoDocFieldsRow(args.rowData);
+      el.value = locked ? EVA_NON_LINKABLE_DOC_NUMBER : (args.rowData.DocNumber || '');
+      if (locked) {
+        el.readOnly = true;
+        el.title = 'Document number is fixed to 000 when the EVA task type is not document-linkable.';
+        el.style.background = 'var(--doc-eva-locked-bg, #f0f0f0)';
+        if (args.rowData) args.rowData.DocNumber = EVA_NON_LINKABLE_DOC_NUMBER;
+      }
+      el.addEventListener('input', () => {
+        if (args.rowData) args.rowData.DocNumber = el.value;
+      });
+      editControlsRef.current.docNumber = el;
+    }
+  };
+
+  const docTypeEdit = {
+    create: () => document.createElement('input'),
+    read: (el) => el?.ej2_instances?.[0]?.value ?? '',
+    destroy: (el) => { editControlsRef.current.docType = null; if (el?.ej2_instances?.[0]) el.ej2_instances[0].destroy(); },
+    write: (args) => {
+      const locked = isEvaAutoDocFieldsRow(args.rowData);
+      if (locked && args.rowData) args.rowData.DocTypeId = 'TASK';
+      const allTypes = documentTypesRef.current || [];
+      const ddl = new DropDownList({
+        dataSource: locked ? ['TASK'] : allTypes,
+        value: locked ? 'TASK' : (args.rowData[args.column.field] || ''),
+        placeholder: locked ? 'TASK' : 'Select Document Type',
+        floatLabelType: 'Never',
+        popupHeight: '300px',
+        enabled: !locked,
+        change: (e) => {
+          if (args.rowData) args.rowData.DocTypeId = e.value;
+        }
+      });
+      ddl.appendTo(args.element);
+      editControlsRef.current.docType = ddl;
+    }
+  };
+
+  const applyNonLinkableFieldLock = (lock) => {
+    const g000 = (groupsRef.current || []).find(g => String(g.GroupNumber) === EVA_PLACEHOLDER_GROUP_NUMBER);
+    const { group, docNumber, docType } = editControlsRef.current;
+    if (group) {
+      if (lock && g000) { group.value = g000.Id; group.dataBind(); }
+      else if (!lock) { group.value = null; group.dataBind(); }
+      group.enabled = !lock;
+    }
+    if (docNumber) {
+      docNumber.value = lock ? EVA_NON_LINKABLE_DOC_NUMBER : '';
+      docNumber.readOnly = lock;
+      docNumber.style.background = lock ? 'var(--doc-eva-locked-bg, #f0f0f0)' : '';
+    }
+    if (docType) {
+      const allTypes = documentTypesRef.current || [];
+      if (lock) { docType.dataSource = ['TASK']; docType.value = 'TASK'; docType.dataBind(); }
+      else { docType.dataSource = allTypes; docType.value = null; docType.dataBind(); }
+      docType.enabled = !lock;
+    }
+  };
+
+  const setEditRowNonLinkableFields = (lock) => {
+    applyNonLinkableFieldLock(lock);
+    setTimeout(() => applyNonLinkableFieldLock(lock), 50);
+  };
+
+  const taskTypeEdit = {
     create: () => document.createElement('input'),
     read: (el) => {
       if (el?.ej2_instances?.[0]) return el.ej2_instances[0].value;
       return null;
     },
     destroy: (el) => { if (el?.ej2_instances?.[0]) el.ej2_instances[0].destroy(); },
-    write: (args) => {
-      const list = Array.isArray(groupsRef.current) ? groupsRef.current : [];
-      const ds = list.map(g => ({ Id: g.Id, GroupNumber: g.GroupNumber }));
-      ds.unshift({ Id: null, GroupNumber: '(None)' });
+    write: async (args) => {
+      const rowPid = args.rowData?.ProjectId != null ? Number(args.rowData.ProjectId) : null;
+      const pid = rowPid && !Number.isNaN(rowPid) ? rowPid : evaLookupProjectId;
+      const docStatus = normalizeDocStatus(args.rowData?.DocumentStatus);
+      const isLocked = docStatus && docStatus !== 'In Progress';
+
+      let list = [];
+      if (pid != null && !Number.isNaN(Number(pid))) {
+        if (Number(evaLookupsForProjectIdRef.current) === Number(pid) && evaLookupsRef.current.taskTypes.length > 0) {
+          list = evaLookupsRef.current.taskTypes;
+        } else {
+          try {
+            const h = await getAuthHeaders();
+            const r = await fetch(`${DOCUMENTS_API}/eva-lookups?projectId=${pid}`, { headers: h });
+            if (r.ok) {
+              const data = await r.json();
+              evaLookupsRef.current = { taskTypes: data.taskTypes || [], wbsItems: data.wbsItems || [] };
+              evaLookupsForProjectIdRef.current = Number(pid);
+              list = evaLookupsRef.current.taskTypes;
+            }
+          } catch (_) { /* use empty list */ }
+        }
+      }
+
+      const ds = list.map(t => ({ Id: t.Id, Name: t.Name || '', DocumentLinkable: t.DocumentLinkable }));
+      ds.unshift({ Id: null, Name: '(None)', DocumentLinkable: null });
       new DropDownList({
         dataSource: ds,
-        fields: { text: 'GroupNumber', value: 'Id' },
-        value: args.rowData.GroupId || null,
-        placeholder: 'Select Group',
+        fields: { text: 'Name', value: 'Id' },
+        value: args.rowData.TaskTypeId ?? null,
+        placeholder: 'Task type',
         floatLabelType: 'Never',
         popupHeight: '300px',
+        allowFiltering: true,
+        filterType: 'Contains',
+        enabled: !isLocked,
         change: (e) => {
-          if (args.rowData) {
-            args.rowData.GroupId = e.value;
+          if (!args.rowData) return;
+          const prevValue = args.rowData.TaskTypeId;
+          const m = findEvaTaskTypeById(e.value);
+          const isNonLink = isNonLinkableEvaTaskType(m);
+
+          if (isNonLink && args.rowData.Id) {
+            const hasSubmittals = documentData.some(d => d.Id === args.rowData.Id && d.SubmittalItemId != null);
+            if (hasSubmittals) {
+              showNotification('Cannot change to a non-linkable task type while submittals are assigned to this document.', 'error');
+              const inst = args.element?.ej2_instances?.[0];
+              if (inst) { inst.value = prevValue; inst.dataBind(); }
+              return;
+            }
+          }
+
+          args.rowData.TaskTypeId = e.value;
+          args.rowData.TaskTypeName = m ? m.Name : null;
+          if (isNonLink) {
+            const g = (groupsRef.current || []).find(x => String(x.GroupNumber) === EVA_PLACEHOLDER_GROUP_NUMBER);
+            if (g) { args.rowData.GroupId = g.Id; args.rowData.GroupNumber = g.GroupNumber; }
+            args.rowData.DocNumber = EVA_NON_LINKABLE_DOC_NUMBER;
+            args.rowData.DocTypeId = 'TASK';
+            setEditRowNonLinkableFields(true);
+          } else {
+            args.rowData.GroupId = null; args.rowData.GroupNumber = null;
+            args.rowData.DocNumber = ''; args.rowData.DocTypeId = '';
+            setEditRowNonLinkableFields(false);
           }
         }
       }).appendTo(args.element);
     }
   };
 
-  const docTypeEdit = {
-    create: () => document.createElement('input'),
-    read: (el) => el?.ej2_instances?.[0]?.value || '',
-    destroy: (el) => { if (el?.ej2_instances?.[0]) el.ej2_instances[0].destroy(); },
-    write: (args) => {
-      new DropDownList({
-        dataSource: documentTypesRef.current,
-        value: args.rowData[args.column.field] || '',
-        placeholder: 'Select Document Type',
-        floatLabelType: 'Never',
-        popupHeight: '300px'
-      }).appendTo(args.element);
-    }
-  };
-
-  // Task dropdown editor for linking documents to tasks
-  const taskEdit = {
+  const wbsEdit = {
     create: () => document.createElement('input'),
     read: (el) => {
       if (el?.ej2_instances?.[0]) return el.ej2_instances[0].value;
       return null;
     },
     destroy: (el) => { if (el?.ej2_instances?.[0]) el.ej2_instances[0].destroy(); },
-    write: (args) => {
-      const ds = linkableTasksRef.current.map(t => ({
-        Id: t.Id,
-        DisplayText: `${t.WBSNumber || ''} - ${t.TaskType || ''} - ${t.Description || ''}`.trim()
+    write: async (args) => {
+      const rowPid = args.rowData?.ProjectId != null ? Number(args.rowData.ProjectId) : null;
+      const pid = rowPid && !Number.isNaN(rowPid) ? rowPid : evaLookupProjectId;
+
+      let list = [];
+      if (pid != null && !Number.isNaN(Number(pid))) {
+        if (Number(evaLookupsForProjectIdRef.current) === Number(pid) && evaLookupsRef.current.wbsItems.length > 0) {
+          list = evaLookupsRef.current.wbsItems;
+        } else {
+          try {
+            const h = await getAuthHeaders();
+            const r = await fetch(`${DOCUMENTS_API}/eva-lookups?projectId=${pid}`, { headers: h });
+            if (r.ok) {
+              const data = await r.json();
+              evaLookupsRef.current = { taskTypes: data.taskTypes || [], wbsItems: data.wbsItems || [] };
+              evaLookupsForProjectIdRef.current = Number(pid);
+              list = evaLookupsRef.current.wbsItems;
+            }
+          } catch (_) { /* use empty list */ }
+        }
+      }
+
+      const ds = list.map(w => ({
+        WBSId: w.WBSId,
+        Label: [w.WBSNumber, w.Description].filter(Boolean).join(' — ') || String(w.WBSId)
       }));
-      ds.unshift({ Id: null, DisplayText: '(None)' });
+      ds.unshift({ WBSId: null, Label: '(None)' });
       new DropDownList({
         dataSource: ds,
-        fields: { text: 'DisplayText', value: 'Id' },
-        value: args.rowData.TaskId || null,
-        placeholder: 'Select Task',
+        fields: { text: 'Label', value: 'WBSId' },
+        value: args.rowData.WBSId ?? null,
+        placeholder: 'WBS',
         floatLabelType: 'Never',
         popupHeight: '300px',
         allowFiltering: true,
         filterType: 'Contains',
         change: (e) => {
           if (args.rowData) {
-            args.rowData.TaskId = e.value;
+            args.rowData.WBSId = e.value;
+            const m = (evaLookupsRef.current.wbsItems || []).find(x => x.WBSId === e.value);
+            args.rowData.WBSNumber = m ? m.WBSNumber : null;
           }
         }
       }).appendTo(args.element);
@@ -1270,12 +1546,18 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
     );
   };
 
-  // Task description template for display
-  const taskTemplate = (props) => {
-    if (!props.TaskId) return <span style={{ color: '#999', fontStyle: 'italic' }}>Not Assigned</span>;
-    const task = linkableTasksRef.current.find(t => t.Id === props.TaskId);
-    if (task) return <span title={`${task.WBSNumber || ''} - ${task.TaskType || ''}`}>{task.Description || `Task #${task.Id}`}</span>;
-    return <span>{props.TaskDescription || `Task #${props.TaskId}`}</span>;
+  const taskTypeTemplate = (props) => {
+    if (!props.TaskTypeId) return <span style={{ color: '#999', fontStyle: 'italic' }}>—</span>;
+    if (props.TaskTypeName) return <span>{props.TaskTypeName}</span>;
+    const m = findEvaTaskTypeById(props.TaskTypeId);
+    return <span>{m ? m.Name : `#${props.TaskTypeId}`}</span>;
+  };
+
+  const wbsTemplate = (props) => {
+    if (!props.WBSId) return <span style={{ color: '#999', fontStyle: 'italic' }}>—</span>;
+    if (props.WBSNumber) return <span>{props.WBSNumber}</span>;
+    const m = (evaLookupsRef.current.wbsItems || []).find(w => w.WBSId === props.WBSId || String(w.WBSId) === String(props.WBSId));
+    return <span>{m ? m.WBSNumber : `#${props.WBSId}`}</span>;
   };
 
   const submittalFilterSettings = { type: 'Excel' };
@@ -1328,7 +1610,10 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
   }, [submittalsData]);
 
   const handleActionComplete = async (args) => {
-    // Save is now handled in actionBegin to keep edit form open on errors
+    if (args.requestType === 'save' || args.requestType === 'cancel' || args.requestType === 'delete') {
+      isEditingRef.current = false;
+      setTimeout(() => updateGridSelectionSummary(), 0);
+    }
     if (args.requestType === 'delete') {
       try {
         const deletedRecords = args.data;
@@ -1362,6 +1647,10 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
         return;
       }
       const doc = selectedRecords[0];
+      if (doc.DocTypeId === 'TASK') {
+        showNotification('Non-linkable task type documents cannot be released.', 'error');
+        return;
+      }
       if (doc.DocumentStatus === 'Obsolete' || doc.DocumentStatus === 'Cancelled') {
         showNotification(`Cannot release a ${doc.DocumentStatus} document.`, 'error');
         return;
@@ -1373,7 +1662,65 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
     } else if (args.item.id === 'reviseDocument') {
       handleReviseDocument();
     } else if (args.item.id === 'engChangeRequest') {
+      const selEcr = gridRef.current?.getSelectedRecords() || [];
+      if (selEcr.some(d => d.DocTypeId === 'TASK')) {
+        showNotification('Cannot create an Engineering Change Request for non-linkable task type documents.', 'error');
+        return;
+      }
       handleEngChangeRequest();
+    } else if (args.item.id === 'copyTask') {
+      const selectedRecords = gridRef.current.getSelectedRecords();
+      if (selectedRecords.length !== 1) {
+        showNotification('Please select exactly one task document to copy.', 'error');
+        return;
+      }
+      const src = selectedRecords[0];
+      if (src.DocTypeId !== 'TASK') {
+        showNotification('Copy is only available for task-type documents.', 'error');
+        return;
+      }
+      try {
+        const headers = await getAuthHeaders();
+        const payload = {
+          ProjectId: src.ProjectId || projectId || 1,
+          DocNumber: src.DocNumber || '000',
+          DocTitle: (src.DocTitle || '') + ' COPY',
+          RevInternal: 'A',
+          GroupId: src.GroupId,
+          DocTypeId: 'TASK',
+          TaskTypeId: src.TaskTypeId,
+          WBSId: src.WBSId,
+          BaselinePlannedHours: src.BaselinePlannedHours || 0,
+          PlannedHours: src.PlannedHours || 0,
+          HoursOverridden: src.HoursOverridden || 0,
+          BaselineStartDate: src.BaselineStartDate || null,
+          BaselineFinishDate: src.BaselineFinishDate || null,
+          CurrentStartDate: src.CurrentStartDate || null,
+          CurrentFinishDate: src.CurrentFinishDate || null,
+        };
+        const response = await fetch(DOCUMENTS_API, {
+          method: 'POST', headers, body: JSON.stringify(payload),
+        });
+        if (!response.ok) {
+          const err = await response.json();
+          throw new Error(err.error || 'Failed to copy task document');
+        }
+        const created = await response.json();
+        showNotification('Task copied. Edit the title now.', 'success');
+        await reloadDocuments({ silent: true });
+        setGridKey(k => k + 1);
+        setTimeout(() => {
+          if (!gridRef.current) return;
+          const newId = created.Id || created.id;
+          const rowIdx = gridRef.current.currentViewData?.findIndex(r => r.Id === newId);
+          if (rowIdx >= 0) {
+            gridRef.current.selectRow(rowIdx);
+            gridRef.current.startEdit();
+          }
+        }, 300);
+      } catch (err) {
+        showNotification(err.message, 'error');
+      }
     } else if (args.item.id === 'expandAll') {
       if (gridRef.current.currentViewData && gridRef.current.currentViewData.length > 0) {
         gridRef.current.groupModule.expandAll();
@@ -1423,7 +1770,8 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
           if (errorCount > 0) {
             showNotification(`Failed to remove resource from ${errorCount} document(s).`, 'error');
           }
-          await refreshMultipleDocsInGrid(docsWithResource.map(d => d.Id));
+          await reloadDocuments({ silent: true });
+          setGridKey(k => k + 1);
         } catch (err) {
           showNotification(err.message, 'error');
         }
@@ -1432,6 +1780,10 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       }
     } else if (args.item.id === 'assignSubmittal') {
       const selectedRecords = gridRef.current.getSelectedRecords();
+      if (selectedRecords.some(d => d.DocTypeId === 'TASK')) {
+        showNotification('Cannot assign submittals to non-linkable task type documents.', 'error');
+        return;
+      }
       if (selectedRecords.length > 0) {
         setSelectedDocuments(selectedRecords);
         setShowSubmittalModal(true);
@@ -1471,71 +1823,13 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
           if (errorCount > 0) {
             showNotification(`Failed to remove ${errorCount} document(s).`, 'error');
           }
-          await refreshMultipleDocsInGrid(docsWithSubmittals.map(d => d.Id));
+          await reloadDocuments({ silent: true });
+          setGridKey(k => k + 1);
         } catch (err) {
           showNotification(err.message, 'error');
         }
       } else {
         showNotification('Please select one or more documents to remove from submittal.', 'error');
-      }
-    } else if (args.item.id === 'assignTask') {
-      const selectedRecords = gridRef.current.getSelectedRecords();
-      if (selectedRecords.length === 0) {
-        showNotification('Please select one or more documents to assign to a task.', 'error');
-        return;
-      }
-      const nonPending = selectedRecords.filter(d => d.DocumentStatus !== 'In Progress' && d.DocumentStatus !== 'In Revision');
-      if (nonPending.length > 0) {
-        showNotification('Only Pending (In Progress / In Revision) documents can be assigned to tasks. Please deselect Released, Obsolete, or Cancelled documents.', 'error');
-        return;
-      }
-      setTaskDocsToAssign(selectedRecords);
-      setSelectedTaskForAssign(null);
-      setShowTaskModal(true);
-    } else if (args.item.id === 'removeTask') {
-      const selectedRecords = gridRef.current.getSelectedRecords();
-      if (selectedRecords.length === 0) {
-        showNotification('Please select one or more documents to remove task assignment.', 'error');
-        return;
-      }
-      const nonPending = selectedRecords.filter(d => d.DocumentStatus !== 'In Progress' && d.DocumentStatus !== 'In Revision');
-      if (nonPending.length > 0) {
-        showNotification('Only Pending (In Progress / In Revision) documents can be modified. Please deselect Released, Obsolete, or Cancelled documents.', 'error');
-        return;
-      }
-      const docsWithTask = selectedRecords.filter(d => d.TaskId);
-      if (docsWithTask.length === 0) {
-        showNotification('Selected document(s) are not assigned to any task.', 'error');
-        return;
-      }
-      try {
-        const headers = await getAuthHeaders();
-        let successCount = 0;
-        let errorCount = 0;
-        for (const doc of docsWithTask) {
-          try {
-            const response = await fetch(`${DOCUMENTS_API}/${doc.Id}`, {
-              method: 'PUT',
-              headers,
-              body: JSON.stringify({
-                ProjectId: doc.ProjectId, DocNumber: doc.DocNumber, DocTitle: doc.DocTitle,
-                RevInternal: doc.RevInternal, PlannedHours: 0,
-                GroupId: doc.GroupId, DocTypeId: doc.DocTypeId,
-                TaskId: null
-              }),
-            });
-            if (!response.ok) { errorCount++; } else { successCount++; }
-          } catch { errorCount++; }
-        }
-        if (successCount > 0) {
-          showNotification(`Task removed from ${successCount} document${successCount > 1 ? 's' : ''}.`, 'success');
-        }
-        if (errorCount > 0) {
-          showNotification(`Failed to remove task from ${errorCount} document(s).`, 'error');
-        }
-        await refreshMultipleDocsInGrid(docsWithTask.map(d => d.Id));
-      } catch (err) {
-        showNotification(err.message, 'error');
       }
     }
   };
@@ -1590,7 +1884,8 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
           showNotification(`Failed to assign: ${errors.join('; ')}`, 'error');
         }
         
-        await refreshMultipleDocsInGrid(selectedDocuments.map(d => d.Id));
+        await reloadDocuments({ silent: true });
+        setGridKey(k => k + 1);
         closeModal();
       } catch (err) {
         showNotification(err.message, 'error');
@@ -1598,66 +1893,6 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
     } else {
       showNotification('Please select a submittal item first.', 'error');
     }
-  };
-
-  const handleSaveTaskAssignment = async () => {
-    if (!selectedTaskForAssign) {
-      showNotification('Please select a task first.', 'error');
-      return;
-    }
-    if (taskDocsToAssign.length === 0) {
-      showNotification('No documents selected.', 'error');
-      return;
-    }
-    try {
-      let successCount = 0;
-      let errorCount = 0;
-      const errors = [];
-      const headers = await getAuthHeaders();
-      for (const doc of taskDocsToAssign) {
-        try {
-          const response = await fetch(`${DOCUMENTS_API}/${doc.Id}`, {
-            method: 'PUT',
-            headers,
-            body: JSON.stringify({
-              ProjectId: doc.ProjectId, DocNumber: doc.DocNumber, DocTitle: doc.DocTitle,
-              RevInternal: doc.RevInternal, PlannedHours: doc.PlannedHours,
-              GroupId: doc.GroupId, DocTypeId: doc.DocTypeId,
-              TaskId: selectedTaskForAssign.Id
-            }),
-          });
-          if (!response.ok) {
-            const err = await response.json();
-            errors.push(`${doc.DocNumber}: ${err.error || 'Unknown error'}`);
-            errorCount++;
-          } else {
-            successCount++;
-          }
-        } catch (err) {
-          errors.push(`${doc.DocNumber}: ${err.message}`);
-          errorCount++;
-        }
-      }
-      if (successCount > 0 && errorCount === 0) {
-        showNotification(`${successCount} document${successCount > 1 ? 's' : ''} assigned to task "${selectedTaskForAssign.Description}".`, 'success');
-      } else if (successCount > 0 && errorCount > 0) {
-        showNotification(`${successCount} assigned, ${errorCount} failed: ${errors.join('; ')}`, 'warning');
-      } else {
-        showNotification(`Failed to assign: ${errors.join('; ')}`, 'error');
-      }
-      await refreshMultipleDocsInGrid(taskDocsToAssign.map(d => d.Id));
-      setShowTaskModal(false);
-      setSelectedTaskForAssign(null);
-      setTaskDocsToAssign([]);
-    } catch (err) {
-      showNotification(err.message, 'error');
-    }
-  };
-
-  const closeTaskModal = () => {
-    setShowTaskModal(false);
-    setSelectedTaskForAssign(null);
-    setTaskDocsToAssign([]);
   };
 
   const closeModal = useCallback(() => {
@@ -1727,17 +1962,50 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
     }
   }, [updateGridSelectionSummary]);
 
-  // Prevent deletion of Obsolete documents; allow editing budget/date fields regardless of status
+  /** Ensure row data matches non–linkable EVA rules before POST/PUT (covers Id type mismatch + stale lookups). */
+  const ensureNonLinkableEvaRowFields = async (row) => {
+    const tid = row.TaskTypeId ?? row.taskTypeId;
+    if (tid == null || tid === '') return;
+    let tt = findEvaTaskTypeById(tid);
+    const pid = row.ProjectId ?? projectId;
+    if (!tt && pid) {
+      try {
+        const headers = await getAuthHeaders();
+        const r = await fetch(`${DOCUMENTS_API}/eva-lookups?projectId=${pid}`, { headers });
+        if (r.ok) {
+          const data = await r.json();
+          const npid = Number(pid);
+          evaLookupsRef.current = {
+            taskTypes: data.taskTypes || [],
+            wbsItems: data.wbsItems || []
+          };
+          if (!Number.isNaN(npid)) evaLookupsForProjectIdRef.current = npid;
+          tt = findEvaTaskTypeById(tid);
+        }
+      } catch (_) { /* ignore */ }
+    }
+    if (!isNonLinkableEvaTaskType(tt)) return;
+    const g = (groupsRef.current || []).find(x => String(x.GroupNumber) === EVA_PLACEHOLDER_GROUP_NUMBER);
+    if (g) {
+      row.GroupId = g.Id;
+      row.GroupNumber = g.GroupNumber;
+    }
+    row.DocNumber = EVA_NON_LINKABLE_DOC_NUMBER;
+    row.DocTypeId = 'TASK';
+  };
+
   const handleActionBegin = async (args) => {
+    if (args.requestType === 'beginEdit' || args.requestType === 'add') {
+      isEditingRef.current = true;
+    }
     if (args.requestType === 'beginEdit') {
-      // Check if multiple documents are selected - only allow editing one at a time
       const selectedRecords = gridRef.current?.getSelectedRecords() || [];
       if (selectedRecords.length > 1) {
         args.cancel = true;
+        isEditingRef.current = false;
         showNotification('Please select only one document to edit.', 'error');
         return;
       }
-      // Budget/date fields are always editable; no status check
     }
     // Prevent deletion of Obsolete documents - use Cancel Revision instead
     if (args.requestType === 'delete') {
@@ -1754,6 +2022,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
       args.cancel = true; // Cancel default behavior - we'll handle it manually
       const d = args.data;
       try {
+        await ensureNonLinkableEvaRowFields(d);
         const headers = await getAuthHeaders();
         if (args.action === 'add') {
           d.ProjectId = projectId || 1;
@@ -1773,7 +2042,8 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
           if (status === 'Released' || status === 'Obsolete' || status === 'Cancelled') {
             const budgetPayload = {
               resourceMemberId: d.ResourceMemberId ?? d.resourceMemberId,
-              TaskId: d.TaskId ?? d.taskId,
+              TaskTypeId: d.TaskTypeId ?? d.taskTypeId ?? null,
+              WBSId: d.WBSId ?? d.wbsId ?? null,
               GroupId: d.GroupId ?? d.groupId,
               BaselinePlannedHours: d.BaselinePlannedHours,
               PlannedHours: d.PlannedHours,
@@ -1802,14 +2072,14 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
             savedDoc = await response.json();
           }
           gridRef.current?.closeEdit();
-          // Full reload to ensure Resource, Task, and all EVA columns refresh correctly
+          // Full reload to ensure Resource, EVA fields, and dates refresh correctly
           await reloadDocuments({ silent: true });
         }
+        isEditingRef.current = false;
+        setTimeout(() => updateGridSelectionSummary(), 0);
         showNotification(args.action === 'add' ? 'Document created successfully' : 'Document updated successfully', 'success');
       } catch (err) {
-        // Error - keep edit form open so user can fix the issue
         showNotification(err.message, 'error');
-        // Don't close edit form - user can modify values and try again
       }
     }
   };
@@ -1869,6 +2139,26 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
             </div>
             <span>Show EVA columns</span>
           </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', userSelect: 'none' }}>
+            <div
+              onClick={() => setShowTasks(prev => !prev)}
+              style={{
+                width: '36px', height: '20px', borderRadius: '10px',
+                backgroundColor: showTasks ? '#1976d2' : '#ccc',
+                position: 'relative', cursor: 'pointer',
+                transition: 'background-color 0.2s'
+              }}
+            >
+              <div style={{
+                width: '16px', height: '16px', borderRadius: '50%',
+                backgroundColor: '#fff', position: 'absolute',
+                top: '2px', left: showTasks ? '18px' : '2px',
+                transition: 'left 0.2s',
+                boxShadow: '0 1px 3px rgba(0,0,0,0.3)'
+              }} />
+            </div>
+            <span>Show Tasks</span>
+          </label>
         </div>
         {isLoadingDocuments && documentData.length === 0 && (
           <div style={{
@@ -1886,12 +2176,13 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
             </div>
           </div>
         )}
+        <div ref={gridWrapRef} style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
         <GridComponent 
           key={gridKey}
           ref={gridRef}
           id="documentGrid"
           dataSource={filteredDocuments} 
-          height='100%'
+          height={gridHeight}
           enableVirtualization={true}
           enableVirtualMaskRow={true}
           pageSettings={{ pageSize: 50 }}
@@ -1921,7 +2212,8 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
           <ColumnsDirective>
             <ColumnDirective field='Id' headerText='ID' width='60' textAlign='Right' isPrimaryKey={true} visible={false} />
             <ColumnDirective field='ResourceMemberId' headerText='Resource' width='80' minWidth='60' template={resourceTemplate} allowEditing={false} allowFiltering={false} allowSorting={false} visible={showTaskColumns} />
-            <ColumnDirective field='TaskId' headerText='Task' width='200' minWidth='200' editType='dropdownedit' edit={taskEdit} template={taskTemplate} visible={showTaskColumns} />
+            <ColumnDirective field='TaskTypeId' headerText='Task Type' width='160' minWidth='140' editType='dropdownedit' edit={taskTypeEdit} template={taskTypeTemplate} visible={showTaskColumns} />
+            <ColumnDirective field='WBSId' headerText='WBS' width='130' minWidth='110' editType='dropdownedit' edit={wbsEdit} template={wbsTemplate} visible={showTaskColumns} />
             <ColumnDirective field='BaselinePlannedHours' headerText='Baseline Planned Hrs' width='130' minWidth='130' textAlign='Right' editType='numericedit' validationRules={{ min: 0 }} format='N2' visible={showTaskColumns} />
             <ColumnDirective field='PlannedHours' headerText='Current Planned Hrs' width='130' minWidth='130' textAlign='Right' editType='numericedit' validationRules={{ required: true, min: 0 }} format='N2' template={plannedHoursTemplate} visible={showTaskColumns} />
             <ColumnDirective field='BaselineStartDate' headerText='Baseline Start' width='110' minWidth='110' type='date' format='yMd' textAlign='Right' editType='datepickeredit' visible={showTaskColumns} />
@@ -1934,14 +2226,11 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
             <ColumnDirective field='SubmittalStatus' visible={false} />
             <ColumnDirective field='SubmittalReturnStatus' visible={false} />
             <ColumnDirective field='SubmittalNumber' visible={false} />
-            <ColumnDirective field='GroupId' headerText='Group' width='100' minWidth='100' editType='dropdownedit'
+            <ColumnDirective field='GroupNumber' headerText='Group' width='100' minWidth='100' editType='dropdownedit'
               edit={groupEdit}
-              template={(props) => {
-                return <span>{props.GroupNumber || ''}</span>;
-              }}
             />
-            <ColumnDirective field='GroupNumber' visible={false} />
-            <ColumnDirective field='DocNumber' headerText='Document Number' width='150' minWidth='150' validationRules={{ required: true, minLength: 3 }} />
+            <ColumnDirective field='GroupId' visible={false} />
+            <ColumnDirective field='DocNumber' headerText='Document Number' width='150' minWidth='150' edit={docNumberEdit} validationRules={{ required: true, minLength: 3 }} />
             <ColumnDirective field='DocTypeId' headerText='Document Type' width='140' minWidth='140' editType='dropdownedit'
               edit={docTypeEdit}
             />
@@ -1955,6 +2244,7 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
           </ColumnsDirective>
           <Inject services={[Sort, Toolbar, Filter, Edit, Resize, Selection, Group, VirtualScroll]} />
         </GridComponent>
+        </div>
         </div>
       </div>
 
@@ -2029,65 +2319,6 @@ function Documents({ projectId, documentNumberPrefix: projectDocumentNumberPrefi
               <div className="submittal-modal-actions">
                 <button className="btn-cancel" onClick={closeModal}>Cancel</button>
                 <button className="btn-save" onClick={handleSaveAssignment} disabled={!selectedSubmittalItem}>Save Assignment</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Task Assignment Modal */}
-      {showTaskModal && (
-        <div className="submittal-modal-overlay" onClick={closeTaskModal}>
-          <div className="submittal-modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '750px' }}>
-            {notification && (
-              <div className={`notification-banner ${notification.type}`} style={{ margin: 0, borderRadius: '8px 8px 0 0' }}>
-                <span>{notification.message}</span>
-                <button className="close-btn" onClick={() => setNotification(null)}>&times;</button>
-              </div>
-            )}
-            <div className="submittal-modal-header">
-              <div className="submittal-modal-header-content">
-                <h3>Assign Document{taskDocsToAssign.length > 1 ? 's' : ''} to Task</h3>
-                <div style={{ maxHeight: '60px', overflowY: 'auto', fontSize: '13px' }}>
-                  {taskDocsToAssign.length === 1 ? (
-                    <p style={{ margin: 0 }}><strong>Document:</strong> {taskDocsToAssign[0]?.DocNumber} - {taskDocsToAssign[0]?.DocTitle}</p>
-                  ) : (
-                    <p style={{ margin: 0 }}><strong>{taskDocsToAssign.length} Documents:</strong> {taskDocsToAssign.map(d => d.DocNumber).join(', ')}</p>
-                  )}
-                </div>
-              </div>
-              <button className="submittal-modal-close" onClick={closeTaskModal} title="Close (Esc)">&times;</button>
-            </div>
-            <div className="submittal-modal-body">
-              <GridComponent
-                dataSource={linkableTasks}
-                height="100%"
-                allowSorting={true}
-                allowFiltering={true}
-                filterSettings={{ type: 'Excel' }}
-                allowResizing={true}
-                selectionSettings={{ type: 'Single' }}
-                rowSelected={(args) => { if (args.data) setSelectedTaskForAssign(args.data); }}
-              >
-                <ColumnsDirective>
-                  <ColumnDirective field='WBSNumber' headerText='WBS Number' width='130' />
-                  <ColumnDirective field='TaskType' headerText='Task Type' width='130' />
-                  <ColumnDirective field='Description' headerText='Description' width='250' clipMode='EllipsisWithTooltip' />
-                  <ColumnDirective field='Status' headerText='Status' width='100' />
-                </ColumnsDirective>
-                <Inject services={[Sort, Filter, Resize, Selection]} />
-              </GridComponent>
-            </div>
-            <div className="submittal-modal-footer">
-              <div className="submittal-modal-selection-info">
-                {selectedTaskForAssign
-                  ? <span>Selected: <strong>{selectedTaskForAssign.WBSNumber}</strong> — {selectedTaskForAssign.TaskType} — {selectedTaskForAssign.Description}</span>
-                  : <span>Select a task from the grid above</span>
-                }
-              </div>
-              <div className="submittal-modal-actions">
-                <button className="btn-cancel" onClick={closeTaskModal}>Cancel</button>
-                <button className="btn-save" onClick={handleSaveTaskAssignment} disabled={!selectedTaskForAssign}>Assign Task</button>
               </div>
             </div>
           </div>

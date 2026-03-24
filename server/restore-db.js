@@ -40,7 +40,6 @@ const INSERT_ORDER = [
   'RFIAttachments',
   'RFICoReviewers',
   'RFIReferences',
-  'ProjectTasks',
   'Users',
   'UserProjects',
 ];

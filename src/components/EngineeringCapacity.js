@@ -122,6 +122,7 @@ function EngineeringCapacity({ projectId }) {
   const defaultStart = `${now.getFullYear()}-01`;
   const [startMonth, setStartMonth] = useState(defaultStart);
   const [activeTab, setActiveTab] = useState('table');
+  const [useBaseline, setUseBaseline] = useState(false);
   const [apiData, setApiData] = useState({ users: [], monthKeys: [] });
   const [isLoading, setIsLoading] = useState(false);
   const [notification, setNotification] = useState(null);
@@ -137,7 +138,7 @@ function EngineeringCapacity({ projectId }) {
     }
     try {
       setIsLoading(true);
-      const url = `${CAPACITY_API}?projectId=${projectId}&fromMonth=${fromMonth}&toMonth=${toMonth}`;
+      const url = `${CAPACITY_API}?projectId=${projectId}&fromMonth=${fromMonth}&toMonth=${toMonth}&useBaseline=${useBaseline}`;
       const res = await fetch(url, { headers: await getAuthHeaders() });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
@@ -148,7 +149,7 @@ function EngineeringCapacity({ projectId }) {
     } finally {
       setIsLoading(false);
     }
-  }, [projectId, fromMonth, toMonth]);
+  }, [projectId, fromMonth, toMonth, useBaseline]);
 
   useEffect(() => {
     fetchCapacity();
@@ -232,51 +233,58 @@ function EngineeringCapacity({ projectId }) {
     const pVal = (Math.round(p * 100) / 100).toFixed(2);
     const aVal = (Math.round(a * 100) / 100).toFixed(2);
     return (
-      <div>
-        <div style={totalCellRowStyle}><span>Planned</span><span>{pVal}</span></div>
-        <div style={totalCellRowStyle}><span>Actual</span><span>{aVal}</span></div>
+      <div style={capacityCellStyle}>
+        <div>{pVal}</div>
+        <div>{aVal}</div>
       </div>
     );
   };
 
   const capacityBarTemplate = (props) => {
-    const thisProj = props._thisProjectPlanned ?? 0;
+    let sumPlanned = 0;
+    let sumActual = 0;
+    const raw = props._rawMonths || {};
+    Object.values(raw).forEach((m) => {
+      sumPlanned += m.planned || 0;
+      sumActual += m.actual || 0;
+    });
     const otherProj = props._otherProjectsPlanned ?? 0;
-    const total = thisProj + otherProj;
+    const totalPlanned = sumPlanned + otherProj;
     const maxCap = HRS_PER_YEAR;
-    const pctThis = Math.min(1, thisProj / maxCap);
-    const pctOther = Math.min(1 - pctThis, otherProj / maxCap);
+    const pctPlannedThis = Math.min(1, sumPlanned / maxCap);
+    const pctPlannedOther = Math.min(1 - pctPlannedThis, otherProj / maxCap);
+    const pctActual = Math.min(1, sumActual / maxCap);
+    const pVal = (Math.round(totalPlanned * 100) / 100).toFixed(2);
+    const aVal = (Math.round(sumActual * 100) / 100).toFixed(2);
     return (
       <CapacityTooltip>
-      <div className="capacity-bar-cell">
-        <div className="capacity-bar-container">
-          <div className="capacity-bar-track">
-            {pctThis > 0 && (
-              <div
-                className="capacity-bar-this"
-                style={{
-                  width: `${pctThis * 100}%`,
-                  minWidth: pctThis > 0.02 ? 2 : 0,
-                }}
-                title={`This project: ${Math.round(thisProj)} hrs`}
-              />
-            )}
-            {pctOther > 0 && (
-              <div
-                className="capacity-bar-other"
-                style={{
-                  width: `${pctOther * 100}%`,
-                  minWidth: pctOther > 0.02 ? 2 : 0,
-                }}
-                title={`Other projects: ${Math.round(otherProj)} hrs`}
-              />
-            )}
+        <div className="capacity-bar-cell capacity-bar-dual">
+          <div style={totalCellRowStyle}>
+            <span>Planned</span>
+            <div className="capacity-bar-mini-row">
+              <div className="capacity-bar-track capacity-bar-track-small">
+                {pctPlannedThis > 0 && (
+                  <div className="capacity-bar-this" style={{ width: `${pctPlannedThis * 100}%`, minWidth: pctPlannedThis > 0.02 ? 2 : 0 }} title={`This project: ${Math.round(sumPlanned)} hrs`} />
+                )}
+                {pctPlannedOther > 0 && (
+                  <div className="capacity-bar-other" style={{ width: `${pctPlannedOther * 100}%`, minWidth: pctPlannedOther > 0.02 ? 2 : 0 }} title={`Other projects: ${Math.round(otherProj)} hrs`} />
+                )}
+              </div>
+              <span style={{ minWidth: 40, textAlign: 'right' }}>{pVal}</span>
+            </div>
           </div>
-          <span style={{ fontSize: 13, fontWeight: 500, minWidth: 36, textAlign: 'right' }}>
-            {Math.round(total)}
-          </span>
+          <div style={totalCellRowStyle}>
+            <span>Actual</span>
+            <div className="capacity-bar-mini-row">
+              <div className="capacity-bar-track capacity-bar-track-small">
+                {pctActual > 0 && (
+                  <div className="capacity-bar-this" style={{ width: `${pctActual * 100}%`, minWidth: pctActual > 0.02 ? 2 : 0 }} title={`Actual (this project): ${aVal} hrs`} />
+                )}
+              </div>
+              <span style={{ minWidth: 40, textAlign: 'right' }}>{aVal}</span>
+            </div>
+          </div>
         </div>
-      </div>
       </CapacityTooltip>
     );
   };
@@ -423,7 +431,39 @@ function EngineeringCapacity({ projectId }) {
                   cursor: 'pointer',
                 }}
               >
-                Chart
+              Chart
+            </button>
+            </div>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+              <button
+                type="button"
+                onClick={() => setUseBaseline(true)}
+                style={{
+                  padding: '6px 14px',
+                  fontSize: '13px',
+                  border: '1px solid #ccc',
+                  borderRadius: '4px',
+                  background: useBaseline ? '#1976d2' : '#fff',
+                  color: useBaseline ? '#fff' : '#333',
+                  cursor: 'pointer',
+                }}
+              >
+                Baseline
+              </button>
+              <button
+                type="button"
+                onClick={() => setUseBaseline(false)}
+                style={{
+                  padding: '6px 14px',
+                  fontSize: '13px',
+                  border: '1px solid #ccc',
+                  borderRadius: '4px',
+                  background: !useBaseline ? '#1976d2' : '#fff',
+                  color: !useBaseline ? '#fff' : '#333',
+                  cursor: 'pointer',
+                }}
+              >
+                Replanned
               </button>
             </div>
             <button

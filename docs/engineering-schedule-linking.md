@@ -1,19 +1,16 @@
-# Engineering Schedule – Linking with Tasks and Submittals from the Database
+# Engineering Schedule – Linking Documents and Submittals from the Database
 
-## Current state
+## Current state (unified schedule)
 
 | Piece | Source | Used in schedule? |
 |-------|--------|--------------------|
-| **Engineering Schedule** (`src/components/Schedule.js`) | **Hardcoded** `submittalScheduleData` (mock submittals by contract section) | Yes – only this mock data is shown |
-| **Tasks** | DB `ProjectTasks` via `GET /api/tasks?projectId=X` | No – not loaded into the schedule |
-| **Submittals** | DB `SubmittalItems` via `GET /api/submittals?projectId=X` | No – not loaded into the schedule |
+| **Engineering documents** | `GET /api/documents?projectId=X` — Gantt rows use document dates, task type, WBS from `Documents` | Yes |
+| **Submittals** | `GET /api/submittals?projectId=X` | Yes |
+| **Document ↔ submittal links** | Schedule API returns `{ documentId, submittalItemId }[]` for documents linked to submittals (replaces legacy task-based links) | Yes — filters and Gantt predecessors |
 
-The link between tasks and submittals in the DB is:
+There is no separate Engineering Budget / `ProjectTasks` layer. **Documents** carry `TaskTypeId`, `WBSId`, hours, and dates. A document can link to a **SubmittalItem** via **SubmittalDocuments** (`DocumentId`, `SubmittalItemId`). So: **Document → Submittal** defines “engineering work planned to follow” a submittal when that document is linked to both the schedule row and the submittal.
 
-- **Documents** have `TaskId` (→ `ProjectTasks`).
-- **Documents** can be linked to **SubmittalItems** via **SubmittalDocuments** (`DocumentId`, `SubmittalItemId`).
-
-So: **Task ← Document → Submittal**. When a document is linked to both a task and a submittal, that task is “planned to follow” that submittal (documents are the link). The tasks API already exposes `HasSubmittalDateConflict` and `EarliestConflictDate` for cases where the submittal required date is *before* the task finish date.
+*Note:* Older sections below describe a tasks+submittals design; the app now uses **document** rows in the Gantt instead of task rows.
 
 ---
 

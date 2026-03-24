@@ -111,6 +111,14 @@ router.post('/', requirePermission('submittals', 'create'), async (req, res) => 
       return res.status(400).json({ error: 'SubmittalItemId and DocumentId are required' });
     }
 
+    // Block submittal assignment for non-linkable TASK documents
+    const docTypeCheck = await pool.request()
+      .input('docId', sql.Int, DocumentId)
+      .query('SELECT DocTypeId FROM dbo.Documents WHERE Id = @docId');
+    if (docTypeCheck.recordset.length > 0 && docTypeCheck.recordset[0].DocTypeId === 'TASK') {
+      return res.status(400).json({ error: 'Cannot assign submittals to non-linkable task type documents.' });
+    }
+
     // Check if link already exists
     const existing = await pool.request()
       .input('SubmittalItemId', sql.Int, SubmittalItemId)

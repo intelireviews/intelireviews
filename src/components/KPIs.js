@@ -1,189 +1,117 @@
-import React, { useState, useEffect } from 'react';
-import { ChartComponent, SeriesCollectionDirective, SeriesDirective, Inject, Legend, Category, Tooltip, DataLabel, LineSeries, SplineSeries, SplineAreaSeries } from '@syncfusion/ej2-react-charts';
-import { DatePickerComponent } from '@syncfusion/ej2-react-calendars';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { ChartComponent, SeriesCollectionDirective, SeriesDirective, Inject, Legend, Category, Tooltip, SplineSeries, ColumnSeries } from '@syncfusion/ej2-react-charts';
+import API_BASE_URL from '../config/api';
+import { getAuthHeaders } from '../utils/auth';
 
-function KPIs() {
-  const [startDate, setStartDate] = useState(new Date('2024-01-01'));
-  const [endDate, setEndDate] = useState(new Date('2024-12-31'));
-  const [chartData, setChartData] = useState([]);
+const PROJECT_KPIS_URL = `${API_BASE_URL}/api/project-kpis`;
+
+const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function KPIs({ projectId }) {
+  const now = new Date();
+  const [chartYear, setChartYear] = useState(now.getFullYear());
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [useBaselineHours, setUseBaselineHours] = useState(false);
+  const [useBaselineSchedule, setUseBaselineSchedule] = useState(false);
+  const [reportStartDate, setReportStartDate] = useState('');
   const [expandedTiles, setExpandedTiles] = useState({
     kpiDashboard: true,
-    sCurves: false
+    cpiCurve: true,
+    spiCurve: true
   });
 
   const toggleTile = (tileName) => {
-    setExpandedTiles(prev => ({
-      ...prev,
-      [tileName]: !prev[tileName]
-    }));
+    setExpandedTiles(prev => ({ ...prev, [tileName]: !prev[tileName] }));
   };
 
-  // Generate S-curve data based on selected period
-  useEffect(() => {
-    generateChartData();
-  }, [startDate, endDate]);
+  const fromMonth = `${chartYear}-01`;
+  const toMonth = `${chartYear}-12`;
 
-  const generateChartData = () => {
-    const data = [];
-    const currentDate = new Date(startDate);
-    const endDateObj = new Date(endDate);
-    
-    // Generate monthly data points
-    const currentMonth = new Date(currentDate);
-    let monthIndex = 0;
-    
-    while (currentMonth <= endDateObj) {
-      // Calculate progress percentage (0-100%) based on months elapsed
-      const totalMonths = Math.ceil((endDateObj - startDate) / (1000 * 60 * 60 * 24 * 30.44)); // Average days per month
-      const progress = Math.min(100, (monthIndex / totalMonths) * 100);
-      
-      // S-curve calculation (sigmoid function) - cumulative, only goes up
-      const sCurveProgress = 100 / (1 + Math.exp(-0.15 * (progress - 50)));
-      
-      // Generate cumulative data with some realistic variance
-      // Planned progress follows S-curve
-      const plannedHoursProgress = Math.max(0, Math.min(100, sCurveProgress));
-      const plannedSubmittalProgress = Math.max(0, Math.min(100, sCurveProgress));
-      
-      // Current progress can be ahead or behind planned, but still cumulative
-      const variance = (Math.random() - 0.5) * 20; // -10% to +10% variance
-      const currentHoursProgress = Math.max(0, Math.min(100, plannedHoursProgress + variance));
-      const currentSubmittalProgress = Math.max(0, Math.min(100, plannedSubmittalProgress + variance * 0.8));
-      
-      // Ensure cumulative nature - current can't be less than previous month
-      if (data.length > 0) {
-        const prevData = data[data.length - 1];
-        const currentHoursProgressCumulative = Math.max(prevData.currentHoursProgress, currentHoursProgress);
-        const currentSubmittalProgressCumulative = Math.max(prevData.currentSubmittalProgress, currentSubmittalProgress);
-        
-        data.push({
-          month: currentMonth.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
-          date: currentMonth.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-          plannedHoursProgress: Math.round(plannedHoursProgress * 10) / 10,
-          currentHoursProgress: Math.round(currentHoursProgressCumulative * 10) / 10,
-          plannedSubmittalProgress: Math.round(plannedSubmittalProgress * 10) / 10,
-          currentSubmittalProgress: Math.round(currentSubmittalProgressCumulative * 10) / 10,
-          plannedHours: Math.round(plannedHoursProgress * 1600 / 100), // Total planned hours: 1600
-          currentHours: Math.round(currentHoursProgressCumulative * 1600 / 100),
-          plannedSubmittals: Math.round(plannedSubmittalProgress * 50 / 100), // Total planned submittals: 50
-          currentSubmittals: Math.round(currentSubmittalProgressCumulative * 50 / 100)
-        });
-      } else {
-        data.push({
-          month: currentMonth.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
-          date: currentMonth.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-          plannedHoursProgress: Math.round(plannedHoursProgress * 10) / 10,
-          currentHoursProgress: Math.round(currentHoursProgress * 10) / 10,
-          plannedSubmittalProgress: Math.round(plannedSubmittalProgress * 10) / 10,
-          currentSubmittalProgress: Math.round(currentSubmittalProgress * 10) / 10,
-          plannedHours: Math.round(plannedHoursProgress * 1600 / 100),
-          currentHours: Math.round(currentHoursProgress * 1600 / 100),
-          plannedSubmittals: Math.round(plannedSubmittalProgress * 50 / 100),
-          currentSubmittals: Math.round(currentSubmittalProgress * 50 / 100)
-        });
+  const buildUrl = useCallback(() => {
+    const params = new URLSearchParams({
+      projectId,
+      fromMonth,
+      toMonth,
+      useBaselineHours: String(useBaselineHours),
+      useBaselineSchedule: String(useBaselineSchedule)
+    });
+    if (reportStartDate) params.set('reportStartDate', reportStartDate);
+    return `${PROJECT_KPIS_URL}?${params.toString()}`;
+  }, [projectId, fromMonth, toMonth, useBaselineHours, useBaselineSchedule, reportStartDate]);
+
+  const fetchData = useCallback(async () => {
+    if (!projectId) { setData(null); return; }
+    setLoading(true);
+    setError(null);
+    try {
+      const headers = await getAuthHeaders();
+      const res = await fetch(buildUrl(), { headers });
+      if (!res.ok) {
+        const msg = res.status === 404
+          ? 'API not found (404). Restart the server to pick up the project-kpis route.'
+          : `HTTP ${res.status}`;
+        throw new Error(msg);
       }
-      
-      // Move to next month
-      currentMonth.setMonth(currentMonth.getMonth() + 1);
-      monthIndex++;
+      setData(await res.json());
+    } catch (err) {
+      setError(err.message || 'Failed to load KPIs');
+      setData(null);
+    } finally {
+      setLoading(false);
     }
-    
-    // Ensure we have at least 2 data points
-    if (data.length < 2) {
-      data.push({
-        month: startDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
-        date: startDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-        plannedHoursProgress: 0,
-        currentHoursProgress: 0,
-        plannedSubmittalProgress: 0,
-        currentSubmittalProgress: 0,
-        plannedHours: 0,
-        currentHours: 0,
-        plannedSubmittals: 0,
-        currentSubmittals: 0
-      });
-      data.push({
-        month: endDate.toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
-        date: endDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-        plannedHoursProgress: 100,
-        currentHoursProgress: 95,
-        plannedSubmittalProgress: 100,
-        currentSubmittalProgress: 90,
-        plannedHours: 1600,
-        currentHours: 1520,
-        plannedSubmittals: 50,
-        currentSubmittals: 45
-      });
-    }
-    
-    setChartData(data);
-  };
+  }, [projectId, buildUrl]);
 
-  const primaryXAxis = {
-    valueType: 'Category',
-    title: 'Time Period',
-    labelIntersectAction: 'Rotate45'
-  };
+  useEffect(() => { fetchData(); }, [fetchData]);
 
-  const primaryYAxis = {
-    title: 'Progress (%)',
-    minimum: 0,
-    maximum: 100,
-    interval: 20
-  };
+  useEffect(() => {
+    if (!projectId) return;
+    const interval = setInterval(async () => {
+      try {
+        const headers = await getAuthHeaders();
+        const res = await fetch(buildUrl(), { headers });
+        if (res.ok) setData(await res.json());
+      } catch (_) { /* silent */ }
+    }, 30000);
+    return () => clearInterval(interval);
+  }, [projectId, buildUrl]);
 
-  const legendSettings = {
-    visible: true,
-    position: 'Top'
-  };
+  const cpiData = useMemo(() => data?.cpi?.byMonth ?? [], [data]);
+  const spiData = useMemo(() => data?.spi?.byMonth ?? [], [data]);
 
-  const tooltip = {
-    enable: true,
-    shared: true,
-    format: '{series.name}: {point.y}%'
-  };
+  const cpiChartData = useMemo(() =>
+    cpiData.map(row => ({
+      month: MONTH_NAMES[(parseInt(row.month.split('-')[1], 10) || 1) - 1],
+      plannedMonthly: row.plannedMonthly,
+      actualMonthly: row.actualMonthly,
+      cumPlanned: row.cumPlanned,
+      cumActual: row.cumActual
+    })),
+    [cpiData]
+  );
 
-  const marker = {
-    visible: true,
-    height: 6,
-    width: 6
-  };
+  const spiChartData = useMemo(() =>
+    spiData.map(row => ({
+      month: MONTH_NAMES[(parseInt(row.month.split('-')[1], 10) || 1) - 1],
+      dueMonthly: row.dueMonthly,
+      releasedMonthly: row.releasedMonthly,
+      cumDue: row.cumDue,
+      cumReleased: row.cumReleased
+    })),
+    [spiData]
+  );
 
-  // Placeholder KPI data
-  const kpiData = {
-    projectSummary: {
-      projectManager: 'John Smith',
-      start: '2024-01-15',
-      finish: '2024-12-31',
-      duration: '350 day(s)',
-      complete: '42%',
-      budget: '$62,600.00',
-      goal: 'Complete plant modernization'
-    },
-    resourceAllocation: {
-      overallocated: { value: 14, people: 200 },
-      normally: { value: 70, people: 900 },
-      underallocated: { value: 20, people: 115 }
-    },
-    costBudget: {
-      actual: 46000,
-      planned: 47000,
-      budget: 65000
-    },
-    tasks: {
-      onTime: 60,
-      late: 25,
-      early: 15
-    },
-    resourceTasks: {
-      resources: 65,
-      rate: 14,
-      other: 21
-    },
-    projectComplete: 55
-  };
+  const cpi = data?.cpi ?? {};
+  const spi = data?.spi ?? {};
+  const kpiCards = data?.kpiCards ?? {};
+  const project = data?.project ?? {};
+  const engHoursRaw = kpiCards.engineeringHours ?? {};
+  const plannedHours = useBaselineHours ? (engHoursRaw.plannedBaseline ?? engHoursRaw.planned ?? 0) : (engHoursRaw.plannedReplanned ?? engHoursRaw.planned ?? 0);
+  const engHours = { ...engHoursRaw, planned: plannedHours };
+  const docCompletion = kpiCards.documentCompletion ?? {};
+  const totalDueForSummary = useBaselineSchedule ? (spi.totalDueBaseline ?? spi.totalDue ?? 0) : (spi.totalDueReplanned ?? spi.totalDue ?? 0);
 
-  // Expandable tile header style
   const tileHeaderStyle = (isExpanded) => ({
     display: 'flex',
     alignItems: 'center',
@@ -206,291 +134,272 @@ function KPIs() {
     borderRadius: '0 0 4px 4px'
   };
 
+  const formatDate = (d) => d ? new Date(d).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : '—';
+
+  const circleGradient = (good) => good
+    ? 'linear-gradient(135deg, #4caf50, #81c784)'
+    : 'linear-gradient(135deg, #f44336, #ef5350)';
+
+  const yearNavButtons = (year, setYear) => (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+      <button type="button" onClick={() => setYear(y => y - 1)} style={{ padding: '4px 10px', fontSize: '13px', border: '1px solid #ccc', borderRadius: '4px', background: '#fff', cursor: 'pointer' }}>&#9664; Prev</button>
+      <span style={{ fontSize: '14px', fontWeight: '600', color: '#333', minWidth: '60px', textAlign: 'center' }}>{year}</span>
+      <button type="button" onClick={() => setYear(y => y + 1)} style={{ padding: '4px 10px', fontSize: '13px', border: '1px solid #ccc', borderRadius: '4px', background: '#fff', cursor: 'pointer' }}>Next &#9654;</button>
+    </div>
+  );
+
+  if (!projectId) {
+    return (
+      <div className="control-pane" style={{ height: '100%', overflow: 'auto', padding: '40px' }}>
+        <div style={{ textAlign: 'center', color: '#666', fontSize: '16px' }}>Select a project to view KPIs</div>
+      </div>
+    );
+  }
+
+  if (loading && !data) {
+    return (
+      <div className="control-pane">
+        <div className="control-section" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '400px' }}>
+          <p style={{ fontSize: '16px', color: '#666' }}>Loading Project KPIs...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (error && !data) {
+    return (
+      <div className="control-pane" style={{ height: '100%', overflow: 'auto', padding: '40px' }}>
+        <div style={{ textAlign: 'center', color: '#c62828', fontSize: '16px' }}>{error}</div>
+      </div>
+    );
+  }
+
   return (
-    <div className='control-pane' style={{ height: '100%', overflow: 'auto' }}>
-      <div className='control-section' style={{ padding: '20px', minWidth: '600px' }}>
-        
-        {/* KPI Dashboard - Single Expandable Panel */}
+    <div className="control-pane" style={{ height: '100%', overflow: 'auto' }}>
+      <div className="control-section" style={{ padding: '20px', minWidth: '600px' }}>
+
+        {/* Top bar: Controls */}
+        <div style={{ marginBottom: '20px', padding: '12px 15px', background: '#f8f9fa', border: '1px solid #e9ecef', borderRadius: '4px', display: 'flex', alignItems: 'center', gap: '20px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }} title="Hours basis for CPI (planned vs actual)">
+            <span style={{ fontSize: '12px', color: '#666', fontWeight: '500', marginRight: '2px' }}>Hours:</span>
+            <div style={{ display: 'inline-flex', border: '1px solid #ccc', borderRadius: '6px', overflow: 'hidden', backgroundColor: '#eee' }}>
+              <button type="button" onClick={() => setUseBaselineHours(true)} style={{ padding: '6px 14px', fontSize: '13px', fontWeight: useBaselineHours ? '600' : '400', border: 'none', cursor: 'pointer', backgroundColor: useBaselineHours ? '#2e7d32' : 'transparent', color: useBaselineHours ? '#fff' : '#555', transition: 'background-color 0.2s, color 0.2s' }}>Baseline</button>
+              <button type="button" onClick={() => setUseBaselineHours(false)} style={{ padding: '6px 14px', fontSize: '13px', fontWeight: useBaselineHours ? '400' : '600', border: 'none', cursor: 'pointer', backgroundColor: useBaselineHours ? 'transparent' : '#1976d2', color: useBaselineHours ? '#555' : '#fff', transition: 'background-color 0.2s, color 0.2s' }}>Replanned</button>
+            </div>
+            <span style={{ fontSize: '12px', color: useBaselineHours ? '#2e7d32' : '#1976d2', fontWeight: '600', marginLeft: '6px' }}>{useBaselineHours ? 'Using Baseline' : 'Using Replanned'}</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }} title="Schedule basis for SPI (due dates)">
+            <span style={{ fontSize: '12px', color: '#666', fontWeight: '500', marginRight: '2px' }}>Schedule:</span>
+            <div style={{ display: 'inline-flex', border: '1px solid #ccc', borderRadius: '6px', overflow: 'hidden', backgroundColor: '#eee' }}>
+              <button type="button" onClick={() => setUseBaselineSchedule(true)} style={{ padding: '6px 14px', fontSize: '13px', fontWeight: useBaselineSchedule ? '600' : '400', border: 'none', cursor: 'pointer', backgroundColor: useBaselineSchedule ? '#2e7d32' : 'transparent', color: useBaselineSchedule ? '#fff' : '#555', transition: 'background-color 0.2s, color 0.2s' }}>Baseline</button>
+              <button type="button" onClick={() => setUseBaselineSchedule(false)} style={{ padding: '6px 14px', fontSize: '13px', fontWeight: useBaselineSchedule ? '400' : '600', border: 'none', cursor: 'pointer', backgroundColor: useBaselineSchedule ? 'transparent' : '#1976d2', color: useBaselineSchedule ? '#555' : '#fff', transition: 'background-color 0.2s, color 0.2s' }}>Replanned</button>
+            </div>
+            <span style={{ fontSize: '12px', color: useBaselineSchedule ? '#2e7d32' : '#1976d2', fontWeight: '600', marginLeft: '6px' }}>{useBaselineSchedule ? 'Using Baseline' : 'Using Replanned'}</span>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <label htmlFor="reportStartDate" style={{ fontSize: '12px', color: '#666', fontWeight: '500', whiteSpace: 'nowrap' }}>Report start:</label>
+            <input
+              type="date"
+              id="reportStartDate"
+              value={reportStartDate}
+              onChange={(e) => setReportStartDate(e.target.value)}
+              style={{ padding: '4px 8px', border: '1px solid #ced4da', borderRadius: '4px', fontSize: '13px' }}
+            />
+            {reportStartDate && (
+              <button type="button" onClick={() => setReportStartDate('')} style={{ padding: '2px 8px', fontSize: '12px', border: '1px solid #ccc', borderRadius: '4px', background: '#fff', cursor: 'pointer', color: '#666' }} title="Clear report start date">&#10005;</button>
+            )}
+          </div>
+        </div>
+
+        {/* KPI Dashboard */}
         <div style={{ marginBottom: '20px' }}>
           <div style={tileHeaderStyle(expandedTiles.kpiDashboard)} onClick={() => toggleTile('kpiDashboard')}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <span style={{ fontSize: '16px', fontWeight: '600', color: '#333' }}>KPI Dashboard</span>
-              <span style={{ fontSize: '12px', color: '#666' }}>({kpiData.projectSummary.complete} Complete | ${(kpiData.costBudget.actual / 1000).toFixed(0)}K Budget)</span>
             </div>
             <span style={{ fontSize: '14px', color: '#666' }}>{expandedTiles.kpiDashboard ? '▼' : '▶'}</span>
           </div>
           {expandedTiles.kpiDashboard && (
             <div style={tileContentStyle}>
-              {/* Grid Layout for KPI Cards */}
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '20px' }}>
-                
-                {/* Project Summary Card */}
-                <div style={{ padding: '15px', background: '#f8f9fa', borderRadius: '6px', border: '1px solid #e9ecef' }}>
+
+                {/* Project Summary */}
+                <div style={{ border: '1px solid #e9ecef', borderRadius: '6px', padding: '15px', background: '#fafafa' }}>
                   <h4 style={{ margin: '0 0 12px 0', fontSize: '14px', fontWeight: '600', color: '#333', borderBottom: '1px solid #dee2e6', paddingBottom: '8px' }}>Project Summary</h4>
                   <table style={{ width: '100%', fontSize: '12px', borderCollapse: 'collapse' }}>
                     <tbody>
-                      <tr><td style={{ padding: '4px 0', color: '#666' }}>PROJECT MANAGER</td><td style={{ padding: '4px 0', textAlign: 'right' }}>{kpiData.projectSummary.projectManager}</td></tr>
-                      <tr><td style={{ padding: '4px 0', color: '#666' }}>START</td><td style={{ padding: '4px 0', textAlign: 'right' }}>{kpiData.projectSummary.start}</td></tr>
-                      <tr><td style={{ padding: '4px 0', color: '#666' }}>FINISH</td><td style={{ padding: '4px 0', textAlign: 'right' }}>{kpiData.projectSummary.finish}</td></tr>
-                      <tr><td style={{ padding: '4px 0', color: '#666' }}>DURATION</td><td style={{ padding: '4px 0', textAlign: 'right' }}>{kpiData.projectSummary.duration}</td></tr>
-                      <tr><td style={{ padding: '4px 0', color: '#666' }}>COMPLETE</td><td style={{ padding: '4px 0', textAlign: 'right', fontWeight: '600' }}>{kpiData.projectSummary.complete}</td></tr>
-                      <tr><td style={{ padding: '4px 0', color: '#666' }}>BUDGET</td><td style={{ padding: '4px 0', textAlign: 'right' }}>{kpiData.projectSummary.budget}</td></tr>
+                      <tr><td style={{ padding: '4px 0', color: '#666' }}>PROJECT</td><td style={{ padding: '4px 0', textAlign: 'right' }}>{project.ProjectNumber || '—'}</td></tr>
+                      <tr><td style={{ padding: '4px 0', color: '#666' }}>NAME</td><td style={{ padding: '4px 0', textAlign: 'right' }}>{project.Name || '—'}</td></tr>
+                      <tr><td style={{ padding: '4px 0', color: '#666' }}>START</td><td style={{ padding: '4px 0', textAlign: 'right' }}>{formatDate(project.StartDate)}</td></tr>
+                      <tr><td style={{ padding: '4px 0', color: '#666' }}>FINISH</td><td style={{ padding: '4px 0', textAlign: 'right' }}>{formatDate(project.FinishDate)}</td></tr>
+                      <tr><td style={{ padding: '4px 0', color: '#666' }}>COMPLETE</td><td style={{ padding: '4px 0', textAlign: 'right', fontWeight: '600' }}>{(docCompletion.completionPct ?? 0).toFixed(1)}%</td></tr>
                     </tbody>
                   </table>
-                </div>
-
-                {/* Resource Allocation Card */}
-                <div style={{ padding: '15px', background: '#f8f9fa', borderRadius: '6px', border: '1px solid #e9ecef' }}>
-                  <h4 style={{ margin: '0 0 12px 0', fontSize: '14px', fontWeight: '600', color: '#333', borderBottom: '1px solid #dee2e6', paddingBottom: '8px' }}>Resource Allocation</h4>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span style={{ fontSize: '11px', color: '#666', width: '75px' }}>Overallocated</span>
-                      <div style={{ flex: 1, height: '18px', background: '#e9ecef', borderRadius: '3px', overflow: 'hidden' }}>
-                        <div style={{ width: `${kpiData.resourceAllocation.overallocated.value}%`, height: '100%', background: '#8bc34a', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: '10px' }}>{kpiData.resourceAllocation.overallocated.value}</div>
-                      </div>
-                      <span style={{ fontSize: '10px', color: '#666', width: '55px' }}>{kpiData.resourceAllocation.overallocated.people} People</span>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginTop: '12px' }}>
+                    <div style={{ padding: '10px', background: '#f0f0f0', borderRadius: '6px', textAlign: 'center' }}>
+                      <div style={{ fontSize: '11px', color: '#666', marginBottom: '4px' }}>Hours (Actual / Planned) · <span style={{ color: useBaselineHours ? '#2e7d32' : '#1976d2', fontWeight: '600' }}>{useBaselineHours ? 'Baseline' : 'Replanned'}</span></div>
+                      <div style={{ fontSize: '15px', fontWeight: '600', color: '#333' }}>{(engHours.actual ?? 0).toLocaleString()} / {(engHours.planned ?? 0).toLocaleString()}</div>
+                      <div style={{ fontSize: '14px', fontWeight: '700', color: (engHours.planned ?? 0) > 0 && (engHours.actual ?? 0) > (engHours.planned ?? 0) ? '#f44336' : '#4caf50', marginTop: '2px' }}>{(engHours.planned ?? 0) > 0 ? ((engHours.actual / engHours.planned) * 100).toFixed(1) : '0.0'}%</div>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span style={{ fontSize: '11px', color: '#666', width: '75px' }}>Normally</span>
-                      <div style={{ flex: 1, height: '18px', background: '#e9ecef', borderRadius: '3px', overflow: 'hidden' }}>
-                        <div style={{ width: `${kpiData.resourceAllocation.normally.value}%`, height: '100%', background: '#2196f3', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: '10px' }}>{kpiData.resourceAllocation.normally.value}</div>
-                      </div>
-                      <span style={{ fontSize: '10px', color: '#666', width: '55px' }}>{kpiData.resourceAllocation.normally.people} People</span>
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span style={{ fontSize: '11px', color: '#666', width: '75px' }}>Underallocated</span>
-                      <div style={{ flex: 1, height: '18px', background: '#e9ecef', borderRadius: '3px', overflow: 'hidden' }}>
-                        <div style={{ width: `${kpiData.resourceAllocation.underallocated.value}%`, height: '100%', background: '#9c27b0', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: '10px' }}>{kpiData.resourceAllocation.underallocated.value}</div>
-                      </div>
-                      <span style={{ fontSize: '10px', color: '#666', width: '55px' }}>{kpiData.resourceAllocation.underallocated.people} People</span>
+                    <div style={{ padding: '10px', background: '#f0f0f0', borderRadius: '6px', textAlign: 'center' }}>
+                      <div style={{ fontSize: '11px', color: '#666', marginBottom: '4px' }}>Documents (Released / Due) · <span style={{ color: useBaselineSchedule ? '#2e7d32' : '#1976d2', fontWeight: '600' }}>{useBaselineSchedule ? 'Baseline' : 'Replanned'}</span></div>
+                      <div style={{ fontSize: '15px', fontWeight: '600', color: '#333' }}>{spi.totalReleased ?? 0} / {totalDueForSummary}</div>
+                      <div style={{ fontSize: '14px', fontWeight: '700', color: '#1976d2', marginTop: '2px' }}>{totalDueForSummary > 0 ? (((spi.totalReleased ?? 0) / totalDueForSummary) * 100).toFixed(1) : '0.0'}%</div>
                     </div>
                   </div>
                 </div>
 
-                {/* Cost and Budget Card */}
-                <div style={{ padding: '15px', background: '#f8f9fa', borderRadius: '6px', border: '1px solid #e9ecef' }}>
-                  <h4 style={{ margin: '0 0 12px 0', fontSize: '14px', fontWeight: '600', color: '#333', borderBottom: '1px solid #dee2e6', paddingBottom: '8px' }}>Cost and Budget</h4>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', marginBottom: '3px' }}><span>Planned</span><span>${(kpiData.costBudget.planned).toLocaleString()}</span></div>
-                      <div style={{ height: '20px', background: '#e9ecef', borderRadius: '3px', overflow: 'hidden' }}>
-                        <div style={{ width: `${(kpiData.costBudget.planned / kpiData.costBudget.budget) * 100}%`, height: '100%', background: '#333' }}></div>
-                      </div>
+                {/* CPI Circle */}
+                <div style={{ border: '1px solid #e9ecef', borderRadius: '6px', padding: '15px', background: '#fafafa' }}>
+                  <h4 style={{ margin: '0 0 15px 0', fontSize: '14px', color: '#495057', textAlign: 'center' }}>Cost Performance Index</h4>
+                  <div style={{ fontSize: '13px', color: '#888', textAlign: 'center', marginBottom: '8px' }}>Earned Value / Actual Cost · <span style={{ color: useBaselineHours ? '#2e7d32' : '#1976d2', fontWeight: '600' }}>{useBaselineHours ? 'Baseline' : 'Replanned'}</span></div>
+                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '15px' }}>
+                    <div style={{ width: '120px', height: '120px', borderRadius: '50%', background: cpi.current != null ? circleGradient(cpi.current >= 1.0) : 'linear-gradient(135deg, #9e9e9e, #bdbdbd)', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', color: '#fff', boxShadow: '0 4px 15px rgba(0,0,0,0.15)' }}>
+                      <div style={{ fontSize: '28px', fontWeight: '700' }}>{cpi.current != null ? cpi.current.toFixed(2) : '—'}</div>
+                      <div style={{ fontSize: '13px', opacity: 0.9 }}>CPI</div>
+                      <div style={{ fontSize: '13px', opacity: 0.8 }}>{cpi.current != null ? (cpi.current >= 1.0 ? 'ON BUDGET' : 'OVER BUDGET') : 'NO DATA'}</div>
                     </div>
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '11px', marginBottom: '3px' }}><span>Actual</span><span>${(kpiData.costBudget.actual).toLocaleString()}</span></div>
-                      <div style={{ height: '20px', background: '#e9ecef', borderRadius: '3px', overflow: 'hidden' }}>
-                        <div style={{ width: `${(kpiData.costBudget.actual / kpiData.costBudget.budget) * 100}%`, height: '100%', background: '#ffc107' }}></div>
-                      </div>
-                    </div>
-                    <div style={{ fontSize: '11px', color: '#666', textAlign: 'right' }}>Budget: ${(kpiData.costBudget.budget).toLocaleString()}</div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-around', textAlign: 'center' }}>
+                    <div><div style={{ fontSize: '16px', fontWeight: '600', color: '#333' }}>{(engHours.planned ?? 0).toLocaleString()}</div><div style={{ fontSize: '13px', color: '#666' }}>Planned (hrs)</div></div>
+                    <div><div style={{ fontSize: '16px', fontWeight: '600', color: '#333' }}>{(engHours.actual ?? 0).toLocaleString()}</div><div style={{ fontSize: '13px', color: '#666' }}>Actual (hrs)</div></div>
                   </div>
                 </div>
 
-                {/* Tasks Card */}
-                <div style={{ padding: '15px', background: '#f8f9fa', borderRadius: '6px', border: '1px solid #e9ecef' }}>
-                  <h4 style={{ margin: '0 0 12px 0', fontSize: '14px', fontWeight: '600', color: '#333', borderBottom: '1px solid #dee2e6', paddingBottom: '8px' }}>Tasks</h4>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
-                    <div style={{ position: 'relative', width: '80px', height: '80px' }}>
-                      <svg viewBox="0 0 36 36" style={{ width: '100%', height: '100%', transform: 'rotate(-90deg)' }}>
-                        <circle cx="18" cy="18" r="15.91549430918954" fill="transparent" stroke="#4caf50" strokeWidth="3" strokeDasharray={`${kpiData.tasks.onTime} ${100 - kpiData.tasks.onTime}`} strokeDashoffset="0"></circle>
-                        <circle cx="18" cy="18" r="15.91549430918954" fill="transparent" stroke="#9e9e9e" strokeWidth="3" strokeDasharray={`${kpiData.tasks.late} ${100 - kpiData.tasks.late}`} strokeDashoffset={`${-kpiData.tasks.onTime}`}></circle>
-                        <circle cx="18" cy="18" r="15.91549430918954" fill="transparent" stroke="#ff9800" strokeWidth="3" strokeDasharray={`${kpiData.tasks.early} ${100 - kpiData.tasks.early}`} strokeDashoffset={`${-(kpiData.tasks.onTime + kpiData.tasks.late)}`}></circle>
-                      </svg>
-                      <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', fontSize: '14px', fontWeight: 'bold' }}>{kpiData.tasks.onTime}%</div>
+                {/* SPI Circle */}
+                <div style={{ border: '1px solid #e9ecef', borderRadius: '6px', padding: '15px', background: '#fafafa' }}>
+                  <h4 style={{ margin: '0 0 15px 0', fontSize: '14px', color: '#495057', textAlign: 'center' }}>Schedule Performance Index</h4>
+                  <div style={{ fontSize: '13px', color: '#888', textAlign: 'center', marginBottom: '8px' }}>Documents released / Documents due · <span style={{ color: useBaselineSchedule ? '#2e7d32' : '#1976d2', fontWeight: '600' }}>{useBaselineSchedule ? 'Baseline' : 'Replanned'}</span></div>
+                  <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', marginBottom: '15px' }}>
+                    <div style={{ width: '120px', height: '120px', borderRadius: '50%', background: spi.current != null ? circleGradient(spi.current >= 1.0) : 'linear-gradient(135deg, #9e9e9e, #bdbdbd)', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', color: '#fff', boxShadow: '0 4px 15px rgba(0,0,0,0.15)' }}>
+                      <div style={{ fontSize: '28px', fontWeight: '700' }}>{spi.current != null ? spi.current.toFixed(2) : '—'}</div>
+                      <div style={{ fontSize: '13px', opacity: 0.9 }}>SPI</div>
+                      <div style={{ fontSize: '13px', opacity: 0.8 }}>{spi.current != null ? (spi.current >= 1.0 ? 'ON SCHEDULE' : 'BEHIND') : 'NO DATA'}</div>
                     </div>
-                    <div style={{ fontSize: '11px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', marginBottom: '4px' }}><span style={{ width: '10px', height: '10px', background: '#4caf50', borderRadius: '2px' }}></span> On Time: {kpiData.tasks.onTime}%</div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', marginBottom: '4px' }}><span style={{ width: '10px', height: '10px', background: '#9e9e9e', borderRadius: '2px' }}></span> Late: {kpiData.tasks.late}%</div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><span style={{ width: '10px', height: '10px', background: '#ff9800', borderRadius: '2px' }}></span> Early: {kpiData.tasks.early}%</div>
-                    </div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-around', textAlign: 'center' }}>
+                    <div><div style={{ fontSize: '16px', fontWeight: '600', color: '#333' }}>{spi.totalReleased ?? 0}</div><div style={{ fontSize: '13px', color: '#666' }}>Released</div></div>
+                    <div><div style={{ fontSize: '16px', fontWeight: '600', color: '#333' }}>{spi.totalDue ?? 0}</div><div style={{ fontSize: '13px', color: '#666' }}>Due</div></div>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'center', gap: '15px', padding: '10px', background: '#f0f0f0', borderRadius: '6px', marginTop: '10px' }}>
+                    <div style={{ textAlign: 'center' }}><div style={{ fontSize: '14px', fontWeight: '600', color: '#4caf50' }}>{spi.totalOnTime ?? 0}</div><div style={{ fontSize: '13px', color: '#666' }}>On Time</div></div>
+                    <div style={{ textAlign: 'center' }}><div style={{ fontSize: '14px', fontWeight: '600', color: '#f44336' }}>{spi.totalLate ?? 0}</div><div style={{ fontSize: '13px', color: '#666' }}>Late</div></div>
                   </div>
                 </div>
 
-                {/* Resource and Tasks Card */}
-                <div style={{ padding: '15px', background: '#f8f9fa', borderRadius: '6px', border: '1px solid #e9ecef' }}>
-                  <h4 style={{ margin: '0 0 12px 0', fontSize: '14px', fontWeight: '600', color: '#333', borderBottom: '1px solid #dee2e6', paddingBottom: '8px' }}>Resource and Tasks</h4>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
-                    <div style={{ position: 'relative', width: '80px', height: '80px' }}>
-                      <svg viewBox="0 0 36 36" style={{ width: '100%', height: '100%', transform: 'rotate(-90deg)' }}>
-                        <circle cx="18" cy="18" r="15.91549430918954" fill="transparent" stroke="#3f51b5" strokeWidth="3" strokeDasharray={`${kpiData.resourceTasks.resources} ${100 - kpiData.resourceTasks.resources}`} strokeDashoffset="0"></circle>
-                        <circle cx="18" cy="18" r="15.91549430918954" fill="transparent" stroke="#9e9e9e" strokeWidth="3" strokeDasharray={`${kpiData.resourceTasks.rate} ${100 - kpiData.resourceTasks.rate}`} strokeDashoffset={`${-kpiData.resourceTasks.resources}`}></circle>
-                        <circle cx="18" cy="18" r="15.91549430918954" fill="transparent" stroke="#03a9f4" strokeWidth="3" strokeDasharray={`${kpiData.resourceTasks.other} ${100 - kpiData.resourceTasks.other}`} strokeDashoffset={`${-(kpiData.resourceTasks.resources + kpiData.resourceTasks.rate)}`}></circle>
-                      </svg>
-                      <div style={{ position: 'absolute', top: '50%', left: '50%', transform: 'translate(-50%, -50%)', fontSize: '14px', fontWeight: 'bold' }}>{kpiData.resourceTasks.resources}%</div>
-                    </div>
-                    <div style={{ fontSize: '11px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', marginBottom: '4px' }}><span style={{ width: '10px', height: '10px', background: '#3f51b5', borderRadius: '2px' }}></span> Resources: {kpiData.resourceTasks.resources}%</div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px', marginBottom: '4px' }}><span style={{ width: '10px', height: '10px', background: '#9e9e9e', borderRadius: '2px' }}></span> Rate: {kpiData.resourceTasks.rate}%</div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '5px' }}><span style={{ width: '10px', height: '10px', background: '#03a9f4', borderRadius: '2px' }}></span> Other: {kpiData.resourceTasks.other}%</div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Project Complete Card */}
-                <div style={{ padding: '15px', background: '#f8f9fa', borderRadius: '6px', border: '1px solid #e9ecef' }}>
-                  <h4 style={{ margin: '0 0 12px 0', fontSize: '14px', fontWeight: '600', color: '#333', borderBottom: '1px solid #dee2e6', paddingBottom: '8px' }}>Project Complete</h4>
-                  <div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px', fontSize: '12px' }}>
-                      <span>{kpiData.projectComplete}%</span>
-                      <span>100%</span>
-                    </div>
-                    <div style={{ height: '25px', background: '#e9ecef', borderRadius: '4px', overflow: 'hidden' }}>
-                      <div style={{ width: `${kpiData.projectComplete}%`, height: '100%', background: '#8bc34a', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', fontSize: '11px', fontWeight: '600' }}>{kpiData.projectComplete}%</div>
-                    </div>
-                    <div style={{ marginTop: '5px', fontSize: '11px', color: '#666' }}>Remaining: {100 - kpiData.projectComplete}%</div>
-                  </div>
-                </div>
               </div>
             </div>
           )}
         </div>
 
-        {/* S-Curves - Separate Expandable Panel */}
-        <div>
-          <div style={tileHeaderStyle(expandedTiles.sCurves)} onClick={() => toggleTile('sCurves')}>
+        {/* CPI S-Curve */}
+        <div style={{ marginBottom: '20px' }}>
+          <div style={tileHeaderStyle(expandedTiles.cpiCurve)} onClick={() => toggleTile('cpiCurve')}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <span style={{ fontSize: '16px', fontWeight: '600', color: '#333' }}>S-Curves Analysis</span>
-              <span style={{ fontSize: '12px', color: '#666' }}>(Progress Charts)</span>
+              <span style={{ fontSize: '16px', fontWeight: '600', color: '#333' }}>CPI — Hours S-Curve</span>
+              <span style={{ fontSize: '12px', color: '#666' }}>(Planned vs Actual Hours)</span>
             </div>
-            <span style={{ fontSize: '14px', color: '#666' }}>{expandedTiles.sCurves ? '▼' : '▶'}</span>
+            <span style={{ fontSize: '14px', color: '#666' }}>{expandedTiles.cpiCurve ? '▼' : '▶'}</span>
           </div>
-          {expandedTiles.sCurves && (
+          {expandedTiles.cpiCurve && (
             <div style={tileContentStyle}>
-              {/* Date Period Selector */}
-              <div className="kpis-controls" style={{ marginBottom: '20px', padding: '15px', background: '#f8f9fa', border: '1px solid #e9ecef', borderRadius: '4px' }}>
-                <h4 style={{ margin: '0 0 15px 0', fontSize: '14px', color: '#495057' }}>Analysis Period</h4>
-                <div style={{ display: 'flex', gap: '20px', alignItems: 'center', flexWrap: 'wrap' }}>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                    <label style={{ fontSize: '13px', fontWeight: '500', color: '#495057' }}>Start Date:</label>
-                    <DatePickerComponent
-                      value={startDate}
-                      change={(e) => setStartDate(e.value)}
-                      format="MMM dd, yyyy"
-                      placeholder="Select start date"
-                    />
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                    <label style={{ fontSize: '13px', fontWeight: '500', color: '#495057' }}>End Date:</label>
-                    <DatePickerComponent
-                      value={endDate}
-                      change={(e) => setEndDate(e.value)}
-                      format="MMM dd, yyyy"
-                      placeholder="Select end date"
-                    />
-                  </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                    <label style={{ fontSize: '13px', fontWeight: '500', color: '#495057' }}>Duration:</label>
-                    <div style={{ padding: '8px 12px', background: '#e9ecef', borderRadius: '4px', fontSize: '13px', color: '#495057' }}>
-                      {Math.ceil((endDate - startDate) / (1000 * 60 * 60 * 24 * 30.44))} months
-                    </div>
-                  </div>
+              <div style={{ border: '1px solid #e9ecef', borderRadius: '6px', padding: '15px', background: '#fafafa' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '12px' }}>
+                  <h4 style={{ margin: 0, fontSize: '14px', color: '#495057' }}>Monthly Hours & Cumulative Progress</h4>
+                  {yearNavButtons(chartYear, setChartYear)}
                 </div>
+                {cpiChartData.length > 0 ? (
+                  <ChartComponent id="cpiChart" primaryXAxis={{ valueType: 'Category', title: 'Month' }} primaryYAxis={{ minimum: 0, title: 'Hours' }} legendSettings={{ visible: true, position: 'Top' }} tooltip={{ enable: true }} height="320px">
+                    <Inject services={[ColumnSeries, SplineSeries, Category, Legend, Tooltip]} />
+                    <SeriesCollectionDirective>
+                      <SeriesDirective dataSource={cpiChartData} xName="month" yName="plannedMonthly" type="Column" name="Planned (monthly)" fill="#1976d2" />
+                      <SeriesDirective dataSource={cpiChartData} xName="month" yName="actualMonthly" type="Column" name="Actual (monthly)" fill="#ff9800" />
+                      <SeriesDirective dataSource={cpiChartData} xName="month" yName="cumPlanned" type="Spline" splineType="Monotonic" name="Cumulative planned" width={2} marker={{ visible: true, width: 6, height: 6 }} fill="#2e7d32" />
+                      <SeriesDirective dataSource={cpiChartData} xName="month" yName="cumActual" type="Spline" splineType="Monotonic" name="Cumulative actual" width={2} marker={{ visible: true, width: 6, height: 6 }} fill="#7b1fa2" />
+                    </SeriesCollectionDirective>
+                  </ChartComponent>
+                ) : (
+                  <div style={{ height: '200px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#999' }}>No data for selected period</div>
+                )}
               </div>
 
-              {/* Hours Progress S-Curve Chart */}
-              <div style={{ marginBottom: '30px' }}>
-                <h4 style={{ margin: '0 0 15px 0', fontSize: '16px', color: '#495057' }}>Hours Progress S-Curve</h4>
-                <ChartComponent 
-                  id="hoursChart"
-                  primaryXAxis={primaryXAxis}
-                  primaryYAxis={primaryYAxis}
-                  legendSettings={legendSettings}
-                  tooltip={tooltip}
-                  height="350px"
-                  dataSource={chartData}
-                >
-                  <Inject services={[LineSeries, SplineSeries, Legend, Tooltip, DataLabel, Category]} />
-                  <SeriesCollectionDirective>
-                    <SeriesDirective 
-                      type="Spline" 
-                      dataSource={chartData} 
-                      xName="month" 
-                      yName="plannedHoursProgress" 
-                      name="Planned Hours Progress"
-                      marker={marker}
-                      width={3}
-                      fill="#007bff"
-                    />
-                    <SeriesDirective 
-                      type="Spline" 
-                      dataSource={chartData} 
-                      xName="month" 
-                      yName="currentHoursProgress" 
-                      name="Current Hours Progress"
-                      marker={marker}
-                      width={3}
-                      fill="#28a745"
-                    />
-                  </SeriesCollectionDirective>
-                </ChartComponent>
-              </div>
-
-              {/* Submittal Documents Progress S-Curve Chart */}
-              <div style={{ marginBottom: '20px' }}>
-                <h4 style={{ margin: '0 0 15px 0', fontSize: '16px', color: '#495057' }}>Submittal Documents Progress S-Curve</h4>
-                <ChartComponent 
-                  id="submittalChart"
-                  primaryXAxis={primaryXAxis}
-                  primaryYAxis={primaryYAxis}
-                  legendSettings={legendSettings}
-                  tooltip={tooltip}
-                  height="350px"
-                  dataSource={chartData}
-                >
-                  <Inject services={[LineSeries, SplineSeries, Legend, Tooltip, DataLabel, Category]} />
-                  <SeriesCollectionDirective>
-                    <SeriesDirective 
-                      type="Spline" 
-                      dataSource={chartData} 
-                      xName="month" 
-                      yName="plannedSubmittalProgress" 
-                      name="Planned Submittal Progress"
-                      marker={marker}
-                      width={3}
-                      fill="#ffc107"
-                    />
-                    <SeriesDirective 
-                      type="Spline" 
-                      dataSource={chartData} 
-                      xName="month" 
-                      yName="currentSubmittalProgress" 
-                      name="Current Submittal Progress"
-                      marker={marker}
-                      width={3}
-                      fill="#dc3545"
-                    />
-                  </SeriesCollectionDirective>
-                </ChartComponent>
-              </div>
-
-              {/* Summary Statistics */}
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '15px', marginTop: '20px' }}>
-                <div style={{ padding: '15px', background: '#f8f9fa', border: '1px solid #e9ecef', borderRadius: '4px' }}>
-                  <h5 style={{ margin: '0 0 10px 0', color: '#495057' }}>Hours Progress</h5>
-                  <div style={{ fontSize: '13px', color: '#666' }}>
-                    <div>Planned: {chartData.length > 0 ? chartData[chartData.length - 1].plannedHoursProgress.toFixed(1) : 0}%</div>
-                    <div>Current: {chartData.length > 0 ? chartData[chartData.length - 1].currentHoursProgress.toFixed(1) : 0}%</div>
-                    <div style={{ fontWeight: 'bold', color: chartData.length > 0 && chartData[chartData.length - 1].currentHoursProgress >= chartData[chartData.length - 1].plannedHoursProgress ? '#28a745' : '#dc3545' }}>
-                      Variance: {chartData.length > 0 ? (chartData[chartData.length - 1].currentHoursProgress - chartData[chartData.length - 1].plannedHoursProgress).toFixed(1) : 0}%
-                    </div>
-                  </div>
+              {/* CPI Summary */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px', marginTop: '15px' }}>
+                <div style={{ padding: '12px', background: '#f8f9fa', borderRadius: '6px', border: '1px solid #e9ecef', textAlign: 'center' }}>
+                  <div style={{ fontSize: '24px', fontWeight: '700', color: '#333' }}>{(cpi.totalPlanned ?? 0).toLocaleString()}</div>
+                  <div style={{ fontSize: '13px', color: '#666', marginTop: '4px' }}>Planned Hours</div>
                 </div>
-                
-                <div style={{ padding: '15px', background: '#f8f9fa', border: '1px solid #e9ecef', borderRadius: '4px' }}>
-                  <h5 style={{ margin: '0 0 10px 0', color: '#495057' }}>Submittal Progress</h5>
-                  <div style={{ fontSize: '13px', color: '#666' }}>
-                    <div>Planned: {chartData.length > 0 ? chartData[chartData.length - 1].plannedSubmittalProgress.toFixed(1) : 0}%</div>
-                    <div>Current: {chartData.length > 0 ? chartData[chartData.length - 1].currentSubmittalProgress.toFixed(1) : 0}%</div>
-                    <div style={{ fontWeight: 'bold', color: chartData.length > 0 && chartData[chartData.length - 1].currentSubmittalProgress >= chartData[chartData.length - 1].plannedSubmittalProgress ? '#28a745' : '#dc3545' }}>
-                      Variance: {chartData.length > 0 ? (chartData[chartData.length - 1].currentSubmittalProgress - chartData[chartData.length - 1].plannedSubmittalProgress).toFixed(1) : 0}%
-                    </div>
-                  </div>
+                <div style={{ padding: '12px', background: '#f8f9fa', borderRadius: '6px', border: '1px solid #e9ecef', textAlign: 'center' }}>
+                  <div style={{ fontSize: '24px', fontWeight: '700', color: '#333' }}>{(cpi.totalActual ?? 0).toLocaleString()}</div>
+                  <div style={{ fontSize: '13px', color: '#666', marginTop: '4px' }}>Actual Hours</div>
+                </div>
+                <div style={{ padding: '12px', background: '#f8f9fa', borderRadius: '6px', border: '1px solid #e9ecef', textAlign: 'center' }}>
+                  <div style={{ fontSize: '24px', fontWeight: '700', color: '#333' }}>{(cpi.totalEarned ?? 0).toLocaleString()}</div>
+                  <div style={{ fontSize: '13px', color: '#666', marginTop: '4px' }}>Earned Hours</div>
+                </div>
+                <div style={{ padding: '12px', background: '#f8f9fa', borderRadius: '6px', border: '1px solid #e9ecef', textAlign: 'center' }}>
+                  <div style={{ fontSize: '24px', fontWeight: '700', color: cpi.current != null && cpi.current >= 1.0 ? '#4caf50' : '#f44336' }}>{cpi.current != null ? cpi.current.toFixed(2) : '—'}</div>
+                  <div style={{ fontSize: '13px', color: '#666', marginTop: '4px' }}>CPI</div>
                 </div>
               </div>
             </div>
           )}
         </div>
+
+        {/* SPI S-Curve */}
+        <div style={{ marginBottom: '20px' }}>
+          <div style={tileHeaderStyle(expandedTiles.spiCurve)} onClick={() => toggleTile('spiCurve')}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <span style={{ fontSize: '16px', fontWeight: '600', color: '#333' }}>SPI — Schedule S-Curve</span>
+              <span style={{ fontSize: '12px', color: '#666' }}>(Documents Due vs Released)</span>
+            </div>
+            <span style={{ fontSize: '14px', color: '#666' }}>{expandedTiles.spiCurve ? '▼' : '▶'}</span>
+          </div>
+          {expandedTiles.spiCurve && (
+            <div style={tileContentStyle}>
+              <div style={{ border: '1px solid #e9ecef', borderRadius: '6px', padding: '15px', background: '#fafafa' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '12px', marginBottom: '12px' }}>
+                  <h4 style={{ margin: 0, fontSize: '14px', color: '#495057' }}>Monthly Documents & Cumulative Progress</h4>
+                  {yearNavButtons(chartYear, setChartYear)}
+                </div>
+                {spiChartData.length > 0 ? (
+                  <ChartComponent id="spiChart" primaryXAxis={{ valueType: 'Category', title: 'Month' }} primaryYAxis={{ minimum: 0, interval: 1, title: 'Count' }} legendSettings={{ visible: true, position: 'Top' }} tooltip={{ enable: true }} height="320px">
+                    <Inject services={[ColumnSeries, SplineSeries, Category, Legend, Tooltip]} />
+                    <SeriesCollectionDirective>
+                      <SeriesDirective dataSource={spiChartData} xName="month" yName="dueMonthly" type="Column" name="Due (monthly)" fill="#1976d2" />
+                      <SeriesDirective dataSource={spiChartData} xName="month" yName="releasedMonthly" type="Column" name="Released (monthly)" fill="#ff9800" />
+                      <SeriesDirective dataSource={spiChartData} xName="month" yName="cumDue" type="Spline" splineType="Monotonic" name="Cumulative due" width={2} marker={{ visible: true, width: 6, height: 6 }} fill="#2e7d32" />
+                      <SeriesDirective dataSource={spiChartData} xName="month" yName="cumReleased" type="Spline" splineType="Monotonic" name="Cumulative released" width={2} marker={{ visible: true, width: 6, height: 6 }} fill="#7b1fa2" />
+                    </SeriesCollectionDirective>
+                  </ChartComponent>
+                ) : (
+                  <div style={{ height: '200px', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#999' }}>No data for selected period</div>
+                )}
+              </div>
+
+              {/* SPI Summary */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '12px', marginTop: '15px' }}>
+                <div style={{ padding: '12px', background: '#f8f9fa', borderRadius: '6px', border: '1px solid #e9ecef', textAlign: 'center' }}>
+                  <div style={{ fontSize: '24px', fontWeight: '700', color: '#333' }}>{spi.totalDue ?? 0}</div>
+                  <div style={{ fontSize: '13px', color: '#666', marginTop: '4px' }}>Documents Due</div>
+                </div>
+                <div style={{ padding: '12px', background: '#f8f9fa', borderRadius: '6px', border: '1px solid #e9ecef', textAlign: 'center' }}>
+                  <div style={{ fontSize: '24px', fontWeight: '700', color: '#333' }}>{spi.totalReleased ?? 0}</div>
+                  <div style={{ fontSize: '13px', color: '#666', marginTop: '4px' }}>Documents Released</div>
+                </div>
+                <div style={{ padding: '12px', background: '#e8f5e9', borderRadius: '6px', border: '1px solid #c8e6c9', textAlign: 'center' }}>
+                  <div style={{ fontSize: '24px', fontWeight: '700', color: '#4caf50' }}>{spi.totalOnTime ?? 0}</div>
+                  <div style={{ fontSize: '13px', color: '#666', marginTop: '4px' }}>On Time</div>
+                </div>
+                <div style={{ padding: '12px', background: '#ffebee', borderRadius: '6px', border: '1px solid #ffcdd2', textAlign: 'center' }}>
+                  <div style={{ fontSize: '24px', fontWeight: '700', color: '#f44336' }}>{spi.totalLate ?? 0}</div>
+                  <div style={{ fontSize: '13px', color: '#666', marginTop: '4px' }}>Late</div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
       </div>
     </div>
   );

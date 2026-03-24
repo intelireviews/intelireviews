@@ -38,6 +38,17 @@
   overflow: hidden;
 }
 
+/* Match all numbers to resource column font size */
+.engineering-capacity-page .capacity-grid-wrap .e-rowcell {
+  font-size: 14px;
+}
+
+.engineering-capacity-page .capacity-grid-wrap .e-rowcell .capacity-bar-cell,
+.engineering-capacity-page .capacity-grid-wrap .e-rowcell .capacity-bar-cell span,
+.engineering-capacity-page .capacity-grid-wrap .e-rowcell div {
+  font-size: inherit;
+}
+
 .engineering-capacity-page .capacity-cell-ok {
   background-color: #e8f5e9 !important;
 }
@@ -83,6 +94,25 @@
 
 .engineering-capacity-page .capacity-bar-other {
   background: linear-gradient(180deg, #ffb74d 0%, #ff9800 100%);
+}
+
+.engineering-capacity-page .capacity-bar-dual {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.engineering-capacity-page .capacity-bar-mini-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 100px;
+}
+
+.engineering-capacity-page .capacity-bar-track-small {
+  flex: 1;
+  min-width: 50px;
+  height: 12px;
 }
 
 .engineering-capacity-page .capacity-custom-tooltip {

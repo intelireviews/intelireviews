@@ -34,7 +34,6 @@ const TABLES = [
   'RFIAttachments',
   'RFICoReviewers',
   'RFIReferences',
-  'ProjectTasks',
   'Users',
   'UserProjects',
 ];

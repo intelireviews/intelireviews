@@ -29,7 +29,6 @@ class GanttErrorBoundary extends React.Component {
   }
 }
 
-const TASKS_API = `${API_BASE_URL}/api/tasks`;
 const DOCUMENTS_API = `${API_BASE_URL}/api/documents`;
 const SUBMITTALS_API = `${API_BASE_URL}/api/submittals`;
 const DESIGN_REVIEWS_API = `${API_BASE_URL}/api/design-reviews`;
@@ -74,7 +73,6 @@ const DESIGN_REVIEW_COLOR = '#2e7d32';
 function ScheduleUnified({ projectId, project }) {
   const replannedColor = (project?.ScheduleReplannedColor?.trim() || DEFAULT_REPLANNED_COLOR);
   const baselineColor = (project?.ScheduleBaselineColor?.trim() || DEFAULT_BASELINE_COLOR);
-  const [tasks, setTasks] = useState([]);
   const [documents, setDocuments] = useState([]);
   const [submittals, setSubmittals] = useState([]);
   const [designReviews, setDesignReviews] = useState([]);
@@ -96,7 +94,6 @@ function ScheduleUnified({ projectId, project }) {
 
   const fetchData = useCallback(async () => {
     if (!projectId) {
-      setTasks([]);
       setDocuments([]);
       setSubmittals([]);
       setDesignReviews([]);
@@ -110,8 +107,7 @@ function ScheduleUnified({ projectId, project }) {
       setLoading(true);
       setError(null);
       const headers = await getAuthHeaders();
-      const [tasksRes, documentsRes, submittalsRes, designReviewsRes, linksRes, sectionsRes, functionsRes] = await Promise.all([
-        fetch(`${TASKS_API}?projectId=${projectId}&scheduleRelevant=1`, { headers }),
+      const [documentsRes, submittalsRes, designReviewsRes, linksRes, sectionsRes, functionsRes] = await Promise.all([
         fetch(`${DOCUMENTS_API}?projectId=${projectId}`, { headers }),
         fetch(`${SUBMITTALS_API}?projectId=${projectId}`, { headers }),
         fetch(`${DESIGN_REVIEWS_API}?projectId=${projectId}`, { headers }),
@@ -119,12 +115,10 @@ function ScheduleUnified({ projectId, project }) {
         fetch(`${CONTRACT_SECTIONS_API}?projectId=${projectId}`, { headers }),
         fetch(`${FUNCTIONS_API}?projectId=${projectId}`, { headers })
       ]);
-      if (!tasksRes.ok) throw new Error(`Tasks: ${tasksRes.status}`);
       if (!documentsRes.ok) throw new Error(`Documents: ${documentsRes.status}`);
       if (!submittalsRes.ok) throw new Error(`Submittals: ${submittalsRes.status}`);
       if (!designReviewsRes.ok) throw new Error(`Design reviews: ${designReviewsRes.status}`);
-      const [tasksData, documentsData, submittalsData, designReviewsData, linksData, sectionsData, functionsData] = await Promise.all([
-        tasksRes.json(),
+      const [documentsData, submittalsData, designReviewsData, linksData, sectionsData, functionsData] = await Promise.all([
         documentsRes.json(),
         submittalsRes.json(),
         designReviewsRes.json(),
@@ -132,7 +126,6 @@ function ScheduleUnified({ projectId, project }) {
         sectionsRes.ok ? sectionsRes.json() : Promise.resolve([]),
         functionsRes.ok ? functionsRes.json() : Promise.resolve([])
       ]);
-      setTasks(Array.isArray(tasksData) ? tasksData : []);
       setDocuments(Array.isArray(documentsData) ? documentsData : []);
       setSubmittals(Array.isArray(submittalsData) ? submittalsData : []);
       setDesignReviews(Array.isArray(designReviewsData) ? designReviewsData : []);
@@ -141,7 +134,6 @@ function ScheduleUnified({ projectId, project }) {
       setFunctions(Array.isArray(functionsData) ? functionsData : []);
     } catch (err) {
       setError(err.message);
-      setTasks([]);
       setDocuments([]);
       setSubmittals([]);
       setDesignReviews([]);
@@ -157,9 +149,9 @@ function ScheduleUnified({ projectId, project }) {
     fetchData();
   }, [fetchData]);
 
-  const taskIdsWithLinks = React.useMemo(() => {
+  const documentIdsWithLinks = React.useMemo(() => {
     const set = new Set();
-    links.forEach(({ taskId }) => set.add(taskId));
+    links.forEach(({ documentId }) => set.add(documentId));
     return set;
   }, [links]);
 
@@ -170,18 +162,17 @@ function ScheduleUnified({ projectId, project }) {
   }, [links]);
 
   const linkMap = React.useMemo(() => {
-    const byTask = new Map();
-    links.forEach(({ taskId, submittalItemId }) => {
-      if (!byTask.has(taskId)) byTask.set(taskId, []);
-      byTask.get(taskId).push(submittalItemId);
+    const byDoc = new Map();
+    links.forEach(({ documentId, submittalItemId }) => {
+      if (!byDoc.has(documentId)) byDoc.set(documentId, []);
+      byDoc.get(documentId).push(submittalItemId);
     });
-    return byTask;
+    return byDoc;
   }, [links]);
 
   const ganttRows = React.useMemo(() => {
     const rows = [];
     let taskIdSeq = 1;
-    const taskIdToGanttId = new Map(); // for links: task-submittal (documents inherit task links via TaskId)
     const documentIdToGanttId = new Map();
     const submittalIdToGanttId = new Map();
 
@@ -197,7 +188,6 @@ function ScheduleUnified({ projectId, project }) {
       const taskName = [d.DocNumber, d.RevInternal, d.DocTitle].filter(Boolean).join(' - ') || `Doc ${d.Id}`;
       const ganttId = taskIdSeq++;
       documentIdToGanttId.set(d.Id, ganttId);
-      if (d.TaskId) taskIdToGanttId.set(d.TaskId, ganttId); // for links: doc's task
       rows.push({
         TaskID: ganttId,
         TaskName: taskName,
@@ -225,15 +215,7 @@ function ScheduleUnified({ projectId, project }) {
         ChangeReason: null,
         Type: 'Document',
         SourceType: 'Document',
-        SourceId: d.Id,
-        TaskId: d.TaskId,
-        FunctionId: (() => {
-          if (d.TaskId) {
-            const linkedTask = tasks.find((t) => t.Id === d.TaskId);
-            return linkedTask?.FunctionId != null ? linkedTask.FunctionId : null;
-          }
-          return null;
-        })()
+        SourceId: d.Id
       });
     });
 
@@ -312,15 +294,15 @@ function ScheduleUnified({ projectId, project }) {
       });
     });
 
-    linkMap.forEach((submittalIds, taskId) => {
-      const taskGanttId = taskIdToGanttId.get(taskId);
-      if (taskGanttId == null) return;
+    linkMap.forEach((submittalIds, documentId) => {
+      const docGanttId = documentIdToGanttId.get(documentId);
+      if (docGanttId == null) return;
       const predIds = submittalIds
         .map((siId) => submittalIdToGanttId.get(siId))
         .filter((id) => id != null);
       if (predIds.length === 0) return;
-      const taskRow = rows.find((r) => r.TaskID === taskGanttId);
-      if (taskRow) taskRow.Predecessor = predIds.join(',');
+      const docRow = rows.find((r) => r.TaskID === docGanttId);
+      if (docRow) docRow.Predecessor = predIds.join(',');
     });
 
     // Add root row so every task has a parent (avoids Syncfusion Edit.updateParentProgress null.childRecords)
@@ -364,8 +346,8 @@ function ScheduleUnified({ projectId, project }) {
     };
     rows.unshift(root);
 
-    return { rows, taskIdToGanttId, documentIdToGanttId, submittalIdToGanttId };
-  }, [documents, tasks, submittals, designReviews, linkMap, projectId]);
+    return { rows, documentIdToGanttId, submittalIdToGanttId };
+  }, [documents, submittals, designReviews, linkMap, projectId]);
 
   const filteredRows = React.useMemo(() => {
     const { rows } = ganttRows;
@@ -376,12 +358,12 @@ function ScheduleUnified({ projectId, project }) {
     else if (viewFilter === 'submittals') filtered = rows.filter((r) => isRoot(r) || r.Type === 'Submittal');
     else if (viewFilter === 'designReviews') filtered = rows.filter((r) => isRoot(r) || r.Type === 'DesignReview');
     else if (viewFilter === 'documentsFollowSubmittals') {
-      const taskIdsToShow = taskIdsWithLinks;
+      const docIdsToShow = documentIdsWithLinks;
       const submittalIdsToShow = submittalIdsWithLinks;
       filtered = rows.filter(
         (r) =>
           isRoot(r) ||
-          (r.Type === 'Document' && r.TaskId != null && taskIdsToShow.has(r.TaskId)) ||
+          (r.Type === 'Document' && docIdsToShow.has(r.SourceId)) ||
           (r.Type === 'Submittal' && submittalIdsToShow.has(r.SourceId))
       );
     } else filtered = rows;
@@ -406,7 +388,7 @@ function ScheduleUnified({ projectId, project }) {
     }
 
     return filtered;
-  }, [ganttRows, viewFilter, taskIdsWithLinks, submittalIdsWithLinks, contractSectionGroup, filterFunctionId]);
+  }, [ganttRows, viewFilter, documentIdsWithLinks, submittalIdsWithLinks, contractSectionGroup, filterFunctionId]);
 
   // When view is "Submittals only" and "Group by section" is on, build hierarchy: root -> section row(s) -> submittals
   const displayRows = React.useMemo(() => {
@@ -1055,8 +1037,6 @@ function ScheduleUnified({ projectId, project }) {
             <ColumnDirective field="TaskName" headerText="Task Name" width="250" clipMode="EllipsisWithTooltip" />
             <ColumnDirective field="Type" headerText="Type" width="90" />
             <ColumnDirective field="ProjectId" headerText="Project ID" width="100" />
-            <ColumnDirective field="resources" headerText="Resources" width="150" />
-            <ColumnDirective field="work" headerText="Work (Hours)*" width="120" allowEditing={false} />
             <ColumnDirective field="BaselineStartDate" headerText="Baseline Start" width="120" />
             <ColumnDirective field="BaselineEndDate" headerText="Baseline End" width="120" />
             <ColumnDirective field="StartDate" headerText="Replanned Start" width="120" />
@@ -1078,7 +1058,7 @@ function ScheduleUnified({ projectId, project }) {
         </div>
         <div style={{ marginTop: '10px', fontSize: '12px', color: '#666' }}>
           <p><strong>Chart:</strong> The main bar is the <strong>replanned</strong> (current) schedule; the red bar is the <strong>baseline</strong> (original plan). Columns show Baseline Start/End and Replanned Start/End.</p>
-          <p><strong>Note:</strong> Work hours marked with * are from task hours or will be calculated from submittal documents. Resources and predecessors can be assigned later.</p>
+          <p><strong>Note:</strong> Predecessors can be assigned later.</p>
         </div>
       </div>
     </div>

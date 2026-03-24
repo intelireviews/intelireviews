@@ -104,6 +104,7 @@ async function restore() {
       { name: 'Calculation', kpi: 'Yes', linkable: 1 },
       { name: 'Design', kpi: 'Yes', linkable: 1 },
       { name: 'Disposition Reports', kpi: 'Yes', linkable: 1 },
+      { name: 'Task', kpi: 'Yes', linkable: 0 },
     ];
     for (const pid of projectIds) {
       for (const tt of taskTypes) {
@@ -151,11 +152,21 @@ async function restore() {
   console.log('--- Restoring Groups ---');
   const grpCount = (await pool.request().query('SELECT COUNT(*) as cnt FROM dbo.Groups')).recordset[0].cnt;
   if (grpCount === 0) {
-    await pool.request().query(`
+    for (const pid of projectIds) {
+      await pool.request()
+        .input('PID', sql.Int, pid)
+        .query(`
       INSERT INTO dbo.Groups (GroupNumber, [Description], ProjectId, Status, CreatedBy, ModifiedBy)
-      VALUES ('15200', 'Runner', 1, 'Active', 'system', 'system');
+      VALUES (N'15200', N'Runner', @PID, N'Active', N'system', N'system');
     `);
-    console.log('  Inserted 1 group: 15200 Runner (Project 1)');
+      await pool.request()
+        .input('PID', sql.Int, pid)
+        .query(`
+      INSERT INTO dbo.Groups (GroupNumber, [Description], ProjectId, Status, CreatedBy, ModifiedBy)
+      VALUES (N'00000', N'EVA non-document tasks', @PID, N'Active', N'system', N'system');
+    `);
+    }
+    console.log(`  Inserted groups 15200 + 00000 per project (${projectIds.length} project(s))`);
   } else {
     console.log(`  Skipped (${grpCount} rows already exist)`);
   }

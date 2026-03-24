@@ -16,7 +16,7 @@ const TABLES = [
   'SubmittalStatus', 'SubmittalTypes', 'SubmittalReturnStatus',
   'RFIStatuses', 'Documents', 'SubmittalItems', 'SubmittalDocuments',
   'SubmittalAttachments', 'RFIs', 'RFIAttachments', 'RFICoReviewers',
-  'RFIReferences', 'ProjectTasks', 'Users', 'UserProjects',
+  'RFIReferences', 'Users', 'UserProjects',
 ];
 
 async function backup() {
